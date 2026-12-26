@@ -28,3 +28,7 @@ everything with it, report 647). `BUILD_TOOLS=35.0.0 PLATFORM=android-34 bash bu
 0xfc0000000-0x7000000000 (63-448 GiB, `vmmap`), so a fixed reservation there fails with error 487 though Wine lists it as
 free. Venture 0.3.x's guest heap (0x2000000000) and low arena (192-512 GiB) therefore land at 15 and 16 TiB on the Mac;
 on the console and the box they fit below 512 GiB (round 20261224-0849).
+The Mac's GPU decodes ASTC itself ("ASTC: LDR native (passed through)" in venture.log), so Venture's own ASTC decode,
+which a GPU without ASTC gets, only runs with `VENTURE_NATIVE_ASTC=0`: run a texture-upload change both ways (round
+20261225-0007: 0.3.2.4's pooled ASTC LDR sets cost Open Brush 2.6 times the frame time there, nothing without it). Speed
+on MoltenVK isn't the console's; compare old and new on the same Mac, one run at a time, nothing else loading it.

@@ -5,7 +5,8 @@
 # build_title.sh applies (pc/vrtitle/patches/0020): a DepotDownloader folder shaped like Gal*Gun 2's (692:
 # "tile steam: state=2 dlc=0", the player turned the DLC on by hand) gets its installed DLC listed, a configs.app.ini
 # the player changed stays (692's read-only one gave "Permission denied" and a notice at every start), and RE Engine's
-# dlc/<prefix><id>.pak still counts.
+# dlc/<prefix><id>.pak still counts. Every other copy of the emulator gets its settings at every start, so Hogwarts
+# Legacy's (730/731) Engine copy gets the interface list a first start couldn't make.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd -- "$here/../.." && pwd)
@@ -160,6 +161,32 @@ expect 'RE7: its dlc/ files listed'       "grep -q '^1234567=DLC 1234567$' '$re/
 expect 'RE7: a DLC named twice, once'     "test \$(grep -c '^1234567=' '$re/steam_settings/configs.app.ini') = 1"
 expect 'RE7: the log says both'           grep -q "DLC installed: 2 from dlc/re_dlc_stm_\*.pak, 1 from DepotDownloader's depot.config$" "$work/re7.log"
 expect 'RE7: the count'                   grep -q 'tile steam: state=1 dlc=3' "$work/re7.log"
+
+# Hogwarts Legacy 730/731 (1.4.11): the Steam API only under Engine/.../Steamworks/Steamv154/Win64, which Unreal loads
+# by path; steam_dir is empty, so the shell's own copy goes to the game's root. The swap said "-2 interface versions from
+# steam_api64.dll.orig" / "can't be read" with no reason, and every later start skipped the copy as ours, so it never
+# got gbe_fork's steam_interfaces.txt. Here the original can't be opened at the first start and can at the second.
+hl=$root/pcvr/Hogwarts
+hlapi=$hl/Engine/Binaries/ThirdParty/Steamworks/Steamv154/Win64
+mkdir -p "$hl/Phoenix/Binaries/Win64" "$hlapi" "$root/games/FAKE79076"
+printf 'exe' > "$hl/Phoenix/Binaries/Win64/HogwartsLegacy.exe"
+printf 'MZ..SteamUser023\0SteamFriends017\0SteamUtils010\0STEAMUGC_INTERFACE_VERSION017\0..SteamClient017\0..SteamClient021\0' > "$hlapi/steam_api64.dll"
+chmod 0 "$hlapi/steam_api64.dll"
+sed -e 's/FAKE79006/FAKE79076/' -e 's/fake79006/fake79076/' -e "s|^dir = .*|dir = $hl|" \
+    -e 's|^exe = .*|exe = Phoenix/Binaries/Win64/HogwartsLegacy.exe|' -e 's|^steam_appid = .*|steam_appid = 990080|' \
+    -e 's|^steam_dir = .*|steam_dir =|' "$root/games/FAKE79006/entry.ini" > "$root/games/FAKE79076/entry.ini"
+"$work/harness" FAKE79076 "$work/none" > "$work/hl1.log"
+expect 'Hogwarts: the Engine copy swapped' "grep -q GOLDBERG '$hlapi/steam_api64.dll' && grep -q '1 more copies of steam_api64.dll swapped' '$work/hl1.log'"
+expect 'Hogwarts: why the original can'"'"'t be read' grep -q "steam_api64.dll.orig ([0-9]* bytes) can't be read (open: errno 13, Permission denied)" "$work/hl1.log"
+expect 'Hogwarts: no list then'           "test ! -e '$hlapi/steam_settings/steam_interfaces.txt'"
+chmod 644 "$hlapi/steam_api64.dll.orig"
+"$work/harness" FAKE79076 "$work/none" > "$work/hl2.log"
+expect 'Hogwarts: next start, the list in the copy Unreal loads' \
+    "grep -qx SteamUser023 '$hlapi/steam_settings/steam_interfaces.txt' && grep -qx SteamClient017 '$hlapi/steam_settings/steam_interfaces.txt' && ! grep -q SteamClient021 '$hlapi/steam_settings/steam_interfaces.txt'"
+expect 'Hogwarts: said'                   grep -q '5 interface versions from steam_api64.dll.orig' "$work/hl2.log"
+expect 'Hogwarts: nothing swapped again'  "! grep -q 'more copies of steam_api64.dll swapped' '$work/hl2.log' && grep -q 'status=0' '$work/hl2.log'"
+"$work/harness" FAKE79076 "$work/none" > "$work/hl3.log"
+expect 'Hogwarts: a third start reads the list it has' grep -q "gbe_fork's steam_interfaces.txt names 5 interface versions" "$work/hl3.log"
 
 [[ ${KEEP:-} ]] && { cp -R "$root" "$KEEP"; cp "$work"/*.log "$KEEP"/; }
 [[ $fails == 0 ]] && echo 'shell dlc: all passed' || { echo "shell dlc: $fails failed"; exit 1; }

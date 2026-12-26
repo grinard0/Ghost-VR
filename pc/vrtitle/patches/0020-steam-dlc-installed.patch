@@ -346,7 +346,7 @@ index 0000000..c9779d9
 +}
 +#endif
 diff --git a/native/wine64_main.c b/native/wine64_main.c
-index 19866c5..a083b1b 100644
+index 8271de6..4d9f545 100644
 --- a/native/wine64_main.c
 +++ b/native/wine64_main.c
 @@ -58,6 +58,7 @@
@@ -366,8 +366,8 @@ index 19866c5..a083b1b 100644
 +static unsigned tile_dlc_count;
  
  /* Every steam_api64.dll under root (down to 8 levels) but the one in skip: renamed .orig and replaced by ours,
-  * with the emulator's settings beside it. A copy that already is ours is left as it is. */
-@@ -2543,6 +2547,13 @@ static int tile_steam_api(const char *dir, const char *prefix, int *state, unsig
+  * with the emulator's settings beside it. A copy that already is ours keeps its DLL and gets its settings again at
+@@ -2549,6 +2553,13 @@ static int tile_steam_api(const char *dir, const char *prefix, int *state, unsig
          if (tile_copy_file(src, dll, 0) < 0) return -1;
          *state = 1;
      }
@@ -381,7 +381,7 @@ index 19866c5..a083b1b 100644
      status = tile_steam_settings(dir, api, dlc);
      /* Every other copy of the Steam API in the game's folder: Unreal loads its own from
       * Engine/Binaries/ThirdParty/Steamworks/Steamv<N>/Win64 by path, so RoboCop: Rogue City (483) ran Valve's
-@@ -2663,12 +2674,9 @@ static int tile_steam_interfaces(const char *api)
+@@ -2729,12 +2740,9 @@ static int tile_steam_interfaces(const char *api)
  static int tile_steam_settings(const char *dir, const char *api, unsigned *dlc)
  {
      char path[PATH_MAX], text[4096];
@@ -395,7 +395,7 @@ index 19866c5..a083b1b 100644
      snprintf(path, sizeof(path), "%s/steam_settings", api);
      (void)mkdir(path, 0777);
      snprintf(path, sizeof(path), "%s/steam_settings/steam_appid.txt", api);
-@@ -2689,25 +2697,13 @@ static int tile_steam_settings(const char *dir, const char *api, unsigned *dlc)
+@@ -2755,25 +2763,13 @@ static int tile_steam_settings(const char *dir, const char *api, unsigned *dlc)
      snprintf(text, sizeof(text), "[user::general]\naccount_name=Player\nlanguage=%s\n", tile_steam_language());
      snprintf(path, sizeof(path), "%s/steam_settings/configs.user.ini", api);
      if (tile_write_text(path, text, 1) < 0) status = -1;

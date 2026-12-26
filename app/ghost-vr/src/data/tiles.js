@@ -23,7 +23,7 @@ import {UEVR_BASE, UEVR_PROFILE, UEVR_WHOSE, nextConfig, uevrPack, withTopSettin
 import {needSpace} from './drives.js';
 import {STREAM_ENV, streams, streamingGames} from './remote.js';
 import {pictureScale, withPictureScale} from './picture.js';
-import {handOffset, withHandOffset} from './handangle.js';
+import {handOffset, handTurn, withHandOffset, withHandTurn} from './handangle.js';
 import {pictureWidth, withPictureWidth} from './picturewidth.js';
 import {refreshTextures, withPlayersTextures} from './textures.js';
 import {upscalingOf} from './upscalerstate.js';
@@ -300,7 +300,7 @@ function mergeInto(from, to) {
 // reinstall: PS5XR (kit runtime-fix.zip, engine/build_kit.sh) over each runtime and each tile's own copy of
 // it, and our OpenComposite over the copy install.js put in each OpenVR game's folder. FIX names the level;
 // a folder's mark says which it has.
-const FIX = '1.4.12-1';
+const FIX = '1.4.13-1';
 const FIX_ZIP = '/app0/data/kit/runtime-fix.zip';
 // The fix zip's ntdll/<size>/ntdll.prx replaces a runtime's ntdll.prx of exactly that many bytes (the one
 // a release shipped), so a build it wasn't made from is never touched (pc/vrtitle/patch_ntdll_unregister.py).
@@ -1036,6 +1036,14 @@ export function perfView() {
   try { return String(FileSystem.readFile(PERF_FILE)).startsWith('f') ? 1 : 2; } catch { return 2; }
 }
 export const nextPerfView = (level, by = 1) => (level + by + PERF_WORDS.length) % PERF_WORDS.length;
+/** The game page's words for its Performance view when the switch for every game shows more than the game's own, as
+ * core/perf.h prf_level counts them (the larger wins); null when the game's own counts. w28: a Quest game's page said
+ * "off" while the view stayed in front of the player, and nothing on the page said why. The game's 3 (a controller turned
+ * over) shows the view only while one is, so the switch counts over it. */
+export function perfOverWords(own, every = perfView()) {
+  const mine = own >= 3 ? 0 : own;
+  return every > mine ? `${PERF_WORDS[every]}, from Settings` : null;
+}
 export function setPerfView(level) {
   if (level) FileSystem.writeFile(PERF_FILE, level === 1 ? 'fps\n' : 'everything\n', {sync: true});
   else if (FileSystem.exists(PERF_FILE)) FileSystem.remove(PERF_FILE);
@@ -1847,13 +1855,14 @@ async function fetchRuntime(name, progress, probe) {
   note(`runtime ${name} ${version} installed`);
 }
 
-/** A new entry.ini with the picture size (picture.js), its width (picturewidth.js), the hand angle (handangle.js) and the
- * texture filtering (textures.js) the player set on the tile. */
+/** A new entry.ini with the picture size (picture.js), its width (picturewidth.js), the hand angle and turn (handangle.js)
+ * and the texture filtering (textures.js) the player set on the tile. */
 export function withPlayersOwn(text, title) {
-  const scale = pictureScale(title), angle = handOffset(title), width = pictureWidth(title);
+  const scale = pictureScale(title), angle = handOffset(title), turn = handTurn(title), width = pictureWidth(title);
   const wide = width ? withPictureWidth(text, width) : text;
   const sized = scale ? withPictureScale(wide, scale) : wide;
-  return withPlayersTextures(angle === null ? sized : withHandOffset(sized, angle), title);
+  const angled = angle === null ? sized : withHandOffset(sized, angle);
+  return withPlayersTextures(turn === null ? angled : withHandTurn(angled, turn), title);
 }
 
 async function buildTile(game, record, title, progress) {

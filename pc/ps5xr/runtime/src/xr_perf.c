@@ -108,12 +108,17 @@ int perf_draw(uint8_t *rgba, int pitch)
     return prf_draw(&P.m.out, P.level, rgba, pitch);
 }
 
+static const char *everywhere_from = OSD_FILE; /* where the every-game switch was read, for the log's why */
 static int everywhere(void)
 {
     char first = 0;
     FILE *f = fopen(OSD_FILE, "r");
-    if (!f)
-        return cfg_float("osd", 0.0f) > 0.0f ? PRF_ALL : PRF_OFF;
+    if (!f) {
+        const int on = cfg_float("osd", 0.0f) > 0.0f;
+        everywhere_from = on ? "osd in ps5xr.ini" : OSD_FILE;
+        return on ? PRF_ALL : PRF_OFF;
+    }
+    everywhere_from = OSD_FILE;
     if (fread(&first, 1, 1, f) != 1)
         first = 0;
     fclose(f);
@@ -139,7 +144,9 @@ void perf_frame(const perf_measured *m)
     if (P.want && !P.running)
         P.running = pthread_create(&P.th, NULL, sense_thread, NULL) == 0;
     if (P.level != was) {
-        XRLOG("performance view: %s", P.level == PRF_ALL ? "everything" : P.level ? "frames a second" : "off");
+        char why[160];
+        prf_why(why, sizeof why, set_value(VRSET_PERF), P.everywhere, P.turned, everywhere_from);
+        XRLOG("performance view: %s (%s)", P.level == PRF_ALL ? "everything" : P.level ? "frames a second" : "off", why);
         P.fresh = true;
     }
     if (prf_read(&P.m, m->now_us, m->hz)) {

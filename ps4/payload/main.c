@@ -56,6 +56,7 @@
 #include "prepare.h"
 #include "eboot_keep.h"
 #include "kernel_end.h"
+#include "move_tilt.h"
 #include "crash_look.h"
 #include "tile_ends.h"
 
@@ -358,8 +359,15 @@ static void serve_model(pid_t pid, uint64_t shared, const volatile uint64_t *arg
         got += n;
       }
       uint8_t more;
-      if (got == (int64_t)size && read(fd, &more, 1) == 1)
+      struct stat st;
+      if (got == (int64_t)size && read(fd, &more, 1) == 1) {
         got = -2;
+        /* a libSceVrHand of another firmware asks with its own model's size (732: 10.x's 3759606 for
+         * 13.60's 3964798-byte file); prepare.c's marker now keeps one from staying after an update */
+        if (fstat(fd, &st) == 0)
+          say("hand model %lu: %s holds %ld bytes, more than the %lu libSceVrHand gave: that library "
+              "isn't this firmware's build", (unsigned long)id, path, (long)st.st_size, (unsigned long)size);
+      }
       close(fd);
     }
   }
@@ -3350,17 +3358,20 @@ int main(void) {
   }
 }
 
-/* The Move controllers' angle the player set on the game's page (handangle.txt, degrees up): a turn about the
- * controller's own x for the agent's Move poses (vr.c g_move_tilt). */
+/* The Move controllers' angle the player set on the game's page: handangle.txt (degrees up, about the hand's
+ * own x) and handturn.txt (degrees left, about the hand's own up; VR Worlds w29), one quaternion for the agent's Move poses
+ * (vr.c g_move_tilt; move_tilt.h). */
 static void move_settings(const char *tid, uint64_t lo) {
   uint64_t va = agent_sym("g_move_tilt");
   if (!va)
     return;
   float *t = (float *)(g_mirror + va - lo);
-  double deg = clampd(title_setting(tid, "handangle.txt"), -30, 30), half = deg * 3.14159265358979 / 360.0;
-  t[0] = (float)sin(half), t[1] = 0.0f, t[2] = 0.0f, t[3] = (float)cos(half);
-  if (deg != 0)
-    say("Move controllers: turned %+d degrees in the hand (the game's page: handangle.txt)", (int)deg);
+  const double up = clampd(title_setting(tid, "handangle.txt"), -MOVE_TILT_MAX, MOVE_TILT_MAX);
+  const double left = clampd(title_setting(tid, "handturn.txt"), -MOVE_TILT_MAX, MOVE_TILT_MAX);
+  move_tilt_quat(up, left, t);
+  if (up != 0 || left != 0)
+    say("Move controllers: turned %+d degrees up and %d %s in the hand (the game's page: handangle.txt, handturn.txt)",
+        (int)up, (int)fabs(left), left < 0 ? "right" : "left");
 }
 
 /* The game's own VR settings (core/vrset.h: the picture and more, OUT_DIR/titles/<TITLEID>/vr.ini, from its page in

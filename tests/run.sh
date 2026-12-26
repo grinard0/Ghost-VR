@@ -503,6 +503,17 @@ done
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Ips4/payload \
     -o "$out/test_live_elf" tests/ps4/test_live_elf.c ps4/payload/live_elf.c &&
     "$out/test_live_elf" ${av_dumps[@]+"${av_dumps[@]}"} | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# TGOVR's cache of hand tracking's library across a firmware update (ps4/payload/prepare.c prepare_hand, 732: a
+# console updated from 10.x kept 10.x's libSceVrHand), the real prepare() over stand-ins, also on each real
+# decrypted libSceVrHand in GVR_FW_DUMPS a profile names
+hand_dumps=()
+for d in "${av_dirs[@]}"; do
+  [ -d "$d" ] && while IFS= read -r f; do hand_dumps+=("$f"); done < <(find "$d" -name 'libSceVrHand*.sprx' -size -16M)
+done
+cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-deprecated-declarations -fsanitize=address,undefined \
+    -Itests/ps4/stub -Ips4/payload -Icore -DSYS_LIB_DIR='"sys"' -o "$out/test_prepare_hand" tests/ps4/test_prepare_hand.c \
+    ps4/payload/prepare.c ps4/payload/fself.c ps4/payload/live_elf.c ps4/payload/rdna2gcn.c &&
+    "$out/test_prepare_hand" ${hand_dumps[@]+"${hand_dumps[@]}"} | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # TGOVR's read of the kernel log when a game goes (ps4/payload/kernel_end.c), on a real crash block
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Ips4/payload \
     -o "$out/test_kernel_end" tests/ps4/test_kernel_end.c ps4/payload/kernel_end.c &&
@@ -575,7 +586,7 @@ sed -n '/^+#define TILE_STEAMVR_LIBRARY/,/^ static void tile_registry/p' pc/vrti
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I"$out" -o "$out/test_steam_libraries" tests/pc/test_steam_libraries.c &&
     "$out/test_steam_libraries" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # The tile shell's steam_interfaces.txt for gbe_fork from the game's own Steam API (pc/vrtitle/patches/0008, Dreadhalls 549)
-sed -n '/^+static const char \*const tile_steam_itfs/,/NULL};$/p;/^+static int tile_steam_itf_word/,/^+}/p;/^+static int tile_steam_itf_scan/,/^+}/p;/^+static int tile_steam_interfaces/,/^+}/p' \
+sed -n '/^+static const char \*const tile_steam_itfs/,/NULL};$/p;/^+static char tile_steam_itf_unread/p;/^+static int tile_steam_itf_word/,/^+}/p;/^+static int tile_steam_itf_scan/,/^+}/p;/^+static int tile_steam_interfaces/,/^+}/p' \
     pc/vrtitle/patches/0008-steam-interfaces.patch | sed 's/^+//' > "$out/steam_interfaces.inc"
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I"$out" -o "$out/test_steam_interfaces" tests/pc/test_steam_interfaces.c &&
     "$out/test_steam_interfaces" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
@@ -911,6 +922,7 @@ node --no-warnings tests/app/test_entry.mjs || fail=1
 node --no-warnings tests/app/test_steamonline.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_reports.mjs || fail=1
 node --no-warnings tests/app/test_report_runs.mjs || fail=1 # runs.txt: the runs before the one sent (720)
+node --no-warnings tests/app/test_report_search.mjs || fail=1 # a PS4 report with no run found: search.txt (DOOM 3 VR w30)
 node --no-warnings tests/app/test_net.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_confirm.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_tgovr.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1

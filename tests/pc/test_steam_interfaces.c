@@ -4,8 +4,11 @@
 // versions come from the game's own DLL kept beside ours (Dreadhalls 549 keeps it as steam_api64.AG), one a line, each
 // once; a DLL naming more than two SteamClient versions is an emulator and gives none; Valve's from Steamworks 1.46 on
 // names SteamClient017 and its own, and gives SteamClient017 only, as gbe_fork's generate_interfaces does (RoboCop:
-// Rogue City 727, Steamv153, was called an emulator); a file already there stays.
+// Rogue City 727, Steamv153, was called an emulator); a file already there stays. With 0006's swap: a copy already ours
+// gets its list at a later start when the first couldn't read the original (Hogwarts Legacy 730/731), and the line
+// says why it couldn't.
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +36,29 @@ __attribute__((unused)) static void *title_malloc(size_t n) { return n > 4u << 2
 #define malloc title_malloc
 #include "steam_interfaces.inc"
 #undef malloc
+// 0006's swap of every other copy (tile_steam_api_copies, tests/run.sh's steam_copies.inc), with the shell's settings
+// step reduced to what matters here: steam_settings and the interface list beside that copy
+static int tile_copy_file(const char *src, const char *dst, int only_missing)
+{
+    (void)only_missing;
+    FILE *in = fopen(src, "rb"), *out = fopen(dst, "wb");
+    char buf[4096];
+    size_t n;
+    if (!in || !out) { if (in) fclose(in); if (out) fclose(out); return -1; }
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+    fclose(in);
+    fclose(out);
+    return 1;
+}
+static int tile_steam_settings(const char *dir, const char *api, unsigned *dlc)
+{
+    char p[PATH_MAX];
+    (void)dir; (void)dlc;
+    snprintf(p, sizeof p, "%s/steam_settings", api);
+    mkdir(p, 0777);
+    return tile_steam_interfaces(api) < 0 ? -1 : 0;
+}
+#include "steam_copies.inc"
 
 static int fails;
 #define EXPECT(what, cond) do { if (!(cond)) { printf("FAIL %s\n", what); fails++; } else printf("ok   %s\n", what); } while (0)
@@ -187,6 +213,44 @@ int main(void)
     text = slurp(path);
     EXPECT("a large DLL, piece by piece",
            l == 1 && text && !strcmp(text, "SteamClient017\nSteamUser018\nSTEAMHTMLSURFACE_INTERFACE_VERSION_003\nSteamUtils007\n"));
+    // Hogwarts Legacy 730/731 (1.4.11): Unreal loads Engine/.../Steamworks/Steamv154/Win64/steam_api64.dll by path. The
+    // swap kept Valve's there as steam_api64.dll.orig, the scan said "-2 interface versions from steam_api64.dll.orig" /
+    // "steam_api64.dll.orig (296408 bytes) can't be read" with no reason, and the game stopped on a dialog as the API
+    // loaded. A copy already ours was skipped at every later start, so its list was never tried again.
+    snprintf(api, sizeof api, "%s/hogwarts", root);
+    char engine[PATH_MAX], kit_dll[PATH_MAX];
+    snprintf(engine, sizeof engine, "%s/Engine/Binaries/ThirdParty/Steamworks/Steamv154/Win64", api);
+    snprintf(cmd, sizeof cmd, "mkdir -p '%s'", engine);
+    if (system(cmd)) return 1;
+    snprintf(kit_dll, sizeof kit_dll, "%s/kit/pcvr/steam/steam_api64.dll", root);
+    snprintf(path, sizeof path, "%s/steam_api64.dll", api);
+    put(path, ours, sizeof ours);                       /* tile_steam_api's own copy at the game's root (steam_dir "") */
+    /* Valve's kind: its own SteamClient0NN and SteamClient017 (the other versions stand in) */
+    static const char sdk154[] = "MZ..SteamUser023\0SteamFriends017\0SteamUtils010\0STEAMAPPS_INTERFACE_VERSION008\0"
+        "STEAMUGC_INTERFACE_VERSION017\0..SteamClient017\0....SteamClient021\0SteamAPI_Init";
+    snprintf(path, sizeof path, "%s/steam_api64.dll", engine);
+    put(path, sdk154, sizeof sdk154);
+    chmod(path, 0);                                     /* not readable at the first start */
+    unsigned swapped = 0;
+    said[0] = 0;
+    EXPECT("first start: the Engine copy is swapped", tile_steam_api_copies(api, api, kit_dll, sizeof ours, 0, &swapped) == 0 &&
+           swapped == 1);
+    EXPECT("and the line says why the original can't be read",
+           strstr(said, "steam_api64.dll.orig (") && strstr(said, "can't be read (open: errno 13"));
+    snprintf(path, sizeof path, "%s/steam_settings/steam_interfaces.txt", engine);
+    EXPECT("no list then", access(path, F_OK) != 0);
+    snprintf(path, sizeof path, "%s/steam_api64.dll.orig", engine);
+    chmod(path, 0644);
+    swapped = 0;
+    EXPECT("next start: nothing more to swap", tile_steam_api_copies(api, api, kit_dll, sizeof ours, 0, &swapped) == 0 &&
+           swapped == 0);
+    snprintf(path, sizeof path, "%s/steam_settings/steam_interfaces.txt", engine);
+    text = slurp(path);
+    EXPECT("but the copy Unreal loads gets its list now",
+           text && !strcmp(text, "SteamUser023\nSteamFriends017\nSteamUtils010\nSTEAMAPPS_INTERFACE_VERSION008\n"
+                                 "STEAMUGC_INTERFACE_VERSION017\nSteamClient017\n"));
+    snprintf(path, sizeof path, "%s/steam_settings", api);
+    EXPECT("the root copy (tile_steam_api's) is left to tile_steam_api", access(path, F_OK) != 0);
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
     if (system(cmd)) return 1;
     printf(fails ? "STEAM INTERFACES FAIL %d\n" : "STEAM INTERFACES PASS\n", fails);

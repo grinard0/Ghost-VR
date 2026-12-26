@@ -22,6 +22,9 @@
 #include <windows.h>
 #include <d3d11_1.h>
 #include <d3d11_3.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* one texture without its first `cut` levels; it goes when the texture does (its private data) */
 struct texfit
@@ -123,6 +126,228 @@ static UINT texfit_cut(const D3D11_TEXTURE2D_DESC *d, UINT *levels, UINT limit)
     /* a block compressed texture's largest level is made of whole blocks */
     while (n && ((d->Width >> n) % 4 || (d->Height >> n) % 4 || d->Width % (1u << n) || d->Height % (1u << n))) n--;
     return n;
+}
+
+/* -- what the game's textures hold, said when memory runs low ------------------------- */
+/* Ghostrunner 734 (UEVR, 3400x3468 an eye): DXVK's heap filled within a second of the first frame (+7170 MB of graphics
+ * memory, six 186 MB and eight 95 MB blocks among it) and again 35 s after a new game started, until DXVK refused
+ * allocations of 186 to 250 MB and the game was gone. Nothing said whose textures those were: render targets at the eye
+ * size (a smaller size next launch helps), textures loaded from disk (the limit above helps), or neither (buffers,
+ * DXVK's own). Every 2D texture made through the device from VR's start carries one of these until it goes; the lines
+ * come when the texture limit falls and when Direct3D 11 refuses a texture. */
+struct texheld
+{
+    IUnknown iface;
+    LONG refs;
+    struct texheld *prev, *next;
+    UINT64 bytes;
+    UINT w, h, format, made, cut;
+    const char *from;   /* the caller's module base */
+};
+static struct texheld texheld_all = {{0}, 0, &texheld_all, &texheld_all};
+static SRWLOCK texheld_lock = SRWLOCK_INIT;
+static LONG64 texheld_bytes[2];   /* loaded, made by the GPU (render targets, depth, unordered access) */
+static LONG texheld_count[2];
+static const GUID texheld_guid = {0x0b6d5e21, 0x7c4f, 0x4e0b, {0x8a, 0x61, 0x5d, 0x2f, 0x93, 0x0c, 0x71, 0xe4}};
+
+static HRESULT STDMETHODCALLTYPE texheld_QueryInterface(IUnknown *iface, REFIID iid, void **out)
+{
+    if (!IsEqualIID(iid, &IID_IUnknown)) { *out = NULL; return E_NOINTERFACE; }
+    IUnknown_AddRef(iface);
+    *out = iface;
+    return S_OK;
+}
+static ULONG STDMETHODCALLTYPE texheld_AddRef(IUnknown *iface) { return InterlockedIncrement(&((struct texheld *)iface)->refs); }
+static ULONG STDMETHODCALLTYPE texheld_Release(IUnknown *iface)
+{
+    struct texheld *t = (struct texheld *)iface;
+    const ULONG left = InterlockedDecrement(&t->refs);
+    if (left) return left;
+    AcquireSRWLockExclusive(&texheld_lock);
+    if (t->next)
+    {
+        t->prev->next = t->next, t->next->prev = t->prev;
+        texheld_bytes[t->made] -= (LONG64)t->bytes, texheld_count[t->made]--;
+    }
+    ReleaseSRWLockExclusive(&texheld_lock);
+    HeapFree(GetProcessHeap(), 0, t);
+    return 0;
+}
+static CONST_VTBL IUnknownVtbl texheld_vtbl = {texheld_QueryInterface, texheld_AddRef, texheld_Release};
+
+/* bits a pixel; block compressed formats by their 4x4 blocks */
+static UINT texheld_bits(UINT f)
+{
+    if (f >= 1 && f <= 4) return 128;
+    if (f >= 5 && f <= 8) return 96;
+    if (f >= 9 && f <= 22) return 64;
+    if ((f >= 48 && f <= 59) || f == 68 || f == 69 || f == 85 || f == 86 || f == 115) return 16;
+    if (f >= 60 && f <= 65) return 8;
+    if (f == 66) return 1;
+    if ((f >= 70 && f <= 72) || (f >= 79 && f <= 81)) return 4;
+    if ((f >= 73 && f <= 78) || (f >= 82 && f <= 84) || (f >= 94 && f <= 99)) return 8;
+    return 32;
+}
+static BOOL texheld_block(UINT f) { return texfit_block_format((DXGI_FORMAT)f); }
+static UINT64 texheld_size(const D3D11_TEXTURE2D_DESC *d)
+{
+    const UINT bits = texheld_bits(d->Format), block = texheld_block(d->Format);
+    UINT64 all = 0;
+    UINT l, levels = d->MipLevels;
+    if (!levels)
+        for (levels = 1; (d->Width | d->Height) >> levels; levels++) {}
+    for (l = 0; l < levels; l++)
+    {
+        UINT64 w = d->Width >> l ? d->Width >> l : 1, h = d->Height >> l ? d->Height >> l : 1;
+        if (block) w = (w + 3) & ~3ull, h = (h + 3) & ~3ull;
+        all += (w * h * bits + 7) / 8;
+    }
+    return all * (d->ArraySize ? d->ArraySize : 1) * (d->SampleDesc.Count ? d->SampleDesc.Count : 1);
+}
+static const char *texheld_format(UINT f, char *buf, size_t cap)
+{
+    static const struct { UINT f; const char *name; } names[] = {
+        {2, "RGBA32F"}, {10, "RGBA16F"}, {11, "RGBA16"}, {16, "RG32F"}, {19, "R32G8X24"}, {20, "D32S8"}, {24, "RGB10A2"},
+        {26, "R11G11B10F"}, {27, "RGBA8"}, {28, "RGBA8"}, {29, "RGBA8 sRGB"}, {34, "RG16F"}, {39, "R32"}, {40, "D32F"},
+        {41, "R32F"}, {44, "R24G8"}, {45, "D24S8"}, {49, "RG8"}, {53, "R16"}, {54, "R16F"}, {55, "D16"}, {61, "R8"},
+        {71, "BC1"}, {72, "BC1 sRGB"}, {74, "BC2"}, {77, "BC3"}, {78, "BC3 sRGB"}, {80, "BC4"}, {83, "BC5"}, {87, "BGRA8"},
+        {90, "BGRA8"}, {91, "BGRA8 sRGB"}, {95, "BC6H"}, {98, "BC7"}, {99, "BC7 sRGB"}};
+    UINT i;
+    for (i = 0; i < sizeof names / sizeof *names; i++)
+        if (names[i].f == f) return names[i].name;
+    snprintf(buf, cap, "format %u", f);
+    return buf;
+}
+
+/* the module a call came from: its base, from the few seen so far (no loader lock after the first call from each) */
+static const char *texheld_module(const void *pc)
+{
+    static struct { const char *base; SIZE_T size; } seen[32];
+    static volatile LONG n;
+    const char *p = pc;
+    HMODULE m;
+    LONG i;
+    for (i = 0; i < n; i++)
+        if (p >= seen[i].base && p < seen[i].base + seen[i].size) return seen[i].base;
+    if (!pc || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, pc, &m))
+        return NULL;
+    AcquireSRWLockExclusive(&texheld_lock);
+    if (n < (LONG)(sizeof seen / sizeof *seen))
+    {
+        const IMAGE_DOS_HEADER *dos = (const void *)m;
+        const IMAGE_NT_HEADERS *nt = (const void *)((const char *)m + dos->e_lfanew);
+        seen[n].base = (const char *)m, seen[n].size = nt->OptionalHeader.SizeOfImage;
+        InterlockedIncrement(&n);
+    }
+    ReleaseSRWLockExclusive(&texheld_lock);
+    return (const char *)m;
+}
+static const char *texheld_name(const char *base, char *buf, DWORD cap)
+{
+    const char *slash;
+    DWORD got = base ? GetModuleFileNameA((HMODULE)base, buf, cap) : 0;
+    if (!got || got >= cap) return "?";
+    slash = strrchr(buf, '\\');
+    return slash ? slash + 1 : buf;
+}
+
+static BOOL texheld_made(UINT bind) { return !!(bind & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS)); }
+
+/* the texture that was made (cut: without its first levels) */
+static void texheld_add(ID3D11Texture2D *texture, const D3D11_TEXTURE2D_DESC *made, UINT cut, const void *pc)
+{
+    struct texheld *t = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *t);
+    if (!t) return;
+    t->iface.lpVtbl = (void *)&texheld_vtbl;
+    t->refs = 1;
+    t->bytes = texheld_size(made);
+    t->w = made->Width << cut, t->h = made->Height << cut, t->format = made->Format, t->cut = cut;
+    t->made = texheld_made(made->BindFlags);
+    t->from = texheld_module(pc);
+    AcquireSRWLockExclusive(&texheld_lock);
+    t->prev = texheld_all.prev, t->next = &texheld_all;
+    texheld_all.prev->next = t, texheld_all.prev = t;
+    texheld_bytes[t->made] += (LONG64)t->bytes, texheld_count[t->made]++;
+    ReleaseSRWLockExclusive(&texheld_lock);
+    ID3D11Texture2D_SetPrivateDataInterface(texture, &texheld_guid, &t->iface);
+    texheld_Release(&t->iface);   /* the texture holds it now; one that couldn't take it leaves the list here */
+}
+
+/* The tally: the totals, then the largest kinds (same size, format, kind and module) on lines of their own. */
+#define TEXHELD_GROUPS 512
+struct texheld_group { UINT64 bytes; UINT w, h, format, made, n, cut; const char *from; };
+static int texheld_by_bytes(const void *a, const void *b)
+{
+    const UINT64 x = ((const struct texheld_group *)a)->bytes, y = ((const struct texheld_group *)b)->bytes;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+static void texheld_tally(const char *why)
+{
+    struct texheld_group *g = HeapAlloc(GetProcessHeap(), 0, TEXHELD_GROUPS * sizeof *g);
+    UINT n = 0, i, more = 0;
+    LONG64 bytes[2];
+    LONG count[2];
+    const struct texheld *t;
+    char line[480], name[MAX_PATH], fmt[24];
+    size_t at;
+    if (!g) return;
+    AcquireSRWLockShared(&texheld_lock);
+    bytes[0] = texheld_bytes[0], bytes[1] = texheld_bytes[1], count[0] = texheld_count[0], count[1] = texheld_count[1];
+    for (t = texheld_all.next; t != &texheld_all; t = t->next)
+    {
+        for (i = 0; i < n; i++)
+            if (g[i].w == t->w && g[i].h == t->h && g[i].format == t->format && g[i].made == t->made && g[i].from == t->from)
+                break;
+        if (i == n && n == TEXHELD_GROUPS) { more++; continue; }
+        if (i == n) { g[n].bytes = 0, g[n].w = t->w, g[n].h = t->h, g[n].format = t->format, g[n].made = t->made, g[n].n = 0;
+                      g[n].cut = 0, g[n].from = t->from, n++; }
+        g[i].bytes += t->bytes, g[i].n++, g[i].cut += !!t->cut;
+    }
+    ReleaseSRWLockShared(&texheld_lock);
+    qsort(g, n, sizeof *g, texheld_by_bytes);
+    texfit_log("textures held %s: %lld MB in %ld made by the GPU (render targets, depth, unordered access), %lld MB in %ld "
+               "loaded, %ld of them made smaller (2D textures the game and its mods made since VR started)%s", why,
+               (long long)(bytes[1] >> 20), count[1], (long long)(bytes[0] >> 20), count[0], texfit_count,
+               more ? ", and more kinds than counted" : "");
+    for (i = 0, at = 0, line[0] = 0; i < n && i < 8; i++)
+    {
+        int k = snprintf(line + at, sizeof line - at, "%s%ux%u %s %s x%u %lld MB%s from %s", at ? "; " : "", g[i].w, g[i].h,
+                         texheld_format(g[i].format, fmt, sizeof fmt), g[i].made ? "target" : "loaded", g[i].n,
+                         (long long)(g[i].bytes >> 20), g[i].cut ? " (made smaller)" : "", texheld_name(g[i].from, name, sizeof name));
+        if (k < 0 || (size_t)k >= sizeof line - at) { line[at] = 0; break; }
+        at += (size_t)k;
+        if (i % 4 == 3 || i + 1 == n)
+        {
+            texfit_log("textures held, the largest kinds: %s", line);
+            at = 0, line[0] = 0;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, g);
+}
+
+/* the limit fell (or first came): the textures as they are then */
+static void texheld_limit(UINT limit)
+{
+    static volatile LONG last;
+    const LONG was = last;
+    char why[64];
+    if (!limit || (was && (UINT)was <= limit) || InterlockedCompareExchange(&last, (LONG)limit, was) != was) return;
+    snprintf(why, sizeof why, "as the texture limit fell to %u", limit);
+    texheld_tally(why);
+}
+
+/* Direct3D 11 refused a texture: what was asked, by whom, and what is held (the first three times, then at each doubling) */
+static void texheld_refused(const D3D11_TEXTURE2D_DESC *d, HRESULT hr, const void *pc)
+{
+    static volatile LONG refused;
+    const LONG n = InterlockedIncrement(&refused);
+    char name[MAX_PATH], fmt[24];
+    if (n > 3 && (n & (n - 1))) return;
+    texfit_log("textures: Direct3D 11 refused a %ux%u %s %s of %u levels x%u (%lld MB, hr 0x%08lx) for %s, %ld refused so far",
+               d->Width, d->Height, texheld_format(d->Format, fmt, sizeof fmt), texheld_made(d->BindFlags) ? "target" : "texture",
+               d->MipLevels, d->ArraySize, (long long)(texheld_size(d) >> 20), (unsigned long)hr,
+               texheld_name(texheld_module(pc), name, sizeof name), n);
+    texheld_tally("when it was refused");
 }
 
 /* -- the replaced methods ------------------------------------------------------------ */
@@ -249,33 +474,43 @@ static void texfit_texture_table(ID3D11Texture2D *texture)
 static HRESULT STDMETHODCALLTYPE texfit_CreateTexture2D(ID3D11Device *iface, const D3D11_TEXTURE2D_DESC *desc, const D3D11_SUBRESOURCE_DATA *data, ID3D11Texture2D **out)
 {
     const BOOL first = texfit_enter();
-    UINT levels, cut = first && desc && out ? texfit_cut(desc, &levels, texfit_limit()) : 0;
+    const void *pc = __builtin_return_address(0);
+    const UINT limit = first && desc && out ? texfit_limit() : 0;
+    UINT levels, cut = limit ? texfit_cut(desc, &levels, limit) : 0, made_cut = 0;
     D3D11_SUBRESOURCE_DATA *less = NULL;
+    D3D11_TEXTURE2D_DESC small;
     HRESULT hr = E_FAIL;
+    if (limit) texheld_limit(limit);
     if (cut && !(data && !(less = texfit_data(data, levels, desc->ArraySize, cut))))
     {
-        D3D11_TEXTURE2D_DESC small = *desc;
+        small = *desc;
         small.Width >>= cut, small.Height >>= cut, small.MipLevels = levels - cut;
         if (SUCCEEDED(hr = texfit_real.CreateTexture2D(iface, &small, less, out)))
         {
             texfit_texture_table(*out);
             texfit_keep(*out, desc, levels, cut);
+            made_cut = cut;
         }
         HeapFree(GetProcessHeap(), 0, less);
     }
     if (FAILED(hr)) hr = texfit_real.CreateTexture2D(iface, desc, data, out);
+    if (first && desc && out && SUCCEEDED(hr) && *out) texheld_add(*out, made_cut ? &small : desc, made_cut, pc);
+    else if (first && desc && out && FAILED(hr)) texheld_refused(desc, hr, pc);
     texfit_leave(first);
     return hr;
 }
 static HRESULT STDMETHODCALLTYPE texfit_CreateTexture2D1(ID3D11Device3 *iface, const D3D11_TEXTURE2D_DESC1 *desc, const D3D11_SUBRESOURCE_DATA *data, ID3D11Texture2D1 **out)
 {
     const BOOL first = texfit_enter();
-    D3D11_TEXTURE2D_DESC plain = {0};
+    const void *pc = __builtin_return_address(0);
+    D3D11_TEXTURE2D_DESC plain = {0}, made;
     D3D11_SUBRESOURCE_DATA *less = NULL;
     HRESULT hr = E_FAIL;
-    UINT levels, cut = 0;
+    UINT levels, cut = 0, made_cut = 0;
+    const UINT limit = first && desc && out ? texfit_limit() : 0;
     if (desc) memcpy(&plain, desc, sizeof plain);   /* TEXTURE2D_DESC1 is the same with TextureLayout after it */
-    if (first && desc && out && desc->TextureLayout == D3D11_TEXTURE_LAYOUT_UNDEFINED) cut = texfit_cut(&plain, &levels, texfit_limit());
+    if (limit) texheld_limit(limit);
+    if (limit && desc->TextureLayout == D3D11_TEXTURE_LAYOUT_UNDEFINED) cut = texfit_cut(&plain, &levels, limit);
     if (cut && !(data && !(less = texfit_data(data, levels, desc->ArraySize, cut))))
     {
         D3D11_TEXTURE2D_DESC1 small = *desc;
@@ -284,10 +519,14 @@ static HRESULT STDMETHODCALLTYPE texfit_CreateTexture2D1(ID3D11Device3 *iface, c
         {
             texfit_texture_table((ID3D11Texture2D *)*out);
             texfit_keep((ID3D11Texture2D *)*out, &plain, levels, cut);
+            memcpy(&made, &small, sizeof made);
+            made_cut = cut;
         }
         HeapFree(GetProcessHeap(), 0, less);
     }
     if (FAILED(hr)) hr = texfit_real.CreateTexture2D1(iface, desc, data, out);
+    if (first && desc && out && SUCCEEDED(hr) && *out) texheld_add((ID3D11Texture2D *)*out, made_cut ? &made : &plain, made_cut, pc);
+    else if (first && desc && out && FAILED(hr)) texheld_refused(&plain, hr, pc);
     texfit_leave(first);
     return hr;
 }

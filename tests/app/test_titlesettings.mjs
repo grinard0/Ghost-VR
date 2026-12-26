@@ -62,6 +62,16 @@ m.nextTitleSetting('CUSA12801', m.HAND_ANGLE); m.nextTitleSetting('CUSA12801', m
 expect('Move hand angle 8 degrees up: handangle.txt 8, read by the payload\'s move_settings',
   files.get('/data/tgovr/titles/CUSA12801/handangle.txt') === '8\n' && m.settingLabel(m.HAND_ANGLE, '8') === 'Move hand angle: 8° up'
   && readFileSync(join(here, '../../ps4/payload/main.c'), 'utf8').includes('"handangle.txt"'));
+// the side angle (VR Worlds w29: "adjust the tilt of the hands, a bit to the left"): handturn.txt in degrees left
+expect('Move hand turn: the game\'s own by default', m.settingLabel(m.HAND_TURN, m.titleSetting('CUSA01690', m.HAND_TURN)) === 'Move hand turn: as the game has it');
+m.nextTitleSetting('CUSA01690', m.HAND_TURN);
+expect('Move hand turn 4 degrees left: handturn.txt 4, read by the payload\'s move_settings',
+  files.get('/data/tgovr/titles/CUSA01690/handturn.txt') === '4\n' && m.settingLabel(m.HAND_TURN, '4') === 'Move hand turn: 4° left'
+  && readFileSync(join(here, '../../ps4/payload/main.c'), 'utf8').includes('"handturn.txt"'));
+for (let i = 0; i < 4; i++) m.nextTitleSetting('CUSA01690', m.HAND_TURN);
+expect('then to the right: -4 is 4° right', files.get('/data/tgovr/titles/CUSA01690/handturn.txt') === '-4\n' && m.settingLabel(m.HAND_TURN, '-4') === 'Move hand turn: 4° right');
+m.nextTitleSetting('CUSA01690', m.HAND_TURN, -5);
+expect('back to the game\'s own: no file', !files.has('/data/tgovr/titles/CUSA01690/handturn.txt'));
 const before = files.size;
 expect('off the console (the preview): kept in memory, no file written', m.titleSetting('PREVIEW1', m.SHARPEN, null) === null
   && m.setTitleSetting('PREVIEW1', m.SHARPEN, '1', null) === '1' && m.titleSetting('PREVIEW1', m.SHARPEN, null) === '1' && files.size === before);

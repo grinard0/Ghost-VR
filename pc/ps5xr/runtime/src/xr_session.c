@@ -335,6 +335,12 @@ static xpose rot_x(float deg)
     return r;
 }
 
+static xpose rot_y(float deg)
+{
+    xpose r = {{0, sinf(DEG(deg) * 0.5f), 0, cosf(DEG(deg) * 0.5f)}, {0, 0, 0}};
+    return r;
+}
+
 /* A Touch controller's aim pose, as games see it on Meta's runtime: 60 degrees below its grip pose and 10 cm ahead of
  * it, the same for both hands (VirtualDesktop-OpenXR measured both poses on one controller; SteamVR's own files for the
  * controller come to 58). PS5XR shows the Sense controllers as Touch controllers, but gave one pose for both: a game that
@@ -348,8 +354,12 @@ static xpose hand_pose(const ps5xr_session *s, int hand, int kind, const psvr2_c
     xpose p = pose_of(kind == 1 && c->source == 4 ? &c->aim : &c->pose);
     if (c->source == 1) {
         /* A Sense controller's tracked pose, turned into the grip pose a Touch controller has in the same hand, and from
-         * there into its aim pose (each tunable in ps5xr.ini). */
+         * there into its aim pose (each tunable in ps5xr.ini). hand_yaw then turns both about the hand's own up, the
+         * same way on both hands: the app's Hand turn, for a game whose hands point to one side (VR Worlds w29: "adjust
+         * the tilt of the hands, a bit to the left"), where the pitch alone went only up or down. */
         p = xp_mul(p, rot_x(kind == 1 ? s->aim_pitch_deg : s->grip_pitch_deg));
+        if (s->hand_yaw_deg != 0.0f)
+            p = xp_mul(p, rot_y(s->hand_yaw_deg));
         xpose off = {{0, 0, 0, 1}, {s->grip_offset[0] * (buttons_side(hand) ? 1.0f : -1.0f), s->grip_offset[1], s->grip_offset[2]}};
         p = xp_mul(p, off);
         if (kind == 1)
@@ -516,6 +526,15 @@ static XrResult XRAPI_CALL x_CreateSession(XrInstance instance, const XrSessionC
      * starts from it: the same number unless a game's laser alone is off. */
     s->grip_pitch_deg = cfg_float("grip_pitch", 32.0f);
     s->aim_pitch_deg = cfg_float("aim_pitch", 32.0f);
+    s->hand_yaw_deg = cfg_float("hand_yaw", 0.0f);
+    if (s->grip_pitch_deg != 32.0f || s->aim_pitch_deg != 32.0f || s->hand_yaw_deg != 0.0f) {
+        char turned[64] = "";
+        if (s->hand_yaw_deg != 0.0f)
+            snprintf(turned, sizeof turned, ", both turned %.0f degrees %s (Hand turn)", fabsf(s->hand_yaw_deg),
+                     s->hand_yaw_deg < 0 ? "right" : "left");
+        XRLOG("hands: the grip %.0f degrees up from the controller, the aim from %.0f (32 unless the game's page sets "
+              "Hand angle)%s", s->grip_pitch_deg, s->aim_pitch_deg, turned);
+    }
     s->grip_offset[0] = cfg_float("grip_x", 0.0f);
     s->grip_offset[1] = cfg_float("grip_y", 0.0f);
     s->grip_offset[2] = cfg_float("grip_z", 0.0f);

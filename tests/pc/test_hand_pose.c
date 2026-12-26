@@ -7,6 +7,9 @@
  *   the grip     32 degrees above the tracked pose, where it has been since Half-Life: Alyx was measured
  *   the aim      60 degrees below that grip, at the offset Meta's runtime has, on both hands
  *   Hand angle   the app's setting (PW_PS5XR_GRIP_PITCH and PW_PS5XR_AIM_PITCH, equal) turns both by the same angle
+ *   Hand turn    PW_PS5XR_HAND_YAW turns both hands left (right below 0) about the hand's own up: a hand held level
+ *                points that many degrees to the side, grip and aim, at the same height (VR Worlds w29: "adjust the tilt
+ *                of the hands, a bit to the left"; up or down was all a page could do), and the start says so
  *   the log      a pulled trigger says where the hand points from where the head looks, and which pose the game reads
  *                (Borderlands 2 VR 690: "crosshair 20 deg off to the right", and nothing said whether the hand was)
  *   the rest     a remote headset's aim pose and the DualSense's hand stay as they are
@@ -135,6 +138,34 @@ static void check_sense(const char *what, float want)
     }
 }
 
+/* how far a space's forward (-z) points left of the base's, in degrees */
+static float left_of(XrSpace sp)
+{
+    const XrQuaternionf q = at(sp, local, NULL).orientation;
+    const float fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+    return atan2f(-fx, -fz) * 57.29578f;
+}
+
+/* a hand held level (the controller 32 degrees down, under the grip): both poses turned `want` degrees left */
+static void check_turn(const char *what, float want)
+{
+    for (int h = 0; h < 2; h++) {
+        float g, a;
+        hold(h, 1, -32);
+        at(gs[h], local, &g);
+        at(as[h], local, &a);
+        const float gl = left_of(gs[h]), al = left_of(as[h]);
+        CHECK(fabsf(gl - want) < 0.1f && fabsf(g) < 0.1f, "%s, %s: the grip points %.1f left %.1f up, %.1f left level asked",
+              what, HANDS[h], (double)gl, (double)g, (double)want);
+        CHECK(fabsf(al - want) < 0.1f && fabsf(a + 60) < 0.1f, "%s, %s: the aim points %.1f left %.1f up, %.1f left -60 asked",
+              what, HANDS[h], (double)al, (double)a, (double)want);
+        XrPosef d = at(as[h], gs[h], NULL);
+        CHECK(fabsf(d.position.x) < 1e-4f && fabsf(d.position.y + 0.06727f) < 1e-4f && fabsf(d.position.z + 0.07348f) < 1e-4f,
+              "%s, %s: the aim is still %.4f %.4f %.4f m from the grip", what, HANDS[h], (double)d.position.x,
+              (double)d.position.y, (double)d.position.z);
+    }
+}
+
 static unsigned told(const char *want)
 {
     static char log[65536];
@@ -185,6 +216,8 @@ int main(void)
     poses_open();
     sync();
     check_sense("as it is", 32);
+    check_turn("as it is", 0);
+    CHECK(!told("hands: the grip"), "as it is: the start says nothing about the hands");
     check_told();
     for (int h = 0; h < 2; h++) {
         float g, a;
@@ -205,7 +238,34 @@ int main(void)
     poses_open();
     sync();
     check_sense("16 degrees down", 16);
+    CHECK(told("hands: the grip 16 degrees up from the controller, the aim from 16 (32 unless the game's page sets Hand "
+               "angle)\n") == 1, "16 degrees down: the start says so");
     poses_close();
+    /* the app's Hand turn, 8 left, Hand angle as it is: VR Worlds w29's "a bit to the left" */
+    unsetenv("PW_PS5XR_GRIP_PITCH");
+    unsetenv("PW_PS5XR_AIM_PITCH");
+    setenv("PW_PS5XR_HAND_YAW", "8", 1);
+    poses_open();
+    sync();
+    check_turn("8 degrees left", 8);
+    CHECK(told("hands: the grip 32 degrees up from the controller, the aim from 32 (32 unless the game's page sets Hand "
+               "angle), both turned 8 degrees left (Hand turn)") == 1, "8 degrees left: the start says so");
+    poses_close();
+    /* 8 right with 16 down: the turn is the hand's own, whatever its angle */
+    setenv("PW_PS5XR_GRIP_PITCH", "16", 1);
+    setenv("PW_PS5XR_AIM_PITCH", "16", 1);
+    setenv("PW_PS5XR_HAND_YAW", "-8", 1);
+    poses_open();
+    sync();
+    for (int h = 0; h < 2; h++) {
+        float g;
+        hold(h, 1, -16);
+        at(gs[h], local, &g);
+        CHECK(fabsf(left_of(gs[h]) + 8) < 0.1f && fabsf(g) < 0.1f, "16 down and 8 right, %s: the grip %.1f left %.1f up",
+              HANDS[h], (double)left_of(gs[h]), (double)g);
+    }
+    poses_close();
+    unsetenv("PW_PS5XR_HAND_YAW");
     printf(failures ? "hand pose: %d failure(s)\n" : "hand pose: ok (the aim pose is a Touch controller's, 60 degrees below the grip)\n", failures);
     return failures != 0;
 }

@@ -119,6 +119,12 @@ PS VR2. The game thinks it's talking to a PS VR.
 
 > **The stick presses things in a menu?.** A Move has no stick, so in a Move game the stick is buttons. If the game also takes a DualShock 4, turn on **Sense as gamepad** in its **VR settings > Buttons**: both Sense controllers are then its DualShock 4, with real sticks. **Create** is the touch pad's click there.
 
+### Hands at the wrong angle
+
+If the Moves in a game point a little too high, too low or to one side, open the game's page. **Move hand angle** turns
+them up or down and **Move hand turn** turns them left or right, in 4° steps. Set it, then start the game.
+**as it is** puts each back to the game's own.
+
 ### Your seat
 
 TGOVR places you where the headset is when VR starts. It re-seats you on its own when the headset's
@@ -268,6 +274,8 @@ To play without the script extender, take its loader .exe out of the folder.
 The page of a PC game has **Hand angle**. Ghost VR turns the Sense controllers into the hands and pointers a PC game
 expects at one angle that suits most games. If a game's hands or laser sit too high or too low, press it to go
 through 4° steps down or up, then start the game. **Hand angle: as it is** goes back to Ghost VR's own.
+
+If they point to one side, **Hand turn** turns both hands left or right the same way, also in 4° steps.
 
 Up to 1.4.4 some games with OpenXR of their own had hands or lasers far too high. If you set an angle for one of those,
 put it back to **as it is** first.
@@ -690,6 +698,12 @@ zip of the original game in `Download`. Use your own copy of the original.
 Quest games have their menu on the left controller, which is **Create** on PS VR2. **Options** on the right one opens it
 too. Hold either for a second to recentre.
 
+### Hands at the wrong angle
+
+The page of a Quest game has **Hand angle** and **Hand turn**, like a PC game's. Hand angle turns the hands and the
+pointer up or down, Hand turn turns them left or right, in 4° steps. Set it, then start the game. **as it is** goes back
+to Ghost VR's own.
+
 ### Signing in to Meta
 
 The sign-in doesn't download games. Ghost VR can't take them from Meta's store, so you always add your
@@ -1033,6 +1047,8 @@ Nothing here helps? [Send a report](https://theghostonline.dev/manual/ghost-vr/r
 6. **Send.** You get a report number back. A clip keeps sending in the background.
 
 > **Your logs and captures stay private.** Logs, screenshots and clips sent with a report are only visible to the Ghost VR account, never on the public list or Discord. You can delete your own report later from the same page, and they go with it.
+
+> **Your game's settings go with it.** A PC or Quest game's report includes what its page saved (Picture size, Performance view, buttons, Hand angle) and whether Performance view is on for every game from Settings > In the headset, so a setting that didn't reach the game shows up. A PS4 game's report goes even when TGOVR's log doesn't have that game's run, with a note of what was looked for, so a run that went missing can be found.
 
 ### When the game has a mod
 
@@ -1400,7 +1416,7 @@ from a menu) it does this:
 5. **Become a PS VR2 app.** The system only lets a PS VR2 app switch the output to the headset, so
    TGOVR marks the game as one in the console's own record of it.
 
-> **One profile per firmware.** Every firmware moves things around inside the kernel and the system libraries. TGOVR carries a profile for each of the 31 supported firmware versions, built from that firmware's own files.
+> **One profile per firmware.** Every firmware moves things around inside the kernel and the system libraries. TGOVR carries a profile for each of the 31 supported firmware versions, built from that firmware's own files. The libraries it builds from them, hand tracking's too, are tied to the firmware they came from, so after a firmware update TGOVR builds them again by itself.
 
 ### Translating the headset
 
@@ -1499,7 +1515,7 @@ Wine like a PC game and PS5XR answers. Getting it to run on a PS5 took a layer o
 | | |
 |---|---|
 | **Translated code in one pool** | Venture asks for 1 GB of memory for every thread it translates. On the PS5 that ran out after a dozen threads, so Ghost VR hands translated code out of one shared pool instead |
-| **A guest memory area that fits** | Venture wants 1 TB for the game's memory, more than a PS5 title can reserve. Up to Venture 0.2.5.1 Ghost VR sized it to the largest gap Wine leaves (384 GB). Since 0.3.2.3 Venture looks for a smaller area below 512 GB by itself, inside that gap |
+| **A guest memory area that fits** | Venture wants 1 TB for the game's memory, more than a PS5 title can reserve. Up to Venture 0.2.5.1 Ghost VR sized it to the largest gap Wine leaves (384 GB). Since 0.3.2.3 Venture looks for a smaller area below 512 GB by itself, inside that gap. 0.3.2.4 (Ghost VR 1.4.13) also picks how it uploads compressed textures by their kind, a fix for crashes on AMD GPUs |
 | **Java on the console** | Venture converts a game's Java with a second program, which Wine on the PS5 can't start. Ghost VR does the conversion inside the game's own Java machine |
 | **All of Android's classes** | Venture has its own copy of the parts of Android its tested games use, about a fifth of it. A game that only mentioned another part stopped with "NoClassDefFoundError", as The Thrill of the Fight 2 did over a camera listener. Ghost VR adds the other 3,700 from Android's own published API: they do nothing and answer as on a device without that feature, and Venture's log names each one a game calls |
 | **Writing into itself** | Venture writes the game's signal frames through a call that fails in the PS5's single-process Wine, so Ghost VR copies them directly |

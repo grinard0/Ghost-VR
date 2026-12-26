@@ -42,39 +42,34 @@ static void look_buttons(void)
 int sceKernelGetAppInfo(int pid, void *info);
 #endif
 
-/* "FAKE79001" or "PPSA12345" from the kernel's record of this process: the app's ID, 8 bytes, then the title ID */
-static bool title_id(char out[16])
+/* This process's title ID from the kernel's record of it (vrf_title_id). rc: the call's answer, -1 where there is none. */
+static bool title_id(char out[16], int *rc)
 {
+    *rc = -1;
+    out[0] = 0;
 #if !defined(__APPLE__) && !defined(__linux__)
     uint8_t info[0x500]; /* the kernel writes less; prospero-win leaves it this much */
     memset(info, 0, sizeof info);
-    if (sceKernelGetAppInfo(getpid(), info) != 0)
+    if ((*rc = sceKernelGetAppInfo(getpid(), info)) != 0)
         return false;
-    for (size_t at = 8; at <= 0x18; at++) { /* four letters and five digits, wherever the record keeps them */
-        const char *t = (const char *)info + at;
-        int n = 0;
-        while (n < 9 && (n < 4 ? t[n] >= 'A' && t[n] <= 'Z' : t[n] >= '0' && t[n] <= '9'))
-            n++;
-        if (n == 9) {
-            memcpy(out, t, 9);
-            out[9] = 0;
-            return true;
-        }
-    }
+    return vrf_title_id(info, sizeof info, out);
 #else
-    (void)out;
-#endif
     return false;
+#endif
 }
 
 static void set_open(void)
 {
     char dir[64], id[16];
+    int rc = 0;
     const char *at = cfg_str("vr_dir", NULL);
     memset(&S, 0, sizeof S);
-    if ((!at || !*at) && title_id(id)) {
+    if ((!at || !*at) && title_id(id, &rc)) {
         snprintf(dir, sizeof dir, "/data/ghostvr/games/%s", id);
         at = dir;
+    } else if (!at || !*at) {
+        XRLOG("settings: no folder for this game's (no vr_dir, and the kernel's record of this process, rc 0x%08x, names no "
+              "title): all as they come, the game page's aren't read", (unsigned)rc);
     }
     vrf_open(&S.f, at, VRSET_PC, NULL);
     /* the game's own engine has its Graphics settings from its start (the app writes them for UEVR and Unreal), so they

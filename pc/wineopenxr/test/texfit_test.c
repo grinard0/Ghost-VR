@@ -22,7 +22,7 @@
 static UINT limit_now;
 #include "texfit.h"
 static UINT texfit_limit(void) { return limit_now; }
-static char logged[4096];
+static char logged[65536];
 static void texfit_log(const char *format, ...)
 {
     va_list a;
@@ -369,9 +369,76 @@ int main(void)
         else printf("texfit: no ID3D11Device3 in this DXVK, its methods not run\n");
     }
 
+    /* What is held, said when the limit falls and when Direct3D 11 refuses a texture (Ghostrunner 734: UEVR at 3400x3468
+     * an eye, DXVK's heap full a second after the first frame, then allocations of 186 to 250 MB refused and the game
+     * gone, with nothing saying whose textures held the memory). Its double-wide targets, as the game asks for them. */
+    {
+        ID3D11Texture2D *rt[5] = {0}, *big = NULL, *small = NULL;
+        D3D11_TEXTURE2D_DESC wide = {6800, 3468, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                     D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        D3D11_TEXTURE2D_DESC colour = wide, depth = wide, huge = wide;
+        const LONG64 had = texheld_bytes[1], loaded = texheld_bytes[0];
+        const LONG had_n = texheld_count[1];
+        const char *at;
+        size_t from;
+        HRESULT hr;
+        colour.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        depth.Format = DXGI_FORMAT_D32_FLOAT, depth.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        hr = ID3D11Device_CreateTexture2D(device, &wide, NULL, &rt[0]);
+        if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(device, &wide, NULL, &rt[1]);
+        if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(device, &colour, NULL, &rt[2]);
+        if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(device, &colour, NULL, &rt[3]);
+        if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(device, &depth, NULL, &rt[4]);
+        CHECK(SUCCEEDED(hr), "734's targets made (hr 0x%08lx)", (unsigned long)hr);
+        CHECK(texheld_count[1] - had_n == 5 && texheld_bytes[1] - had == 2 * 188659200ll + 3 * 94329600ll,
+              "five targets counted at their size: %ld, %lld bytes", texheld_count[1] - had_n, (long long)(texheld_bytes[1] - had));
+        CHECK(texheld_bytes[0] == loaded, "targets aren't counted as loaded");
+        small = made_empty(2048, 2048, 12);   /* cut at the 1024 limit: counted at what was made */
+        CHECK(texheld_bytes[0] - loaded == 699064, "a cut texture counted at its made size (%lld bytes)", (long long)(texheld_bytes[0] - loaded));
+
+        from = strlen(logged);
+        limit_now = 256;
+        big = made_empty(512, 512, 10);
+        at = strstr(logged + from, "textures held as the texture limit fell to 256: ");
+        CHECK(at != NULL, "the limit falling says what is held:\n%s", logged + from);
+        CHECK(at && strstr(at, "MB in "), "with totals");
+        at = strstr(logged + from, "textures held, the largest kinds: 6800x3468 RGBA16F target x2 359 MB from texfit_test.exe; "
+                                   "6800x3468 RGBA8 target x2 179 MB from texfit_test.exe; 6800x3468 D32F target x1 89 MB from texfit_test.exe");
+        CHECK(at != NULL, "the largest kinds first, with their size, format, count and module:\n%s", logged + from);
+        CHECK(strstr(logged + from, "2048x2048 BC1 loaded x") && strstr(logged + from, "(made smaller) from texfit_test.exe"),
+              "a cut kind says so:\n%s", logged + from);
+        from = strlen(logged);
+        limit_now = 512;
+        ID3D11Texture2D_Release(big);
+        big = made_empty(512, 512, 10);
+        CHECK(!strstr(logged + from, "textures held"), "a limit going up again says nothing");
+
+        from = strlen(logged);
+        huge.Width = huge.Height = 65536;
+        {
+            ID3D11Texture2D *none = NULL;
+            hr = ID3D11Device_CreateTexture2D(device, &huge, NULL, &none);
+            CHECK(FAILED(hr) && !none, "a 65536x65536 target is refused (hr 0x%08lx)", (unsigned long)hr);
+            if (none) ID3D11Texture2D_Release(none);
+        }
+        CHECK(strstr(logged + from, "textures: Direct3D 11 refused a 65536x65536 RGBA16F target of 1 levels x1 (32768 MB, hr 0x") &&
+              strstr(logged + from, ") for texfit_test.exe, 1 refused so far"), "a refusal says what was asked and by whom:\n%s", logged + from);
+        CHECK(strstr(logged + from, "textures held when it was refused: "), "and what is held then");
+
+        for (int i = 0; i < 5; i++) if (rt[i]) ID3D11Texture2D_Release(rt[i]);
+        ID3D11Texture2D_Release(small);
+        ID3D11Texture2D_Release(big);
+        ID3D11DeviceContext_Flush(context);
+        CHECK(texheld_count[1] == had_n && texheld_bytes[1] == had && texheld_bytes[0] == loaded,
+              "released textures leave the tally (%ld targets, %lld and %lld bytes)", texheld_count[1] - had_n,
+              (long long)(texheld_bytes[1] - had), (long long)(texheld_bytes[0] - loaded));
+    }
+
     ID3D11Texture2D_Release(t);
     ID3D11DeviceContext_ClearState(context);
     ID3D11DeviceContext_Flush(context);
+    CHECK(texheld_count[0] == 0 && texheld_count[1] == 0 && texheld_bytes[0] == 0 && texheld_bytes[1] == 0,
+          "nothing held once every texture made through the device is gone (%ld %ld)", texheld_count[0], texheld_count[1]);
     CHECK(texfit_count == 0, "nothing kept for textures that are gone (%ld)", texfit_count);
     CHECK(strstr(logged, "made smaller"), "the log says so");
     printf("%s", logged);

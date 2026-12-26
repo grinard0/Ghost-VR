@@ -164,6 +164,43 @@ static inline int prf_level(float setting, int everywhere, int turned)
 /* The file's first letter: f = frames a second only, anything else (older versions wrote "resolution") all of it. */
 static inline int prf_everywhere(int there, char first) { return !there ? PRF_OFF : first == 'f' ? PRF_FPS : PRF_ALL; }
 
+/* Why the view is what prf_level made it, for the log line beside it: which switch counted and what the other said. `from`
+ * names where the every-game switch was read (the app's file, or ps5xr.ini's osd). A player who set it off on the game's
+ * page and still saw it (w28, a Quest game) can't be told why without this: the page's "off" loses to the switch in
+ * Settings > In the headset, which no log named. Writes at most cap bytes; out is "" for cap 0. */
+static inline unsigned prf_cat(char *out, unsigned cap, unsigned at, const char *text)
+{
+    while (text && *text && at + 1 < cap)
+        out[at++] = *text++;
+    if (cap)
+        out[at < cap ? at : cap - 1] = 0;
+    return at;
+}
+static inline void prf_why(char *out, unsigned cap, float setting, int everywhere, int turned, const char *from)
+{
+    static const char *const word[] = {"off", "frames a second", "everything", "controller turned over"};
+    const int s = setting >= PRF_TURNED ? PRF_TURNED : setting >= PRF_ALL ? PRF_ALL : setting >= PRF_FPS ? PRF_FPS : PRF_OFF;
+    const int own = s == PRF_TURNED ? (turned ? PRF_ALL : PRF_OFF) : s;
+    const int e = everywhere < PRF_OFF ? PRF_OFF : everywhere > PRF_ALL ? PRF_ALL : everywhere;
+    unsigned at = prf_cat(out, cap, 0, "");
+    if (e > own) {
+        at = prf_cat(out, cap, at, "every game's switch: ");
+        at = prf_cat(out, cap, at, word[e]);
+        at = prf_cat(out, cap, at, " (");
+        at = prf_cat(out, cap, at, from && *from ? from : "?");
+        at = prf_cat(out, cap, at, "); this game's: ");
+    } else {
+        at = prf_cat(out, cap, at, "this game's: ");
+    }
+    at = prf_cat(out, cap, at, word[s]);
+    if (s == PRF_TURNED)
+        at = prf_cat(out, cap, at, turned ? ", and one is" : ", none is");
+    if (e <= own) {
+        at = prf_cat(out, cap, at, "; every game's: ");
+        prf_cat(out, cap, at, word[e]);
+    }
+}
+
 /* A Sense controller turned over on purpose: its top at least 135 degrees from up for 0.6 s; up again past 110. */
 typedef struct {
     uint64_t since[2];

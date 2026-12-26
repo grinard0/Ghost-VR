@@ -1,8 +1,8 @@
 diff --git a/native/wine64_main.c b/native/wine64_main.c
-index d092f2c..802fd65 100644
+index d092f2c..cb5e184 100644
 --- a/native/wine64_main.c
 +++ b/native/wine64_main.c
-@@ -2438,16 +2438,45 @@ static int tile_steam_online(const char *dir, int *state)
+@@ -2438,16 +2438,51 @@ static int tile_steam_online(const char *dir, int *state)
      return status;
  }
  
@@ -10,7 +10,10 @@ index d092f2c..802fd65 100644
 +static int tile_steam_settings(const char *dir, const char *api, unsigned *dlc);
 +
 +/* Every steam_api64.dll under root (down to 8 levels) but the one in skip: renamed .orig and replaced by ours,
-+ * with the emulator's settings beside it. A copy that already is ours is left as it is. */
++ * with the emulator's settings beside it. A copy that already is ours keeps its DLL and gets its settings again at
++ * every start, as the one in skip does in tile_steam_api: set up only on the start that swapped it, a list that start
++ * couldn't make was never tried again in the copy Unreal loads (Hogwarts Legacy 730/731: "steam_api64.dll.orig (296408
++ * bytes) can't be read" as Engine/.../Steamv154/Win64 was swapped, and a dialog as the game loaded that copy). */
 +static int tile_steam_api_copies(const char *root, const char *skip, const char *src, off_t ours, int depth,
 +                                 unsigned *swapped)
  {
@@ -33,8 +36,11 @@ index d092f2c..802fd65 100644
 +            if (tile_steam_api_copies(path, skip, src, ours, depth + 1, swapped) != 0) status = -1;
 +            continue;
 +        }
-+        if (!S_ISREG(st.st_mode) || strcasecmp(item->d_name, "steam_api64.dll") != 0 || strcmp(root, skip) == 0 ||
-+            st.st_size == ours) continue;
++        if (!S_ISREG(st.st_mode) || strcasecmp(item->d_name, "steam_api64.dll") != 0 || strcmp(root, skip) == 0) continue;
++        if (st.st_size == ours) {
++            if (tile_steam_settings(root, root, NULL) != 0) status = -1;
++            continue;
++        }
 +        snprintf(orig, sizeof(orig), "%s.orig", path);
 +        if (stat(orig, &st) != 0 && rename(path, orig) != 0) { status = -1; continue; }
 +        if (tile_copy_file(src, path, 0) < 0 || tile_steam_settings(root, root, NULL) != 0) { status = -1; continue; }
@@ -53,7 +59,7 @@ index d092f2c..802fd65 100644
      *state = -1;
      snprintf(src, sizeof(src), "%s/pcvr/steam/steam_api64.dll", tile_kit);
      if (stat(src, &ours) != 0) return 0;
-@@ -2468,6 +2497,26 @@ static int tile_steam_api(const char *dir, const char *prefix, int *state, unsig
+@@ -2468,6 +2503,26 @@ static int tile_steam_api(const char *dir, const char *prefix, int *state, unsig
          if (tile_copy_file(src, dll, 0) < 0) return -1;
          *state = 1;
      }
@@ -80,7 +86,7 @@ index d092f2c..802fd65 100644
      snprintf(path, sizeof(path), "%s/steam_settings", api);
      (void)mkdir(path, 0777);
      snprintf(path, sizeof(path), "%s/steam_settings/steam_appid.txt", api);
-@@ -2485,7 +2534,7 @@ static int tile_steam_api(const char *dir, const char *prefix, int *state, unsig
+@@ -2485,7 +2540,7 @@ static int tile_steam_api(const char *dir, const char *prefix, int *state, unsig
      /* DLC: the ones whose files are in the folder (dlc/<prefix><app id>.pak). */
      used = (size_t)snprintf(text, sizeof(text), "[app::dlcs]\nunlock_all=0\n");
      snprintf(path, sizeof(path), "%s/dlc", dir);

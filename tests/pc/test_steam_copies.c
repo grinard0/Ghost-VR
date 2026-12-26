@@ -1,7 +1,9 @@
 /* The tile shell's swap of every steam_api64.dll in a game's folder (pc/vrtitle/patches/0006, tile_steam_api_copies,
  * extracted by tests/run.sh): RoboCop: Rogue City (483) loaded Valve's Engine/Binaries/ThirdParty/Steamworks/
  * Steamv153/Win64/steam_api64.dll by path beside our emulator in its Binaries/Win64, and stopped on a dialog. Every
- * other copy is kept as .orig and replaced, the one already swapped and copies that are ours are left alone.
+ * other copy is kept as .orig and replaced, the one already swapped and copies that are ours are left alone, but
+ * those get their settings again at every start (Hogwarts Legacy 730: the list a swap couldn't make was never tried
+ * again in the copy Unreal loads).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include <dirent.h>
 #include <limits.h>
@@ -72,7 +74,8 @@ int main(void)
     snprintf(p, sizeof p, "%s/game/RoboCop/Binaries/Win64/steam_api64.dll.orig", root);
     CHECK(size_of(p) == -1);                            /* the one already ours: left alone */
     swapped = 0;
-    CHECK(tile_steam_api_copies(game, skip, ours, 3000, 0, &swapped) == 0 && swapped == 0); /* again: nothing */
+    CHECK(tile_steam_api_copies(game, skip, ours, 3000, 0, &swapped) == 0 && swapped == 0); /* again: no swap */
+    CHECK(settings_written == 2);                       /* but its settings again; the one in skip is tile_steam_api's */
     snprintf(q, sizeof q, "rm -rf '%s'", root);
     if (system(q) != 0) fails++;
     printf("test_steam_copies: %s\n", fails ? "FAILED" : "all passed");

@@ -259,7 +259,7 @@ kit012=$root/runtime/kit012
 mkdir -p "$kit012/pcvr/prefix/drive_c/windows" "$kit012/pcvr/prefix-update"
 echo reg > "$kit012/pcvr/prefix/system.reg"
 echo ini > "$kit012/pcvr/ps5xr.ini"
-ven=$root/runtime/venture-0323
+ven=$root/runtime/venture-0324
 quest="$root/quest/Open Brush"
 mkdir -p "$ven" "$quest" "$root/games/FAKE79008"
 printf 'exe' > "$ven/venture-runtime.exe"
@@ -285,15 +285,21 @@ dlc_prefix =
 [env]
 MESA_VK_WSI_HEADLESS_SWAPCHAIN=true
 DXVK_CONFIG=dxvk.allowMemoryOvercommit=True
+PW_PS5XR_REFRESH=90
+PW_PS5XR_HAND_YAW=8
+PW_PS5XR_GRIP_PITCH=28
+PW_PS5XR_AIM_PITCH=28
 
 [settings]
 INI
 "$work/harness" FAKE79008 "$work/none" > "$work/quest.log"
 qp=$p/profiles/fake79008.profile
 expect 'quest: set up'                 grep -q 'setup done' "$work/quest.log"
-expect 'quest: Venture is the program' "grep -qF 'venture-0323\\venture-runtime.exe' $qp"
+expect 'quest: Venture is the program' "grep -qF 'venture-0324\\venture-runtime.exe' $qp"
 expect 'quest: game folder quoted'     "grep -qF 'arguments = --runtime-worker --game \"Z:' $qp && grep -qF 'Open Brush\"' $qp"
 expect 'quest: prospero-win takes it'  "$work/check $qp"
+# the page's Hand angle and Hand turn (data/handangle.js) reach PS5XR in a Quest game as in a PC one (w28, w29)
+expect 'quest: hand angle and turn in its env' "grep -qx 'env = PW_PS5XR_HAND_YAW=8' $qp && grep -qx 'env = PW_PS5XR_AIM_PITCH=28' $qp"
 expect 'quest: no emulator in Venture' test ! -e "$ven/steam_api64.dll"
 expect 'quest: Venture folder as is'   "test \$(ls -A $ven | wc -l) -eq 1"
 

@@ -378,30 +378,87 @@ function unityCrash(entryIni, playerLog) {
 
 /** TGOVR's log from this game's newest launch, up to the next PS VR game's (a player often tries
  * another game before reporting), after the lines that say which firmware profile and build it
- * started with. */
-function agentRun(titleId) {
+ * started with: {run, id} (the title id its line names, one of `ids`), or null. */
+function agentRun(ids) {
   // A long session's start can be further back than 1 MB (Squadrons logged 968 KB in a few minutes,
-  // report 33): then the last 8 MB, so a report is never refused for a game that was played
-  for (const bytes of [1024 * 1024, 8 * 1024 * 1024]) {
-    const run = agentRunIn((tail(agentLog(), bytes) || '').split('\n'), titleId);
-    if (run) return run.length <= RUN_MAX ? run : `${run.slice(0, HEAD)}\n[... the middle left out ...]\n${run.slice(-(RUN_MAX - HEAD - 64))}`;
+  // report 33): then further back. The eboot's tail gives 4 MB at most (engine/gv_bridge.cpp js_tail),
+  // whatever is asked; agentSearch says when that wasn't far enough.
+  for (const bytes of [1024 * 1024, AGENT_READ]) {
+    const found = agentRunIn((tail(agentLog(), bytes) || '').split('\n'), ids);
+    if (found) {
+      const {run} = found;
+      return {...found, run: run.length <= RUN_MAX ? run : `${run.slice(0, HEAD)}\n[... the middle left out ...]\n${run.slice(-(RUN_MAX - HEAD - 64))}`};
+    }
   }
   return null;
 }
 const RUN_MAX = 1024 * 1024; // a run's start (memory, profile) and its end (what went wrong) when longer
+const AGENT_READ = 8 * 1024 * 1024;
 
-function agentRunIn(lines, titleId) {
+/** What a report looked through when TGOVR's log had no run of the game, and what that log does hold. DOOM 3 VR Edition
+ * (CUSA23402 1.01, Ghost VR 1.4.4, Discord 12-20) ran, and Report answered "Play it once with TGOVR running first" with
+ * nothing anywhere saying which ids it looked for, how far back it read, or which games TGOVR did name. {lines, text}:
+ * lines for search.txt and app.log, text = the part of the log that was read (null: no log to read). */
+function agentSearch(ids, installed) {
+  const path = agentLog();
+  let size = null;
+  try { size = FileSystem.stat?.(path)?.size ?? null; } catch { /* not there, or no stat in the preview */ }
+  const lines = [`looked for: ${ids.join(', ')} (installed as ${installed})`];
+  const text = tail(path, AGENT_READ);
+  if (text === null) return {lines: [...lines, `agent.log: ${path} can't be read${size === null ? ', not there' : ` (${size} bytes)`}`], text: null};
+  const all = text.split('\n');
+  const time = line => /^(\d\d:\d\d:\d\d\.\d{3}) /.exec(line)?.[1];
+  const first = all.find(time);
+  let last = null;
+  for (let i = all.length - 1; i >= 0 && !last; i--) if (time(all[i])) last = all[i];
+  const read = text.length;
+  lines.push(`agent.log: ${path}, ${size ?? '?'} bytes; read the last ${read}${size !== null && size > read ? ` (the ${size - read} before weren't read)` : ' (all of it)'}`
+    + `, lines from ${first ? time(first) : '?'} to ${last ? time(last) : '?'} (UTC)`);
+  const starts = all.filter(line => /tgovr: resident\b/.test(line));
+  lines.push(`TGOVR starts in it: ${starts.length}${starts.length ? `, the last: ${starts.at(-1).slice(0, 160)}` : ''}`);
+  // Each PS4 game TGOVR named, newest last: its line, how often, when last
+  const games = new Map();
+  for (const line of all) {
+    const m = /(not a )?PS VR game: (.*?) \(([A-Z]{4}\d{5}), version ([^)]*)\)/.exec(line);
+    const pid = !m && /tgovr: game pid \d+ \(([A-Z]{4}\d{5})\)/.exec(line);
+    const id = m?.[3] || pid?.[1];
+    if (!id) continue;
+    const seen = games.get(id) || {id, name: '', kind: '', count: 0, at: ''};
+    games.delete(id);
+    if (m) Object.assign(seen, {name: `${m[2]}, version ${m[4]}`, kind: m[1] ? 'not a PS VR game' : 'PS VR game', count: seen.count + 1});
+    else seen.agent = (seen.agent || 0) + 1;
+    seen.at = time(line) || seen.at;
+    games.set(id, seen);
+  }
+  const named = [...games.values()].slice(-12);
+  lines.push(named.length ? `PS4 games it names, newest last:` : 'PS4 games it names: none');
+  for (const game of named) {
+    lines.push(`  ${game.id} ${game.name || '?'}: ${game.count} ${game.kind || 'game'} line(s)${game.agent ? `, ${game.agent} 'game pid'` : ''}, last at ${game.at || '?'}`);
+  }
+  const mentions = all.filter(line => ids.some(id => line.includes(id)));
+  lines.push(mentions.length ? `other lines naming ${ids.join(' or ')}: ${mentions.length}, the last: ${mentions.at(-1).slice(0, 200)}`
+    : `no line names ${ids.join(' or ')}`);
+  // TGOVR keeps the newest games' eboot.bin (ps4/payload/eboot_keep.c): a record means it held the game at its start
+  for (const id of ids) {
+    const kept = tail(`${EBOOTS}/${id}.txt`, 4096);
+    if (kept) lines.push(`kept eboot record ${id}.txt: ${kept.split('\n').filter(Boolean).slice(0, 3).join('; ')}`);
+  }
+  return {lines, text};
+}
+
+function agentRunIn(lines, ids) {
   let next = lines.length;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i].includes('PS VR game:')) continue;
-    if (!lines[i].includes(titleId)) { next = i; continue; }
+    const id = ids.find(one => lines[i].includes(one));
+    if (!id) { next = i; continue; }
     const head = [];
     // TGOVR from 0.9.5 starts each line with its time ("03:28:57.123 "): the same line from another launch differs only there
     const kind = line => line.replace(/^\d\d:\d\d:\d\d\.\d{3} /, '').split(',')[0];
     for (let j = i - 1; j >= 0 && head.length < 2; j--) {
       if (/tgovr: (firmware |resident, agent)/.test(lines[j]) && !head.some(line => kind(line) === kind(lines[j]))) head.unshift(lines[j]);
     }
-    return [...head, ...lines.slice(i, next)].join('\n');
+    return {id, run: [...head, ...lines.slice(i, next)].join('\n')};
   }
   return null;
 }
@@ -685,6 +742,34 @@ function questLogs(entry) {
   return logs;
 }
 
+// vr-trial.txt's letter after its settings' hash (core/vrset_file.h)
+const TRIAL = {t: 'on trial: the next start puts them aside unless 300 frames went to the headset with them, or the system closed it',
+  b: 'put aside after a crash: all off until one is changed', o: 'proven'};
+
+/** What the game's page saved for a PC or Quest tile and the performance view's switch for every game, as PS5XR reads them
+ * at the start (core/vrset_file.h, core/perf.h). w28: a Quest game "boots with all default values" and the performance
+ * view always on, and no report carried the tile's settings files: which of them held what couldn't be told. Also the
+ * ps5xr.ini PS5XR said it read when that isn't the runtime's (ps5xr.ini): kit012's tiles read /data/prospero-win's. */
+function tileSettings(tile, run, runtime) {
+  const dir = `/data/ghostvr/games/${tile}`, out = [];
+  const file = (name, path) => {
+    const text = tail(path, 4096);
+    if (text == null) return out.push(`${name}: none`);
+    const body = text.replace(/\s+$/, '');
+    out.push(`${name} (${path}, ${text.length} bytes)${body ? ':' : ': empty'}`, ...(body ? body.split('\n').map(l => `  ${l}`) : []));
+  };
+  file('vr.ini', `${dir}/vr.ini`);
+  const mark = tail(`${dir}/vr-trial.txt`, 64);
+  const letter = mark == null ? '' : String(mark).trim().split(/\s+/)[1] || '';
+  out.push(`vr-trial.txt: ${mark == null ? 'none' : `${String(mark).trim() || 'empty'}${TRIAL[letter] ? ` (${TRIAL[letter]})` : ''}`}`);
+  file('buttons.txt', `${dir}/buttons.txt`);
+  const osd = tail(`${DATA_DIR}/osd`, 64);
+  out.push(`performance view in every game (Settings > In the headset, ${DATA_DIR}/osd): ${osd == null ? 'off' : String(osd).startsWith('f') ? 'frames a second' : 'everything'}`);
+  const read = /\[ps5xr\] host: config (\S+)/.exec(run || '')?.[1];
+  if (read && read !== `/data/ghostvr/runtime/${runtime}/pcvr/ps5xr.ini`) file('ps5xr.ini PS5XR read', read);
+  return `${out.join('\n')}\n`;
+}
+
 function pcLogs(entry) {
   if (iniValue(entry, 'method') === 'quest') return questLogs(entry);
   const logs = {};
@@ -718,6 +803,14 @@ function pcLogs(entry) {
     // FN=Steam_Client::GetISteamController()"): written beside the program, or beside a Unity game's Plugins DLL.
     add('emu-missing-interface.txt', `${exeDir}/EMU_MISSING_INTERFACE.txt`, 16 * 1024);
     if (!logs['emu-missing-interface.txt'] && unityDataOf(dir, exe)) add('emu-missing-interface.txt', `${unityDataOf(dir, exe)}/Plugins/x86_64/EMU_MISSING_INTERFACE.txt`, 16 * 1024);
+    // gbe_fork writes it beside the DLL it runs from, and Unreal loads its own copy (ours since 0006) by path from
+    // Engine/Binaries/ThirdParty/Steamworks/Steamv<N>/Win64: Hogwarts Legacy 730/731 stopped on a box as that copy
+    // loaded, with nothing of the emulator's in the report.
+    const steamworks = `${dir}/Engine/Binaries/ThirdParty/Steamworks`;
+    for (const version of logs['emu-missing-interface.txt'] ? [] : list(steamworks).filter(entry => entry.isDirectory)) {
+      add('emu-missing-interface.txt', `${steamworks}/${version.name}/Win64/EMU_MISSING_INTERFACE.txt`, 16 * 1024);
+      if (logs['emu-missing-interface.txt']) break;
+    }
     // R.E.A.L. VR's own log beside the program (FINAL FANTASY VII REBIRTH 339 died inside its dxgi.dll with only
     // Wine's fault line to read; Dark Souls III 179 the same)
     if (iniValue(entry, 'method') === 'realvr') {
@@ -902,12 +995,28 @@ export function collectLogs(game, failed, played = {mods: [], logs: {}, lines: [
   }
   if (!info) return {logs: null, missing: 'Install it and play it once first: the report sends that run’s log.'};
   if (game.t === 'psvr') {
-    const agent = agentRun(info.id);
-    if (!agent) return {logs: null, missing: 'Play it once with TGOVR running first: the report sends TGOVR’s log of that run.'};
-    const logs = {'agent.log': agent, ...played.logs, 'context.txt': context(game, [`title ${info.id}`, tgovrLine(), ...played.lines])};
-    const kernel = kernelCrash([info.id]);
+    // The installed copy's id first, then the catalog's other ids for the game (DOOM 3 VR Edition: CUSA23402, CUSA23403)
+    const ids = [...new Set([info.id, ...(Array.isArray(game.i?.ps4) ? game.i.ps4 : [])].filter(Boolean))];
+    const found = agentRun(ids);
+    let logs;
+    if (found) {
+      logs = {'agent.log': found.run, ...played.logs, 'context.txt': context(game, [`title ${info.id}`,
+        ...(found.id !== info.id ? [`tgovr: the run is of ${found.id} (installed as ${info.id})`] : []), tgovrLine(), ...played.lines])};
+    } else {
+      // No run of it in what was read: the report goes with what TGOVR's log does hold and what was looked for, so the
+      // reason shows (the start further back than the read reaches, another id, or no line from TGOVR at all)
+      const search = agentSearch(ids, info.id);
+      note(`report: no run of ${ids.join('/')} in TGOVR's log: ${search.lines.slice(1, 4).join('; ')}`);
+      if (search.text === null) return {logs: null, missing: 'Play it once with TGOVR running first: the report sends TGOVR’s log of that run.'};
+      logs = {'search.txt': search.lines.join('\n'), 'agent-tail.txt': search.text.slice(-EXTRA), ...played.logs,
+        'context.txt': context(game, [`title ${info.id}`, `tgovr: no run of ${ids.join(' or ')} in its log (search.txt says what was read)`,
+          tgovrLine(), ...played.lines])};
+      const app = withoutMetaAccount(tail('/data/ghostvr/app.log', 64 * 1024) || '');
+      if (app) logs['app.log'] = app;
+    }
+    const kernel = kernelCrash(ids);
     if (kernel) logs['kernel.txt'] = kernel;
-    const eboot = tail(`${EBOOTS}/${info.id}.txt`, 4096);
+    const eboot = tail(`${EBOOTS}/${found?.id || info.id}.txt`, 4096);
     if (eboot && ebootInfo(eboot)) logs['eboot.txt'] = eboot;
     return {logs};
   }
@@ -936,6 +1045,7 @@ export function collectLogs(game, failed, played = {mods: [], logs: {}, lines: [
   // write its own end, and gv-tool keeps only crash blocks still in the 128 KB buffer when the app next starts.
   const ends = tail(`${ENDS}/${tile}.txt`, 16 * 1024);
   if (ends) logs['ends.txt'] = ends;
+  logs['settings.txt'] = tileSettings(tile, run, iniValue(entry, 'runtime'));
   Object.assign(logs, played.logs);
   logs['context.txt'] = context(game, [`tile ${tile}`, prefixLine(tile, entry), `method ${iniValue(entry, 'method')}`, `runtime ${iniValue(entry, 'runtime')}`,
     ...freeSpace(iniValue(entry, 'dir')),
@@ -951,6 +1061,8 @@ export function collectLogs(game, failed, played = {mods: [], logs: {}, lines: [
 export const LOG_ABOUT = {
   'app.log': 'The app’s own log: installs and removals, pages you opened, folders you picked.',
   'agent.log': 'TGOVR’s log of the game’s run: what it asked of PS VR and what it got.',
+  'search.txt': 'No run of this game was found in TGOVR’s log: what was looked for, how far back, and which games it names.',
+  'agent-tail.txt': 'The end of TGOVR’s log, sent when no run of this game was found in it.',
   'session.log': 'The game’s run on Wine and the VR runtime, with Wine’s errors.',
   'Player.log': 'The game’s own Unity log.',
   'unity-crash.txt': 'Unity’s own record of a crash: the exception and where it happened.',
@@ -963,6 +1075,7 @@ export const LOG_ABOUT = {
   'install.json': 'What the install found and put beside the game.',
   'kernel.txt': 'The console’s crash record for the game.',
   'ends.txt': 'How the game’s last runs ended, from the console’s own log: closed, crashed or exited.',
+  'settings.txt': 'What the game’s page saved for it (picture, buttons, performance view) and the performance view for every game.',
   'runs.txt': 'The game’s runs before this one, a few lines each: the VR settings they had, the frame rate, how they ended.',
   'emu-missing-interface.txt': 'Which Steam interface the game asked for that Ghost VR’s Steam emulator lacks.',
   'ps5xr-probe.txt': 'The picture size and memory the VR runtime learned for each game.',

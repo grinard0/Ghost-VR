@@ -27,6 +27,12 @@ export const HAND_ANGLE = {file: 'handangle.txt', label: 'Move hand angle',
   values: [null, '4', '8', '12', '16', '20', '-4', '-8', '-12'],
   words: {null: 'as the game has it', '4': '4° up', '8': '8° up', '12': '12° up', '16': '16° up', '20': '20° up',
     '-4': '4° down', '-8': '8° down', '-12': '12° down'}};
+// The side angle (VR Worlds w29: "adjust the tilt of the hands, a bit to the left", where Move hand angle went only up
+// or down): degrees about the hand's own up, left positive; the payload puts both in one turn (move_tilt.h).
+export const HAND_TURN = {file: 'handturn.txt', label: 'Move hand turn',
+  values: [null, '4', '8', '12', '16', '-4', '-8', '-12', '-16'],
+  words: {null: 'as the game has it', '4': '4° left', '8': '8° left', '12': '12° left', '16': '16° left',
+    '-4': '4° right', '-8': '8° right', '-12': '12° right', '-16': '16° right'}};
 export const ASTRO_EXTRAS = {file: 'extras.txt', label: 'Astro Bot extras', values: [null, 'on'], words: {null: 'off', on: 'on'}};
 export const ASTRO_OPTIONS = [
   {file: 'resolution.txt', label: 'Eyes', values: [null, '2000', '1728', 'off'],

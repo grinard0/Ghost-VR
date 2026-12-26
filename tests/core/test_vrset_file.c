@@ -152,6 +152,48 @@ int main(int argc, char **argv)
         CHECK(news == maps[i].news && btn_changed(&b.map) == maps[i].changed, "map %u: news %d, %d changed", i, news, btn_changed(&b.map));
         CHECK(vrf_buttons(&f, &b) == 0, "map %u read twice", i);
     }
+    /* every start says which file it read, also when it asks for nothing (w28: a Quest game "boots with all default values",
+     * and none of the Quest runs in the reports named a settings file: all-default starts said nothing) */
+    char want[300];
+    put(NULL), remove(map);
+    said[0] = 0;
+    vrf_open(&f, dir, VRSET_PC, NULL);
+    snprintf(want, sizeof want, "settings: no %s/vr.ini", dir);
+    CHECK(!strcmp(said, want), "no file: '%s'", said);
+    put("perf = 0\n");
+    said[0] = 0;
+    CHECK(!vrf_open(&f, dir, VRSET_PC, NULL) && f.v[VRSET_PERF] == 0, "a file asking for the defaults");
+    snprintf(want, sizeof want, "settings: %s/vr.ini, 9 bytes", dir);
+    CHECK(!strcmp(said, want), "a file of defaults: '%s'", said);
+    put("perf = 2\nsharpen = 0.5\n");
+    said[0] = 0;
+    CHECK(vrf_open(&f, dir, VRSET_PC, NULL) && f.v[VRSET_PERF] == 2, "the page's settings");
+    snprintf(want, sizeof want, "settings: %s/vr.ini, 23 bytes", dir);
+    CHECK(!strncmp(said, want, strlen(want)) && strstr(said, "perf 2") && strstr(said, "sharpen 0.5"), "the page's: '%s'", said);
+    said[0] = 0;
+    vrf_open(&f, "", VRSET_PC, NULL);
+    CHECK(!said[0], "no folder: nothing to name ('%s')", said);
+    put(NULL);
+
+    /* PS5XR's folder: the title ID in the kernel's record of the process, as the reports' "psvr2: appinfo[0x00]" lines show
+     * it: a Quest tile on kit012 (719, Virtual Desktop) and a PC tile on kit048 (720) keep it at the same place */
+    static const struct { const char *hex, *id; } rec[] = {
+        {"1880000001000000000000000000000046414b453739303135000000000105000000000000000000000000620100000086000000000000000000200000000000", "FAKE79015"},
+        {"18c0000001000000000000000000000046414b453739303332000000000105000000000000000000000000620100000091000000000000000000200000000000", "FAKE79032"},
+        {"0000000000000000505053413132333435000000000000000000000000000000", "PPSA12345"},
+        {"000000000000000046414b45373930000000000000000000000000000000000000000000", ""},  /* cut short: no title */
+        {"0000000000000000000000000000000000000000000000000000000000000000", ""},
+    };
+    for (unsigned i = 0; i < sizeof rec / sizeof *rec; i++) {
+        unsigned char info[0x500] = {0};
+        char id[16] = "x";
+        const size_t n = strlen(rec[i].hex) / 2;
+        for (size_t k = 0; k < n; k++)
+            sscanf(rec[i].hex + 2 * k, "%2hhx", &info[k]);
+        const int found = vrf_title_id(info, sizeof info, id);
+        CHECK(found == (rec[i].id[0] != 0) && !strcmp(id, rec[i].id), "record %u: %d '%s'", i, found, id);
+    }
+
     printf("%s: vr.ini and its guard, %d checks, %d failed\n", failures ? "FAILED" : "ok", checks, failures);
     return failures != 0;
 }

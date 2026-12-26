@@ -33,7 +33,7 @@ import {helperProgram} from '../data/detect.js';
 import {launch} from '../data/launch.js';
 import {isFavourite, note, prefs, setPref, toggleFavourite, isSwapped, toggleSwapped, sentReports, rememberReport, forgetReport} from '../data/state.js';
 import {handsOn, setHands, staleLine, writeGameProfiles} from '../data/tgovr.js';
-import {ASTRO_EXTRAS, ASTRO_ID, ASTRO_OPTIONS, HAND_ANGLE, nextTitleSetting, settingLabel, settingWords, titleSetting} from '../data/titlesettings.js';
+import {ASTRO_EXTRAS, ASTRO_ID, ASTRO_OPTIONS, HAND_ANGLE, HAND_TURN, nextTitleSetting, settingLabel, settingWords, titleSetting} from '../data/titlesettings.js';
 import {buttonsChanged, gameButtons, takesPad} from '../data/buttons.js';
 import {BUTTON_GROUPS, COMFORT_GROUPS, FEEL_GROUPS, VR_PRESETS, setVrValues, vrCount, vrHas, vrPlace, vrPreset, vrRow, vrStep, vrValues, vrWords} from '../data/vrset.js';
 import {steamState, subscribeSteam} from '../data/steam.js';
@@ -50,7 +50,7 @@ import {myFix} from '../data/sharefix.js';
 import {showToast} from '../app/events.js';
 import {CLIENT_NAME, ensurePin, setStreams, streams} from '../data/remote.js';
 import {nextPictureSize, pictureScale, pictureSize, pictureWords} from '../data/picture.js';
-import {handOffset, handOffsetWords, nextHandOffset} from '../data/handangle.js';
+import {handOffset, handOffsetWords, handTurn, handTurnWords, nextHandOffset, nextHandTurn} from '../data/handangle.js';
 import {nextPictureWidth, pictureWidth, pictureWidthWords} from '../data/picturewidth.js';
 import {nextTextures, textureWords, texturesOf} from '../data/textures.js';
 import {knowUpscalers} from '../data/upscaling.js';
@@ -58,7 +58,7 @@ import {upscalingOf, upscalingWords} from '../data/upscalerstate.js';
 import {EYE_METHODS, syncEyes} from '../data/eyes.js';
 import {hasFirstPerson, syncFirstPerson} from '../data/firstperson.js';
 import {directCalls, entryTextOf, isOnline, onlineBlocker, onlineFeature, setOnline} from '../data/steamonline.js';
-import {customArgsOf, ownGraphics, placeCaptureHelper, setCustomArgs} from '../data/tiles.js';
+import {customArgsOf, ownGraphics, PERF_WORDS, perfOverWords, perfView, placeCaptureHelper, setCustomArgs} from '../data/tiles.js';
 import {refreshSteamVersions, steamVersions} from '../data/install.js';
 import {factsOf} from './home.jsx';
 import {ShowcasePanel} from './showcase.jsx';
@@ -812,21 +812,30 @@ export function GameScreen({params, hide, covered}) {
     row(picture, 'frames', {icon: 'frames', label: 'Frame rate', value: !faster.length ? 'as it is' : faster.join(', ').length > 18 ? `${faster.length} set` : faster.join(', '),
       set: faster.length > 0, opens: true, onPress: () => setVrOpen('frames')});
     // Frames, GPU time and temperatures in front of the player (core/perf.h), in a running game too.
-    const perf = settingTick >= 0 ? vrValues(vrAt).perf : 0;
-    row(picture, 'perf', {icon: 'speed', label: vrRow('perf').label, value: vrWords('perf', perf), set: Boolean(perf),
-      onStep: by => change(() => { setVrValues(vrAt, {...vrValues(vrAt), perf: vrStep('perf', perf, by)}); }, null)});
+    // Settings > In the headset > Performance view shows it in every game, over this game's own when that's less (w28).
+    const perf = settingTick >= 0 ? vrValues(vrAt).perf : 0, every = settingTick >= 0 ? (() => { try { return perfView(); } catch { return 0; } })() : 0;
+    const over = perfOverWords(perf, every);
+    row(picture, 'perf', {icon: 'speed', label: vrRow('perf').label, value: over || vrWords('perf', perf), set: Boolean(perf || over),
+      onStep: by => change(() => { const next = vrStep('perf', perf, by); setVrValues(vrAt, {...vrValues(vrAt), perf: next}); return next; },
+        next => (perfOverWords(next, every) ? `This game: ${vrWords('perf', next)}. Settings > In the headset shows it in every game (${PERF_WORDS[every]})` : null))});
   }
-  // The angle of the hands and the laser in a PC game (data/handangle.js): Ancient Dungeon's laser pointed too high.
-  if (tiled && game.t !== 'quest') {
-    const offset = streamTick >= 0 ? handOffset(info.tile) : null;
+  // The angle of the hands and the laser in a PC or Quest game (data/handangle.js): Ancient Dungeon's laser pointed too
+  // high; Quest games through the same PS5XR (w28); and to the side (VR Worlds w29: "a bit to the left").
+  if (tiled) {
+    const offset = streamTick >= 0 ? handOffset(info.tile) : null, turn = streamTick >= 0 ? handTurn(info.tile) : null;
     row(playing, 'pchandangle', {icon: 'sliders', label: 'Hand angle', value: handOffsetWords(offset), set: offset !== null,
       onStep: by => change(() => nextHandOffset(info.tile, by))});
+    row(playing, 'pchandturn', {icon: 'sliders', label: 'Hand turn', value: handTurnWords(turn), set: turn !== null,
+      onStep: by => change(() => nextHandTurn(info.tile, by))});
   }
   if (here && game.t === 'psvr' && info.id) {
-    // The Move controllers' angle in the hand (Creed 477).
-    const value = settingTick >= 0 ? titleSetting(info.id, HAND_ANGLE) : null;
-    row(playing, 'handangle', {icon: 'sliders', label: HAND_ANGLE.label, value: value === null ? 'as it is' : settingWords(HAND_ANGLE, value), set: Boolean(value),
-      onStep: by => change(() => nextTitleSetting(info.id, HAND_ANGLE, by))});
+    // The Move controllers' angle in the hand (Creed 477), up or down and to the side (w29).
+    for (const setting of [HAND_ANGLE, HAND_TURN]) {
+      const value = settingTick >= 0 ? titleSetting(info.id, setting) : null;
+      row(playing, setting === HAND_ANGLE ? 'handangle' : 'handturn', {icon: 'sliders', label: setting.label,
+        value: value === null ? 'as it is' : settingWords(setting, value), set: Boolean(value),
+        onStep: by => change(() => nextTitleSetting(info.id, setting, by))});
+    }
   }
   // PS VR games take Move 0 as either hand; a PS4 player held the wands the other way round, a Sense
   // controller can't be (data/tgovr.js). Offered unless the catalog says the game has no Move: 129 of its

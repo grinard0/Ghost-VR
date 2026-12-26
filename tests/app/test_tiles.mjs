@@ -67,7 +67,7 @@ writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'u
   .replace("import {UEVR_BASE, UEVR_PROFILE, UEVR_WHOSE, nextConfig, uevrPack, withTopSettings, withoutTopSettings} from './uevr.js';", "const nextConfig = (mine, last, next, keep) => `${mine}|${last}|${next}|${keep}`, UEVR_PROFILE = 'uevr-profile', UEVR_BASE = 'base', UEVR_WHOSE = '.ghostvr-profile', uevrPack = game => (game.k === 'steam:502500' ? {kit: '502500'} : null), withTopSettings = x => `TOP\\n${x.replace(/^TOP\\n/, '')}`, withoutTopSettings = x => x.replace(/^TOP\\n/, '');")
   .replace("import {STREAM_ENV, streams, streamingGames} from './remote.js';", "const STREAM_ENV = 'PW_GV_REMOTE=1', streams = () => false, streamingGames = () => globalThis.__gv.streaming;")
   .replace("import {pictureScale, withPictureScale} from './picture.js';", 'const pictureScale = () => null, withPictureScale = x => x;')
-  .replace("import {handOffset, withHandOffset} from './handangle.js';", 'const handOffset = () => null, withHandOffset = x => x;')
+  .replace("import {handOffset, handTurn, withHandOffset, withHandTurn} from './handangle.js';", 'const handOffset = () => null, withHandOffset = x => x, handTurn = () => null, withHandTurn = x => x;')
   .replace("import {pictureWidth, withPictureWidth} from './picturewidth.js';", 'const pictureWidth = () => null, withPictureWidth = x => x;')
   .replace("import {refreshTextures, withPlayersTextures} from './textures.js';", 'const refreshTextures = () => [], withPlayersTextures = x => x;')
   .replace("'./unityvr.js'", "'./unityvr.mjs'")
@@ -75,7 +75,7 @@ writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'u
   .replace("import {eyesInTurns} from './vrset.js';", 'const eyesInTurns = () => false;').replace("import {syncEyes} from './eyes.js';", 'const syncEyes = () => false;').replace("import {syncFirstPerson} from './firstperson.js';", 'const syncFirstPerson = () => false;').replace("import {syncGraphics, unrealLinesOf} from './graphics.js';", 'const syncGraphics = () => false, unrealLinesOf = () => [];')
   .replace("import RELEASE from './runtimes.json';", 'const RELEASE = {runtimes: {kit020: [], pw020: []}};')
   .replace('async function freeTitle()', 'export async function freeTitle()'));
-const {SHADOWMOUNT_DOWN, UNIX_FIXES, patchDlls, registration, freeTitle, listTilesInIndex, refreshWinedebug, refreshTurns, TURNS, newUnrealCrash, SEH_TRACE, refreshDxvk, refreshOverrides, refreshSound, refreshLaunchArgs, hmdArgFor, setCustomArgs, customArgsOf, refreshProgramHome, refreshExtended, refreshDotnet, DOTNET_CHECK, refreshAddon, uevrLoaderDirs, placeUevrLoaderInPrefix, reclaimTileWine, applyBackdrops, refreshSettings, setPerfView, perfView, nextPerfView, rumbleStrength, setRumbleStrength, nextRumble, shellBehind, runtimeMoves, switchRuntimes, retiredRuntimes, openRuntimes, ntdllFor, unixFixFor, PE_FIXES, peFixFor, placeCaptureHelper, CAPTURE_DIR, placeOpenVrRuntime, openVr32Left, is32Bit, OPENVR_0911, markOpenVr0911, OPENVR_PATHS_JSON, setOwnGraphics, ownGraphics, writeUevrScripts, uevrDpadOnce, syncUevrProfile, layUevrScripts, withHeadDpad, UEVR_DPAD, uevrFrameLagOnce, withoutFrameLag, UEVR_NO_FRAME_LAG, staleStages, ventureMoves, switchVenture, freshenVenture, retiredVentures, refreshQuestRate, applyRuntimeFix, fixBeforeStart, removeTile, keepPrefix, takeKeptPrefix, savesIn, PREFIX_GAME} = await import(join(temp, 'tiles.mjs'));
+const {SHADOWMOUNT_DOWN, UNIX_FIXES, patchDlls, registration, freeTitle, listTilesInIndex, refreshWinedebug, refreshTurns, TURNS, newUnrealCrash, SEH_TRACE, refreshDxvk, refreshOverrides, refreshSound, refreshLaunchArgs, hmdArgFor, setCustomArgs, customArgsOf, refreshProgramHome, refreshExtended, refreshDotnet, DOTNET_CHECK, refreshAddon, uevrLoaderDirs, placeUevrLoaderInPrefix, reclaimTileWine, applyBackdrops, refreshSettings, setPerfView, perfView, nextPerfView, perfOverWords, rumbleStrength, setRumbleStrength, nextRumble, shellBehind, runtimeMoves, switchRuntimes, retiredRuntimes, openRuntimes, ntdllFor, unixFixFor, PE_FIXES, peFixFor, placeCaptureHelper, CAPTURE_DIR, placeOpenVrRuntime, openVr32Left, is32Bit, OPENVR_0911, markOpenVr0911, OPENVR_PATHS_JSON, setOwnGraphics, ownGraphics, writeUevrScripts, uevrDpadOnce, syncUevrProfile, layUevrScripts, withHeadDpad, UEVR_DPAD, uevrFrameLagOnce, withoutFrameLag, UEVR_NO_FRAME_LAG, staleStages, ventureMoves, switchVenture, freshenVenture, retiredVentures, refreshQuestRate, applyRuntimeFix, fixBeforeStart, removeTile, keepPrefix, takeKeptPrefix, savesIn, PREFIX_GAME} = await import(join(temp, 'tiles.mjs'));
 
 let failed = 0;
 const expect = (name, ok) => { if (!ok) failed += 1; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); };
@@ -533,6 +533,15 @@ expect('everything: one that does not', setPerfView(2) === 2 && files.get('/data
 files.set('/data/ghostvr/osd', 'resolution\n');
 expect('the old resolution view switched on is everything', perfView() === 2);
 expect('off: no file', setPerfView(0) === 0 && !files.has('/data/ghostvr/osd'));
+// w28: the game page's row says when Settings' switch shows more than the game's own (the larger counts, core/perf.h)
+expect('w28: page off, every game off: the page\'s own words', perfOverWords(0, 0) === null && perfOverWords(2, 0) === null);
+expect('w28: page off, every game on: says the switch', perfOverWords(0, 2) === 'everything, from Settings' && perfOverWords(0, 1) === 'frames a second, from Settings');
+expect('w28: the game\'s own at least as much: its own words', perfOverWords(2, 1) === null && perfOverWords(1, 1) === null && perfOverWords(2, 2) === null);
+expect('w28: a controller turned over: the switch shows the rest of the time', perfOverWords(3, 1) === 'frames a second, from Settings' && perfOverWords(3, 0) === null);
+setPerfView(2);
+expect('w28: read from the switch\'s file', perfOverWords(0) === 'everything, from Settings');
+setPerfView(0);
+expect('w28: and none once it is off', perfOverWords(0) === null);
 expect('presses step off, frames a second, everything, off', [0, 1, 2].map(l => nextPerfView(l)).join() === '1,2,0');
 // Rumble in games (report 405): the percent TGOVR and PS5XR read (core/rumble.h); 100 = no file, the game's own
 expect('rumble: no file is the game\'s own strength', rumbleStrength() === 100);

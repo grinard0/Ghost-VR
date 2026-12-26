@@ -7,7 +7,8 @@
  *    process and Hmd2's start fails with it), and fake-signed;
  *  - Hmd2's reprojection shader translated from RDNA to GCN (the game is a gen1 GPU context).
  * Only the firmware profiles in core/fw/firmware.h are accepted (their SHA-256 is checked). Cached output is
- * tied to the selected firmware so files prepared before an update cannot be reused.
+ * tied to the selected firmware so files prepared before an update cannot be reused: the four libraries and
+ * the shader by <dir>/prepared, hand tracking's library by its own marker (prepare_hand).
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "prepare.h"
 
@@ -30,6 +31,11 @@
 void say(const char *fmt, ...);
 
 #define PAID 0x3100000000000002ull
+
+/* where the console keeps the libraries (a folder of stand-ins in tests/ps4/test_prepare_hand.c) */
+#ifndef SYS_LIB_DIR
+#define SYS_LIB_DIR "/system/common/lib"
+#endif
 
 static void hex(const unsigned char *d, char *out) {
   for (int i = 0; i < 32; i++)
@@ -106,7 +112,7 @@ static int build_shader(const unsigned char *hmd2, const char *dir, const struct
 static int build_lib(const struct fw_lib *l, const char *dir, const char *libdir,
                      const struct fw_profile *fw, int check_only) {
   char path[256], tmp[264];
-  snprintf(path, sizeof path, "/system/common/lib/%s.sprx", l->name);
+  snprintf(path, sizeof path, SYS_LIB_DIR "/%s.sprx", l->name);
   int fd = open(path, O_RDONLY);
   if (fd < 0)
     return say("prepare: can't open %s (errno %d)", path, errno), -1;
@@ -163,6 +169,56 @@ static int build_lib(const struct fw_lib *l, const char *dir, const char *libdir
   return 0;
 }
 
+/* Hand tracking's library: optional, built on its own (also on a console whose cache an older version made),
+ * and kept only while <libdir>/libSceVrHand.fw says it is this firmware's build, at its size. The four
+ * libraries are rebuilt after a firmware update (the "prepared" marker); this one wasn't, so a console that
+ * ran TGOVR on 10.x and was updated to 13.60 kept 10.x's (fake-signed 2553584 bytes, as 10.40's makes; 13.60's
+ * makes 1129008). That build asks the tracker for a 3759606-byte handCenter_00 where 13.60's file holds 3964798,
+ * the injector answers "buffer too small" and VrHandInitialize fails with 0x8a8700ff (report 732). A
+ * firmware without hand tracking gets no library from another one either: the agent loads whatever is there. */
+static void prepare_hand(const char *dir, const char *libdir, const struct fw_profile *fw) {
+  char path[256], mark[256], want[192], have[192] = {0};
+  snprintf(path, sizeof path, "%s/libSceVrHand.sprx", libdir);
+  snprintf(mark, sizeof mark, "%s/libSceVrHand.fw", libdir);
+  struct stat st;
+  int there = stat(path, &st) == 0;
+  if (!fw->hand.name) {
+    if (there) {
+      say("prepare: libSceVrHand.sprx (%ld bytes) taken out of the cache: another firmware's, FW %s has no hand "
+          "tracking", (long)st.st_size, fw->name);
+      unlink(path);
+    }
+    unlink(mark);
+    return;
+  }
+  if (there) {
+    snprintf(want, sizeof want, "TGOVR hand v1 FW %s %s %ld\n", fw->name, fw->hand.sha256, (long)st.st_size);
+    int mf = open(mark, O_RDONLY);
+    ssize_t mn = mf >= 0 ? read(mf, have, sizeof have - 1) : -1;
+    if (mf >= 0)
+      close(mf);
+    if (mn == (ssize_t)strlen(want) && !strcmp(have, want))
+      return;
+    char *nl = strchr(have, '\n');
+    if (nl)
+      *nl = 0;
+    say("prepare: libSceVrHand.sprx in the cache (%ld bytes) isn't known as FW %s's (%s): built again",
+        (long)st.st_size, fw->name, mn > 0 ? have : "no marker, an older TGOVR made it");
+  }
+  /* gone before the build: a failed build must leave no library at all, never the old one */
+  unlink(mark);
+  unlink(path);
+  if (build_lib(&fw->hand, dir, libdir, fw, 0) != 0) {
+    say("prepare: no hand tracking (%s not made)", fw->hand.name);
+    return;
+  }
+  if (stat(path, &st) != 0)
+    return;
+  snprintf(want, sizeof want, "TGOVR hand v1 FW %s %s %ld\n", fw->name, fw->hand.sha256, (long)st.st_size);
+  if (write_file(mark, want, strlen(want)) != 0)
+    say("prepare: can't write %s (errno %d)", mark, errno);
+}
+
 int prepare(const char *dir, const struct fw_profile *fw) {
   if (!fw)
     return -1;
@@ -191,13 +247,7 @@ int prepare(const char *dir, const struct fw_profile *fw) {
     if (write_file(marker, expected, strlen(expected)) != 0)
       return -1;
   }
-  /* hand tracking's library, where the profile has one: optional, built on its own (also on a
-   * console whose cache an older version made) */
-  if (fw->hand.name) {
-    snprintf(path, sizeof path, "%s/%s.sprx", libdir, fw->hand.name);
-    if (access(path, R_OK) != 0 && build_lib(&fw->hand, dir, libdir, fw, 0) != 0)
-      say("prepare: no hand tracking (%s not made)", fw->hand.name);
-  }
+  prepare_hand(dir, libdir, fw);
   return 0;
 }
 
@@ -219,7 +269,7 @@ static int dump_lib(const char *src, const char *dir) {
   return ok ? 0 : -1;
 }
 
-#define VRHAND_LIB "/system/common/lib/libSceVrHand.sprx"
+#define VRHAND_LIB SYS_LIB_DIR "/libSceVrHand.sprx"
 
 static int read_proc(void *ctx, uint64_t va, void *buf, size_t n) {
   return kernel_proc_copyout(*(pid_t *)ctx, (intptr_t)va, buf, n);

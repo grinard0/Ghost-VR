@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Venture's tools/dex/rewriter/ApkCache.java at v0.3.2.3 (github.com/Villagers654/Venture, GPL-3.0),
+// Venture's tools/dex/rewriter/ApkCache.java at v0.3.2.4, the same file as at v0.3.2.3 (github.com/Villagers654/Venture, GPL-3.0),
 // modified for Ghost VR on the PS5: with venture.inprocess set, run() starts each step's main class
 // in this JVM instead of a child JVM (prospero-win can't start processes), and result() is main()
 // without System.exit. Everything else is Venture's code unchanged.

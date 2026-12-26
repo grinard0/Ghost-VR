@@ -28,7 +28,7 @@
 Every Venture version's exe has its own table in BUILDS, keyed by its sha256: the offsets are that build's, and an
 exe with no table is refused. A newer Venture (tools/upstream/venture_check.py) gets a table of its own with the same
 changes found in its code, minus any the new version no longer needs; the older tables stay, so their builds can be
-made again. SITES and CODE are 0.2.5.1's, CODE_0323 is 0.3.2.3's.
+made again. SITES and CODE are 0.2.5.1's, CODE_0323 is 0.3.2.3's, CODE_0324 is 0.3.2.4's.
 """
 import hashlib
 import os
@@ -66,6 +66,15 @@ CODE_0323 = {
     0x0E66CC0: CODE[0x0D3ACF0],
 }
 
+# 0.3.2.4 (a texture-upload hotfix: only hle/vulkan/texture.cpp and vulkan.cpp changed from 0.3.2.3's source): both
+# sites moved with the code before them. xrPollEvent in 0x140faa0b0, the function that names guest.xrPollEvent, at the
+# same place in it (+0x133) and its 784 instructions the same as 0.3.2.3's but for rip-relative offsets; sync_fd_chain
+# the same leaf function, byte for byte, at 0x140e68720. Arena still Venture's own (core/address_space.cpp unchanged).
+CODE_0324 = {
+    0x0FA95E3: CODE_0323[0x0FA8773],
+    0x0E67B30: CODE[0x0D3ACF0],
+}
+
 
 def main(src, dst):
     data = bytearray(open(src, "rb").read())
@@ -100,6 +109,7 @@ def main(src, dst):
 BUILDS = {
     "34d08e88317bc7c4f0a2d3204c301ce06fb8804fa01866eaefb2c185b7339bdf": {"version": "0.2.5.1", "sites": SITES, "code": CODE},
     "e54a5cb006fcab62175b422cedd05380970e9e2c550d095d9e93487fab7d438e": {"version": "0.3.2.3", "sites": {}, "code": CODE_0323},
+    "7ae07f7f3be51cab87d12086cbab1b8d3924a0810eb7fcce7e8beac355634bdc": {"version": "0.3.2.4", "sites": {}, "code": CODE_0324},
 }
 
 if __name__ == "__main__":

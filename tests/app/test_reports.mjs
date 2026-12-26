@@ -128,6 +128,14 @@ expect('PC: files in its folder', lab.logs?.['files.txt']?.includes('bin/win64/d
 expect('PC: ps5xr.ini, install record and context', lab.logs?.['ps5xr.ini'] === 'eye_scale = 1.0' && lab.logs['install.json']?.includes('450390')
   && /fixes abc123[\s\S]*firmware 13.60[\s\S]*runtime release v0.9.0-beta/.test(lab.logs['context.txt'] || ''));
 expect('PC: the UEVR loader\'s log', lab.logs?.['uevr_loader.log'] === 'waiting for a window');
+// Hogwarts Legacy 730/731: Unreal loads the Steam API from Engine/Binaries/ThirdParty/Steamworks/Steamv<N>/Win64 (ours
+// since 0006), the emulator writes its record of an interface it doesn't serve beside that DLL, and the game stopped on
+// a box as it loaded with nothing of it in the report
+expect('PC: no emulator record when there is none', !lab.logs?.['emu-missing-interface.txt']);
+put('data/pcvr/Lab/Engine/Binaries/ThirdParty/Steamworks/Steamv154/Win64/EMU_MISSING_INTERFACE.txt',
+  'INTERFACE=SteamUser023\nCALLER FN=Steam_Client::GetISteamUser()\n');
+expect('PC: the emulator\'s record from Unreal\'s Steamworks folder',
+  collectLogs({k: 'steam:450390', t: 'openvr'}).logs?.['emu-missing-interface.txt']?.includes('INTERFACE=SteamUser023'));
 // w10: a lost save asks first whether the tile's prefix is the one an earlier Remove of the game kept (tiles.js takeKeptPrefix)
 expect('PC: context.txt names the tile\'s prefix', /^prefix fake79002$/m.test(lab.logs?.['context.txt'] || ''));
 put('data/prospero-win/prefixes/fake79002/ghostvr-game.json', JSON.stringify({key: 'steam:450390', name: 'The Lab', tile: 'FAKE79004',
@@ -170,6 +178,29 @@ expect('PC: the size learner\'s record, dxvk.conf and the tile\'s profile', lab.
     quest['install.json'] && quest['files.txt']?.includes('base.apk') && !quest['files.txt'].includes('jitmap.log'));
   expect('Quest: every log has a line on the send screen', Object.keys(quest).every(name => LOG_ABOUT[name]));
   expect('Quest: signed out, the rest of the text as it is', withoutMetaAccount('two nonces: none, a token ring', '') === 'two nonces: none, a token ring');
+}
+// w28 (Virtua Cop, a Quest 3 port, 1.4.3): "boots with all default values and the performance overlay always on", and no
+// report would have said what the page saved or whether Settings > In the headset > Performance view was on.
+{
+  const settings = () => collectLogs({k: 'quest:1', t: 'quest'}).logs?.['settings.txt'] || '';
+  const none = settings();
+  expect('w28: a tile with nothing saved says so', none.includes('vr.ini: none') && none.includes('vr-trial.txt: none') &&
+    none.includes('buttons.txt: none') && none.includes('performance view in every game (Settings > In the headset, /data/ghostvr/osd): off') &&
+    !none.includes('ps5xr.ini PS5XR read'));
+  put('data/ghostvr/games/FAKE79010/vr.ini', 'perf = 0\nsharpen = 0.5\n');
+  put('data/ghostvr/games/FAKE79010/vr-trial.txt', '1a2b3c4d t\n');
+  put('data/ghostvr/osd', 'everything\n');
+  put('data/prospero-win/ps5xr.ini', 'refresh = 120\nlock = auto\n');
+  put('data/prospero-win/logs/session-6.log', line(5, 70, 'PW_WINE64 tile entry: /data/ghostvr/games/FAKE79010/entry.ini profile=fake79010 dir=/data/ghostvr/runtime/venture-0251 exe=venture-runtime.exe launcher=') + '\n' +
+    line(6, 71, 'gvr: quest run') + '\n' + line(7, 72, 'WINESERVER [ps5xr] host: config /data/prospero-win/ps5xr.ini dualsense host tv host'));
+  const saved = settings();
+  expect('w28: the page\'s vr.ini as it is', saved.includes('vr.ini (/data/ghostvr/games/FAKE79010/vr.ini, 23 bytes):\n  perf = 0\n  sharpen = 0.5'));
+  expect('w28: the bad-start mark in words', saved.includes('vr-trial.txt: 1a2b3c4d t (on trial: the next start puts them aside'));
+  expect('w28: the switch for every game, on', saved.includes('performance view in every game (Settings > In the headset, /data/ghostvr/osd): everything'));
+  expect('w28: the ps5xr.ini PS5XR said it read (kit012\'s), not only the runtime\'s', saved.includes('ps5xr.ini PS5XR read (/data/prospero-win/ps5xr.ini, 26 bytes):\n  refresh = 120'));
+  put('data/ghostvr/osd', 'fps\n');
+  expect('w28: frames a second for every game', settings().includes('/data/ghostvr/osd): frames a second'));
+  for (const path of ['data/ghostvr/games/FAKE79010/vr.ini', 'data/ghostvr/games/FAKE79010/vr-trial.txt', 'data/ghostvr/osd']) rmSync(join(root, path));
 }
 {
   // app.log goes with an install that stopped, and up to 1.0.25 it named the account at each sign-in
@@ -333,7 +364,11 @@ const astro = collectLogs({k: 'ps4:CUSA12392', t: 'psvr'}).logs;
 expect('PS4: another game played since, this one\'s run up to it', astro?.['agent.log']?.startsWith('tgovr: firmware 13.60')
   && astro['agent.log'].includes('PS VR game: ASTRO BOT') && astro['agent.log'].includes('frames') && !astro['agent.log'].includes('Moss'));
 expect('PS4: the kernel\'s crash for the title', astro?.['kernel.txt']?.includes('abort is called'));
-expect('PS4: never played, nothing sent', collectLogs({k: 'ps4:CUSA00001', t: 'psvr'}).missing);
+// No run of it in TGOVR's log: what was looked for and what the log holds, never another game's run as agent.log
+// (DOOM 3 VR w30 was refused although it had run; the no-log case is in test_report_search.mjs)
+const never = collectLogs({k: 'ps4:CUSA00001', t: 'psvr'}).logs || {};
+expect('PS4: never played, no agent.log, search.txt says what was looked for', !('agent.log' in never)
+  && /looked for: CUSA00001[\s\S]*CUSA09760 Moss[\s\S]*no line names CUSA00001/.test(never['search.txt'] || ''), never['search.txt']);
 expect('PS4: no eboot kept, no eboot.txt', !('eboot.txt' in moss));
 put('data/tgovr/eboot/CUSA09760.txt', 'title CUSA09760\nversion 01.00\nsource /mnt/sandbox/pfsmnt/CUSA09760-app0/eboot.bin 41 1\nformat SELF\nbytes 41943040\nsha256 abababababababababababababababababababababababababababababababab\n');
 const kept = collectLogs({k: 'ps4:CUSA09760', t: 'psvr'}).logs;

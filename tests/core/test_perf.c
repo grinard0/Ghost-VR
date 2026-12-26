@@ -113,6 +113,31 @@ int main(int argc, char **argv)
     CHECK(prf_level(0, 0, 1) == PRF_OFF && prf_level(1, 0, 0) == PRF_FPS && prf_level(2, 1, 0) == PRF_ALL, "the game's own");
     CHECK(prf_level(0, PRF_FPS, 0) == PRF_FPS && prf_level(1, PRF_ALL, 0) == PRF_ALL, "the app's switch for all games");
     CHECK(prf_level(3, 0, 0) == PRF_OFF && prf_level(3, 0, 1) == PRF_ALL && prf_level(3, PRF_FPS, 0) == PRF_FPS, "a controller turned over");
+    /* why, for the log: the game page's "off" loses only to the switch for every game (w28, a Quest game's view always on) */
+    {
+        static const struct { float set; int every, turned; const char *want; } why[] = {
+            {0, PRF_OFF, 0, "this game's: off; every game's: off"},
+            {0, PRF_ALL, 0, "every game's switch: everything (/data/ghostvr/osd); this game's: off"},
+            {0, PRF_FPS, 0, "every game's switch: frames a second (/data/ghostvr/osd); this game's: off"},
+            {2, PRF_FPS, 0, "this game's: everything; every game's: frames a second"},
+            {1, PRF_FPS, 0, "this game's: frames a second; every game's: frames a second"},
+            {3, PRF_OFF, 1, "this game's: controller turned over, and one is; every game's: off"},
+            {3, PRF_FPS, 0, "every game's switch: frames a second (/data/ghostvr/osd); this game's: controller turned over, none is"},
+        };
+        char out[160];
+        for (unsigned i = 0; i < sizeof why / sizeof *why; i++) {
+            prf_why(out, sizeof out, why[i].set, why[i].every, why[i].turned, "/data/ghostvr/osd");
+            CHECK(!strcmp(out, why[i].want), "why %u: '%s'", i, out);
+            CHECK((prf_level(why[i].set, why[i].every, why[i].turned) > why[i].every) == !strncmp(out, "this", 4) ||
+                      prf_level(why[i].set, why[i].every, why[i].turned) == why[i].every, "why %u names the one that counted", i);
+        }
+        char small[11];
+        prf_why(small, sizeof small, 0, PRF_ALL, 0, NULL);
+        CHECK(!strcmp(small, "every game"), "cut to its room: '%s'", small);
+        prf_why(out, sizeof out, 0, PRF_ALL, 0, NULL);
+        CHECK(strstr(out, "(?)") != NULL, "no source named: '%s'", out);
+        prf_why(out, 0, 0, PRF_ALL, 0, NULL); /* no room: nothing written */
+    }
     CHECK(!prf_everywhere(0, 'f') && prf_everywhere(1, 'f') == PRF_FPS && prf_everywhere(1, 'r') == PRF_ALL && prf_everywhere(1, 0) == PRF_ALL, "the app's file");
     /* a controller turned over: about its own length, for 0.6 s, not for a flick, and back */
     prf_turn T = {{0}, {0}};

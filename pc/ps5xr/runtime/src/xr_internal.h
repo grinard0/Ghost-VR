@@ -457,6 +457,7 @@ typedef struct ps5xr_session {
     XrTime ctl_time;
     /* controller pose tuning (degrees / metres, from /app0/ps5xr.ini) */
     float grip_pitch_deg, aim_pitch_deg;
+    float hand_yaw_deg;        /* both hands turned about their own up, left positive (the app's Hand turn, w29) */
     float grip_offset[3];
     float eye_scale;
     int hand_trackers;         /* created hand trackers; the cameras start on the first */

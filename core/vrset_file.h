@@ -14,6 +14,7 @@
  *   vrf_save(f, v)               v written as the game's vr.ini
  *   vrf_buttons(f, b)            1 when the player's button map beside it (buttons.txt, buttons.h) is another than at the
  *                                last look: b->map is what it says now. Not on trial: no map can stop a game.
+ *   vrf_title_id(info, n, out)   the title ID in the kernel's record of a process (sceKernelGetAppInfo), for PS5XR's folder
  * A game that takes the caller down with it never gets to vrf_over: its `t` in the file says so next time. */
 #ifndef GV_VRSET_FILE_H
 #define GV_VRSET_FILE_H
@@ -168,7 +169,34 @@ static int vrf_open(vrset_file *f, const char *dir, int side, const float *old)
         return 0;
     strcpy(f->dir, dir);
     vrf_moved(f);
+    /* One line at every start, also when the file asks for nothing: before, a start with every setting at its default
+     * said nothing, so no log could show where the game page's settings were looked for (w28: a Quest game "boots with all
+     * default values", and its runs named no settings file). */
+    if (f->ino)
+        VRF_SAY("settings: %s/vr.ini, %lld bytes", f->dir, (long long)f->size);
+    else
+        VRF_SAY("settings: no %s/vr.ini", f->dir);
     return vrf_take(f, 1);
+}
+
+/* "FAKE79001" or "PPSA12345" from the kernel's record of a process (sceKernelGetAppInfo): the app's ID, 8 bytes, then the
+ * title ID, four capital letters and five digits, wherever the record keeps them between bytes 8 and 0x18. 1 when found.
+ * Every PC and Quest tile's record so far has it at 0x10 (reports 697, 704, 719 on kit012; 720, 723 on kit048). */
+static inline int vrf_title_id(const unsigned char *info, size_t n, char out[16])
+{
+    for (size_t at = 8; at <= 0x18 && at + 9 <= n; at++) {
+        const unsigned char *t = info + at;
+        int k = 0;
+        while (k < 9 && (k < 4 ? t[k] >= 'A' && t[k] <= 'Z' : t[k] >= '0' && t[k] <= '9'))
+            k++;
+        if (k == 9) {
+            memcpy(out, t, 9);
+            out[9] = 0;
+            return 1;
+        }
+    }
+    out[0] = 0;
+    return 0;
 }
 
 static int vrf_poll(vrset_file *f) { return f->dir[0] && vrf_moved(f) && vrf_take(f, 0); }

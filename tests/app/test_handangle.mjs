@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 theghostonline
-// Hand angle per PC game (app/ghost-vr/src/data/handangle.js): the game page's button steps through the angles, each
+// Hand angle and Hand turn per PC and Quest game (app/ghost-vr/src/data/handangle.js): the game page's button steps through the angles, each
 // written to the tile's entry.ini as PS5XR's grip and aim pitch (PW_PS5XR_GRIP_PITCH / PW_PS5XR_AIM_PITCH in [env],
 // PS5XR's own 32 plus the offset); "as it is" takes both lines out. Ancient Dungeon 453/503: the laser too high.
 import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs';
@@ -19,7 +19,8 @@ writeFileSync(join(temp, 'handangle.mjs'), readFileSync(join(source, 'handangle.
   .replace("import {FileSystem} from '@ps5-react/core';", 'const {FileSystem} = globalThis.__gv;')
   .replace("import {DATA_DIR, note} from './state.js';", "const DATA_DIR = '/data/ghostvr', note = t => globalThis.__gv.notes.push(t);")
   .replace("import {envWith} from './remote.js';", envWith));
-const {nextHandOffset, handOffset, handOffsetWords, HAND_OFFSETS, BASE_PITCH} = await import(join(temp, 'handangle.mjs'));
+const {nextHandOffset, handOffset, handOffsetWords, HAND_OFFSETS, BASE_PITCH, nextHandTurn, handTurn, handTurnWords, HAND_TURNS,
+  withHandTurn} = await import(join(temp, 'handangle.mjs'));
 // what PS5XR's cfg_float reads: the value of PW_PS5XR_<KEY> in the tile's [env]
 const envValue = (text, key) => Number((String(text).split('\n').find(l => l.startsWith(`PW_PS5XR_${key}=`)) || '=NaN').split('=')[1]);
 
@@ -47,5 +48,29 @@ expect('12 env lines at most in a tile (kit028 PW_GAME_DEBUG_ENV_MAX): 4 here', 
 let threw = false;
 try { nextHandOffset('FAKE79099'); } catch { threw = true; }
 expect('no tile yet: says so', threw);
+// Hand turn (VR Worlds w29: "adjust the tilt of the hands, a bit to the left"): PS5XR's hand_yaw, left positive
+expect('a new tile: no turn', handTurn('FAKE79012') === null && handTurnWords(null) === 'as it is');
+expect('4° left first: PW_PS5XR_HAND_YAW=4, the angle stays', nextHandTurn('FAKE79012') === 4 && envValue(files.get(ini), 'HAND_YAW') === 4
+  && handTurnWords(4) === '4° left' && handOffset('FAKE79012') === -8);
+const turns = [4];
+for (let i = 1; i < HAND_TURNS.length; i++) turns.push(nextHandTurn('FAKE79012'));
+expect('the button goes left to 16°, then right to 16°, then back', JSON.stringify(turns) === JSON.stringify([4, 8, 12, 16, -4, -8, -12, -16, null])
+  && handTurnWords(-12) === '12° right');
+text = files.get(ini);
+expect('as it is again: no turn line, the angle stays', !text.includes('HAND_YAW') && envValue(text, 'AIM_PITCH') === BASE_PITCH - 8);
+expect('one line, back one step from as it is: 16° right', nextHandTurn('FAKE79012', -1) === -16
+  && files.get(ini).split('\n').filter(l => l.startsWith('PW_PS5XR_HAND_YAW=')).length === 1 && handTurn('FAKE79012') === -16);
+expect('withHandTurn(null) takes it out', !withHandTurn(files.get(ini), null).includes('HAND_YAW'));
+// a Quest tile (719's entry.ini: method quest, kit012, the [env] PS5XR reads): the same lines, with Venture's own
+const quest = '/data/ghostvr/games/FAKE79015/entry.ini';
+files.set(quest, '[game]\nid = FAKE79015\nmethod = quest\nruntime = kit012\n\n[env]\nMESA_VK_WSI_HEADLESS_SWAPCHAIN=true\n'
+  + 'DXVK_CONFIG_FILE=Z:/data/ghostvr/dxvk.conf\nPW_PS5XR_REFRESH=90\nVENTURE_RESOLUTION=1488x1592\n\n[settings]\n');
+nextHandOffset('FAKE79015'); nextHandTurn('FAKE79015');
+text = files.get(quest);
+const questEnv = text.slice(text.indexOf('[env]'), text.indexOf('[settings]')).split('\n').filter(l => l.includes('='));
+expect('a Quest tile: 4° down and 4° left in its [env], Venture\'s lines stay', envValue(text, 'GRIP_PITCH') === 28 && envValue(text, 'AIM_PITCH') === 28
+  && envValue(text, 'HAND_YAW') === 4 && questEnv.includes('VENTURE_RESOLUTION=1488x1592') && questEnv.includes('PW_PS5XR_REFRESH=90')
+  && text.includes('[settings]') && text.indexOf('PW_PS5XR_HAND_YAW') < text.indexOf('[settings]'));
+expect('12 env lines at most in a tile: 7 in the Quest one', questEnv.length === 7);
 console.log(failed ? `hand angle: ${failed} failed` : 'hand angle: all passed');
 process.exit(failed ? 1 : 0);
