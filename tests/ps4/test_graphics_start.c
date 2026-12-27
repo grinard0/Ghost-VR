@@ -32,7 +32,7 @@ static void say(const char *fmt, ...) {
 #define VRF_SAY(...) say(__VA_ARGS__)
 #include "vrset_file.h"
 static vrset_file g_set;
-static uint64_t g_eboot_end;
+static uint64_t g_eboot_end, g_eboot_at = EBOOT_BASE;
 static uint8_t *g_game;
 static int kernel_proc_copyin(pid_t pid, const void *from, uint64_t to, size_t n) { (void)pid; memcpy(g_game + (to - EBOOT_BASE), from, n); return 0; }
 static int kernel_proc_copyout(pid_t pid, uint64_t from, void *to, size_t n) { (void)pid; memcpy(to, g_game + (from - EBOOT_BASE), n); return 0; }

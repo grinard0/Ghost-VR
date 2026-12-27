@@ -4,6 +4,7 @@
  *
  *   12.40  anchor "/dev/ctrlp_sync" at 0x1b630, function at 0x84c0 (milpugeda, HLA-PSVR2 pull request 5)
  *   13.60  anchor "scePadCtrlpSyncInit Error ..." at 0x1f650, function at 0xa730
+ *   14.23  the same string at 0x1f720, function at 0xa7f0
  *   other  no anchor: the exports file gv-tool wrote for this firmware, or nothing
  *   named  the name lookup answers
  *   not-listed, wrong-lib  the module list has no libScePad: found by its sandbox path, or refused
@@ -114,8 +115,12 @@ static int run_case(const char *which)
 #endif
     } else if (!strcmp(which, "13.60")) {
         console_fw = 0x1360;
-        memcpy(module + 0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]", 47);
+        memcpy(module + 0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]\n", 48);
         want = 0xa730;
+    } else if (!strcmp(which, "14.23")) {
+        console_fw = 0x1423;
+        memcpy(module + 0x1f720, "scePadCtrlpSyncInit Error : cannot open [%08x]\n", 48);
+        want = 0xa7f0;
     } else if (!strcmp(which, "other")) {
         console_fw = 0x1100;
         want = 0;
@@ -127,7 +132,7 @@ static int run_case(const char *which)
         dlsym_answers = 1;
     } else if (!strcmp(which, "wine-title") || !strcmp(which, "full-path")) {
         console_fw = 0x1360;
-        memcpy(module + 0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]", 47);
+        memcpy(module + 0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]\n", 48);
         if (!strcmp(which, "wine-title"))
             list_size = 600;
         else
@@ -139,7 +144,7 @@ static int run_case(const char *which)
 #endif
     } else if (!strcmp(which, "not-listed") || !strcmp(which, "wrong-lib")) {
         console_fw = 0x1360;
-        memcpy(module + 0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]", 47);
+        memcpy(module + 0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]\n", 48);
         not_listed = 1;
         if (!strcmp(which, "wrong-lib"))
             path_handle = 0x31; /* libSceWine.prx */
@@ -167,7 +172,7 @@ int main(int argc, char **argv)
 {
     if (argc > 1)
         return run_case(argv[1]);
-    const char *cases[] = {"12.40", "12.40-short", "13.60", "other", "exports", "named", "wine-title", "full-path", "not-listed", "wrong-lib"};
+    const char *cases[] = {"12.40", "12.40-short", "13.60", "14.23", "other", "exports", "named", "wine-title", "full-path", "not-listed", "wrong-lib"};
     int fail = 0;
     for (size_t i = 0; i < COUNT(cases); i++) {
         fflush(stdout);

@@ -101,7 +101,7 @@ cp "$fill/framework.jar" "$out/venture-framework.jar"
 cat > "$out/GHOSTVR-BUILD.txt" <<EOF
 $build
 Venture $version (github.com/Villagers654/Venture, GPL-3.0) for Ghost VR on the PS5, changed as follows.
-Source of the changes: quest/ in Ghost VR's repository (theghostonline.dev/theghostonline/Ghost-VR):
+Source of the changes: quest/ in Ghost VR's repository (github.com/theghostonline1/Ghost-VR):
 venture_patch.py (venture-runtime.exe: $exe_changes),
 jitmap/ (ghostvr_jitmap.dll, which also turns off the portable block cache: VENTURE_JIT_PTC=0, sets a Quest 3 eye size:
 VENTURE_RESOLUTION=2064x2208 with VENTURE_EYE_SCALE=off, gives Venture the Ghost VR app's Meta sign-in, answers the

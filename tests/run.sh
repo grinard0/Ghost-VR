@@ -123,6 +123,14 @@ cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I"$out" -o "$out/test_comp
 awk '/^s32 h_sceVideoOutAddFlipEvent\(/,/^}/' $a/system.c > "$out/flip_event_src.inc"
 cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I"$out" -o "$out/test_flip_event_port" tests/ps4/test_flip_event_port.c && \
     "$out/test_flip_event_port" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# VideoOut's addresses, from the payload's header to the agent: every firmware, and one that's only found on the console
+awk '/^struct a_header \{/,/^};/' ps4/payload/main.c > "$out/vo_payload_header.inc"
+awk '/^struct agent_header \{/,/^};/' $a/agent.h > "$out/vo_agent_header.inc"
+awk '/^  hdr->firmware = g_fw->version;/,/hdr->vo_flags\[i\] = /' ps4/payload/main.c > "$out/vo_payload_fill.inc"
+awk '/^void ps5compat_allow_vr_layout\(/,/^}/; /^static void enhance_port\(/,/^}/; /^static int register_buffers2\(/,/^}/' \
+    $a/ps5compat.c > "$out/vo_agent_src.inc"
+cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I"$out" -Icore -o "$out/test_vo_addresses" \
+    tests/ps4/test_vo_addresses.c && "$out/test_vo_addresses" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # GetFlipStatus after the blank flip kept off the TV: none of the game's flips pending (Squadrons 163/209/210/274)
 awk '/^s32 h_sceVideoOutGetFlipStatus\(/,/^}/' $a/system.c > "$out/flip_status_src.inc"
 cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I"$out" -o "$out/test_flip_status" tests/ps4/test_flip_status.c && \
@@ -189,6 +197,19 @@ for v in OLD NEW; do
     cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -D$v -I"$out/entry_$v" -o "$out/test_entry_handler_$v" tests/ps4/test_entry_handler.c && \
         "$out/test_entry_handler_$v" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 done
+# where the payload looks for a game: 0x400000 up to 13.60, another place at every start on 14.x (14.23, Blood & Truth 12-26).
+# OLD = the main.c that run had
+git show 8eb5c88:ps4/payload/main.c > "$out/main_8eb5c88.c"
+for v in OLD NEW; do
+    m=ps4/payload/main.c; [ $v = NEW ] || m=$out/main_8eb5c88.c
+    mkdir -p "$out/address_$v"
+    { grep '^#define EBOOT_BASE' $m; sed -n '/^struct import_slot {/,/^static uint64_t slot_of/p' $m | sed '$d'
+      for f in 'uint64_t slot_of' 'int slots_bound' 'uint64_t eboot_entry' 'int game_code_at'; do awk "/^static $f\\(/,/^}/" $m; done; } \
+        > "$out/address_$v/game_address_src.inc"
+    cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -D$v -I"$out/address_$v" -o "$out/test_game_address_$v" tests/ps4/test_game_address.c
+done
+if "$out/test_game_address_OLD" "$out/address_OLD" >"$out/address_OLD.txt"; then echo "FAIL test_game_address: the old code passes"; fail=1; fi
+"$out/test_game_address_NEW" "$out/address_NEW" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # AstroBotVR2 and TGOVR on one console: one of them leaves (report 635: both went into Astro Bot). OLD = 1.4.1
 for v in OLD NEW; do
     m=ps4/payload/main.c; [ $v = NEW ] || m=$out/main_141.c
@@ -512,8 +533,19 @@ for d in "${av_dirs[@]}"; do
 done
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-deprecated-declarations -fsanitize=address,undefined \
     -Itests/ps4/stub -Ips4/payload -Icore -DSYS_LIB_DIR='"sys"' -o "$out/test_prepare_hand" tests/ps4/test_prepare_hand.c \
-    ps4/payload/prepare.c ps4/payload/fself.c ps4/payload/live_elf.c ps4/payload/rdna2gcn.c &&
+    ps4/payload/prepare.c ps4/payload/fwfind.c ps4/payload/fself.c ps4/payload/live_elf.c ps4/payload/rdna2gcn.c &&
     "$out/test_prepare_hand" ${hand_dumps[@]+"${hand_dumps[@]}"} | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# A 14.xx firmware without a profile: its addresses found in the console's own files (ps4/payload/fwfind.c), against
+# every decrypted Hmd2, VideoOut and AV service in GVR_FW_DUMPS, and the whole first start on 14.42's libraries
+find_dumps=()
+for d in "${av_dirs[@]}"; do
+  [ -d "$d" ] && while IFS= read -r f; do find_dumps+=("$f"); done < <(find "$d" \( -name 'libSce*.sprx' -o -name 'SceSysAvControl*.elf' \) -size -16M)
+done
+cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-deprecated-declarations -fsanitize=address,undefined \
+    -Itests/ps4/stub -Ips4/payload -Icore -DSYS_LIB_DIR='"sys"' -DAV_SERVICE='"./av.self"' -o "$out/test_fwfind" \
+    tests/ps4/test_fwfind.c ps4/payload/fwfind.c ps4/payload/prepare.c ps4/payload/fself.c ps4/payload/live_elf.c \
+    ps4/payload/rdna2gcn.c &&
+    "$out/test_fwfind" ${find_dumps[@]+"${find_dumps[@]}"} | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # TGOVR's read of the kernel log when a game goes (ps4/payload/kernel_end.c), on a real crash block
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Ips4/payload \
     -o "$out/test_kernel_end" tests/ps4/test_kernel_end.c ps4/payload/kernel_end.c &&
@@ -962,6 +994,8 @@ node --no-warnings tests/app/test_mods.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ]
 # Nexus Mods: where a download's files go, then the whole way from the sign-in to a mod in each kind of game and out again
 node --no-warnings tests/app/test_nexuslayout.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_nexus.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# every helper starts on every firmware we name (engine/helper_sdk.json): the check, the SDK, the kit zips, the app's build
+python3 -I tests/engine/test_helper_sdk.py 2>/dev/null | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 bash tests/engine/test_nexus_sso.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 bash tests/engine/test_api_xr.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_refw.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
@@ -970,6 +1004,11 @@ node --no-warnings tests/app/test_quest.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 
 node --no-warnings tests/app/test_quest_storage.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_custom.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 tests/app/test_tool_copy.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# a PC game added and started on 14.23, where the app, gv-tool and the game are users who can't override one another
+# (tests/fw1423/owners.c): fails as the console did 12-24 before the fix; needs a built kit, else skipped (2)
+tests/fw1423/run.sh | tail -1; case "${PIPESTATUS[0]}" in 0|2) ;; *) fail=1 ;; esac
+# and TGOVR's folder there, written by the app and by TGOVR (issue 20)
+tests/fw1423/tgovr.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 tests/app/test_tool_api.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 tests/app/test_tool_unbind.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # a program reads its own memory through a handle on itself (kernelbase.dll, GizmoVR 537), under the Mac's Wine 11

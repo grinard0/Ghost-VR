@@ -1,0 +1,9 @@
+{
+ "_": "The payload SDK every helper the console runs is built with (tools/helper_sdk.py fetches it, tools/helper_fw.py checks the result). A helper quits before main() on a firmware its SDK doesn't know, so this one has to know every firmware below. v0.50 stops at 14.22: this is the SDK project's own master build at dfcd88c5, the file Playden 0.14.0-beta.9 is built with. Replace it with the next SDK release that has 14.42.",
+ "version": "master-dfcd88c5",
+ "url": "https://github.com/leolobato/ps5-opengl/releases/download/build-inputs/ps5-payload-sdk-master-dfcd88c5.zip",
+ "sha256": "523c315edfd47edbd8d96c50f144cb056406182a14b0efd588a301384a958f77",
+ "firmware": ["5.50", "6.02", "6.50", "7.20", "7.40", "7.61", "8.40", "8.60", "9.00", "9.05", "9.20", "9.40", "9.60",
+  "10.01", "10.20", "10.40", "10.60", "11.00", "11.40", "11.60", "12.00", "12.02", "12.20", "12.40", "12.60", "12.70",
+  "13.00", "13.20", "13.40", "13.42", "13.60", "14.00", "14.10", "14.20", "14.22", "14.23", "14.40", "14.42"]
+}

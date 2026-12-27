@@ -19,7 +19,7 @@ export LLVM_CONFIG=${LLVM_CONFIG:-/opt/homebrew/opt/llvm@18/bin/llvm-config}
 # One helper for every tile: it serves FAKE79### titles listed in a file only root can write.
 helper() {
     (cd refs/leolobato_playden-ps5/third_party/PS5-Lapy-JB-Daemon &&
-        python3 tools/build_owned_daemon.py --sdk "$P/refs/sdk/ps5-payload-sdk" \
+        python3 tools/build_owned_daemon.py --sdk "$(python3 "$P/../tools/helper_sdk.py")" \
             --logging-client "$P/prospero-win-src/native/ps5log" --elf-helper \
             --title-rule FAKE79 --allow-list /data/ghostvr/title-rule/allow-list)
 }
@@ -29,6 +29,7 @@ shell)
     rm -rf "$O/shell/obj"
     helper
     cp refs/leolobato_playden-ps5/third_party/PS5-Lapy-JB-Daemon/build/owned_root_helper-FAKE79-rule/lapy.elf "$O/shell/"
+    python3 ../tools/helper_fw.py "$O/shell/lapy.elf"
     mkdir -p "$O/shell/sce_module"
     cp "$KIT_DIR/title/sce_module/libc.prx" "$O/shell/sce_module/"
     cp "$KIT_DIR/title/win/mesa-zink-manifest.json" "$O/shell/"

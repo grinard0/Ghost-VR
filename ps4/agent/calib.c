@@ -6,8 +6,9 @@
 #include "hooks_decl.h"
 #include "calib_watch.h"
 
+u64 g_code_at = 0x400000; /* where the game's eboot is: the injector writes it (main.c g_eboot_at, 14.x moves it) */
 #ifndef CODE_AT
-#define CODE_AT 0x400000ul
+#define CODE_AT g_code_at
 #endif
 #define PIECE 0x100000ul /* of the code per refresh, about 0.3 ms: this is the thread of the game's vblank events */
 

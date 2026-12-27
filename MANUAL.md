@@ -46,10 +46,18 @@ what was built to make it possible. Use the menu on the left, or the buttons at 
 
 ### Firmware
 
-Ghost VR is made on **13.60**. PS4 games are set up for every firmware below. Players run PC games on
-9.00 and up as well; on another firmware, send a report either way.
+Ghost VR is made on **13.60** and **14.23**. PS4 games are set up for every firmware below. Players run PC games
+on 9.00 and up as well; on another firmware, send a report either way.
 
-13.60, 13.42, 13.40, 13.20, 13.00, 12.70, 12.60, 12.40, 12.20, 12.02, 12.00, 11.60, 11.40, 11.00, 10.60, 10.40, 10.20, 10.01, 9.60, 9.40, 9.20, 9.05, 9.00, 8.60, 8.40, 7.61, 7.40, 7.20, 6.50, 6.02, 5.50
+On **14.00, 14.10, 14.20, 14.22 and 14.40** I have no files yet. Ghost VR tries to find what it needs in your console's
+own files there, and stops and says so on screen if something doesn't match. To get your firmware added, close every
+game, load [tgovr-fw14.elf](https://github.com/theghostonline1/Ghost-VR/releases/tag/fw14-dumper) once, and send me the
+folder it saves in /data/tgovr in a private thread in #private-support on Discord. It works on older firmwares that
+aren't listed here too.
+
+> **Reading the files can crash the console.** The first time TGOVR loads on 14.xx, and every time tgovr-fw14.elf saves files, it switches a kernel pointer for a moment to read them. Close every game, app and download first, and don't open anything until it says it's done. If the console freezes or turns off, start it again and run the jailbreak again. If you got tgovr-fw14.elf before 27 December, download it again: the first one took my own 14.23 console down.
+
+14.42, 14.23, 13.60, 13.42, 13.40, 13.20, 13.00, 12.70, 12.60, 12.40, 12.20, 12.02, 12.00, 11.60, 11.40, 11.00, 10.60, 10.40, 10.20, 10.01, 9.60, 9.40, 9.20, 9.05, 9.00, 8.60, 8.40, 7.61, 7.40, 7.20, 6.50, 6.02, 5.50
 
 > **Not sure what you have?.** Your firmware is in the PS5's **Settings > System > System Software**. The jailbreak tools you use will also tell you.
 
@@ -1416,7 +1424,7 @@ from a menu) it does this:
 5. **Become a PS VR2 app.** The system only lets a PS VR2 app switch the output to the headset, so
    TGOVR marks the game as one in the console's own record of it.
 
-> **One profile per firmware.** Every firmware moves things around inside the kernel and the system libraries. TGOVR carries a profile for each of the 31 supported firmware versions, built from that firmware's own files. The libraries it builds from them, hand tracking's too, are tied to the firmware they came from, so after a firmware update TGOVR builds them again by itself.
+> **One profile per firmware.** Every firmware moves things around inside the kernel and the system libraries. TGOVR carries a profile for each of 32 firmware versions, built from that firmware's own files. On 14.42, and on the other 14.xx firmwares before it, it looks up what it needs in the console's own files, and stops if anything doesn't match. The libraries it builds from them, hand tracking's too, are tied to the firmware they came from, so after a firmware update TGOVR builds them again by itself.
 
 ### Translating the headset
 

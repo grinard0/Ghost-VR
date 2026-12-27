@@ -184,6 +184,11 @@ int main(void) {
   CHECK(last_source == 1, "13.60: source %d, want 1 (no system UI)", last_source);
   console(0x12400000u, 0x13090001u, 0, AVC_ERR_RESOURCE);
   open_case("12.40 (says 13.09), 4K asked", 6, 0x13c, 0, 6, 100000, 6, AVC_RA_LARGE, 100000, 1);
+  /* 14.23 takes 13.60's record (measured 2026-12-22): the first open has it, not one of the probe's after every size */
+  console(0x14230000u, 0x14230001u, 8, (int)0x80c70010);
+  open_case("14.23, 4K asked", 6, 0x13c, 0, 6, 100000, 6, AVC_RA_LARGE, 100000, 1);
+  console(0x14420000u, 0x14420001u, 8, (int)0x80c70010);
+  open_case("14.42, 1080p TV, 4K asked", 4, 0x10, 0, 6, 100000, 4, AVC_RA_SMALL, 50000, 3);
   /* A build without the kernel's version (a title): 10.01's spoofed 12.09 picks 13.00's record, every size is
    * refused, then the probe finds the short one at 1080p and opens the asked 4K with it */
   console(0, 0x12090001u, -0x18, AVC_ERR_RESOURCE);

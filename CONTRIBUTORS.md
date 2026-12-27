@@ -28,6 +28,7 @@ A firmware only works because someone sent its files from their own console.
 
 | Firmware | Files from |
 |---|---|
+| 14.42 | JohninNL, rombo |
 | 13.42 | js |
 | 13.40 | damimimi, jarmster |
 | 13.20 | Izzysin, Gitlizard2 |
@@ -42,7 +43,7 @@ A firmware only works because someone sent its files from their own console.
 | 11.40 | scrdcow, impurfect |
 | 11.00 | Cosmo099 |
 | 10.60 | Micael Azevedo, hsv2049cs |
-| 10.40 | astrobot, ytc44 |
+| 10.40 | astrobot, ytc44, rombo |
 | 10.20 | GametimeUK, PerfectKiki |
 | 10.01 | starman, S4m1n9 |
 | 10.00 | hu601 |

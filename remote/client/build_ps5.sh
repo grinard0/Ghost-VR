@@ -13,12 +13,27 @@
 #
 #   remote/client/build_ps5.sh             configure if needed, build, link
 #   remote/client/build_ps5.sh reconfigure
+#   remote/client/build_ps5.sh helper      only the hand-tracking helper (remote/build/ps5-client/gv-sfpc-helper.elf)
 # GV_SFPC_SRC=<tree>: build another WiVRn tree (the patch edit workspace).
 # Output: remote/build/ps5-client/<TITLE_ID> (eboot.bin, sce_sys, sce_module, assets).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$HERE/.." && pwd)
 GV=$(cd "$R/.." && pwd)
+# The hand-tracking helper payload (gv_sfpc_helper.c): a loader ELF the title sends to
+# the ELF loader to raise its own credentials for the headset cameras. Built with the
+# payload SDK's prospero-clang (Homebrew LLVM drives it, LLVM_CONFIG), carried in /app0.
+mkdir -p "$R/build/ps5-client"
+HELPER=$R/build/ps5-client/gv-sfpc-helper.elf
+if [ ! -f "$HELPER" ] || [ "$HERE/ps5/gv_sfpc_helper.c" -nt "$HELPER" ] || [ "$HERE/../../engine/helper_sdk.json" -nt "$HELPER" ]; then
+	PSDK=$(python3 "$HERE/../../tools/helper_sdk.py")
+	LLVM_CONFIG=${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config} \
+		"$PSDK/bin/prospero-clang" -O2 -o "$HELPER" "$HERE/ps5/gv_sfpc_helper.c" -lkernel_sys ||
+		{ echo "helper build failed" >&2; exit 1; }
+	python3 "$HERE/../../tools/helper_fw.py" "$HELPER"
+fi
+[ "${1:-}" = helper ] && exit 0
+
 PS5XR_KIT=${PS5XR_KIT:-$GV/../ps5xr}
 REFS=${GHOSTVR_REFS:-$GV/../ghostvr/refs}
 TITLE_ID=${GV_SFPC_TITLE:-PPSA99492}
@@ -111,15 +126,5 @@ cp -R "$C/client/share/wivrn/assets" "$APP/share/wivrn/"
 [ -d "$C/client/share/locale" ] && cp -R "$C/client/share/locale" "$APP/share/"
 cp "$HERE/ps5/fonts/Inter-Regular.ttf" "$HERE/ps5/fonts/OFL.txt" "$APP/share/fonts/"
 
-# The hand-tracking helper payload (gv_sfpc_helper.c): a loader ELF the title sends to
-# the ELF loader to raise its own credentials for the headset cameras. Built with the
-# payload SDK's prospero-clang (Homebrew LLVM drives it, LLVM_CONFIG), carried in /app0.
-HELPER=$B/gv-sfpc-helper.elf
-if [ ! -f "$HELPER" ] || [ "$HERE/ps5/gv_sfpc_helper.c" -nt "$HELPER" ]; then
-	PSDK=${GV_PAYLOAD_SDK:-$HOME/ps5sdk/opt/ps5-payload-sdk}
-	LLVM_CONFIG=${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config} \
-		"$PSDK/bin/prospero-clang" -O2 -o "$HELPER" "$HERE/ps5/gv_sfpc_helper.c" -lkernel_sys ||
-		{ echo "helper build failed" >&2; exit 1; }
-fi
 cp "$HELPER" "$APP/gv-sfpc-helper.elf"
 echo "title: $APP ($(du -sh "$APP" | cut -f1))"

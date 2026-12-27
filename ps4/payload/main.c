@@ -43,6 +43,7 @@
 #include <pthread.h>
 
 #include <ps5/kernel.h>
+#include <ps5/klog.h>
 
 #include "pt.h"
 #include "../../core/engine_scan.h"
@@ -54,6 +55,7 @@
 
 #define OUT_DIR "/data/tgovr"
 #include "prepare.h"
+#include "out_dir.h"
 #include "eboot_keep.h"
 #include "kernel_end.h"
 #include "move_tilt.h"
@@ -66,7 +68,7 @@ static unsigned g_gcn_code[GCN_MAX_DWORDS];
 #define PAGE 0x4000
 #define LOG_SIZE (256 * 1024)
 #define AGENT_MAGIC 0x313052564F475400ull /* "\0TGOVR01" */
-#define EBOOT_BASE 0x400000
+#define EBOOT_BASE 0x400000 /* where a PS4 game's eboot is up to 13.60 (14.x: g_eboot_at) */
 
 extern const uint8_t agent_elf[];
 extern const uint8_t agent_elf_end[];
@@ -105,12 +107,14 @@ struct a_header {
   uint32_t sisr;            /* the game's launch read in the kernel log: 1 its SISR start, 2 none said, 0 unread */
   uint64_t sisr_base;       /* the kernel's `SISR DMEM starts from` offset (kernel_sisr_say) */
   uint32_t hand_work;       /* libSceVrHand's work memory for this firmware (core/fw hand_work), 0 = 60 MB */
+  uint32_t vo_layout, vo_lookup, vo_release, vo_flags[5]; /* VideoOut's addresses (core/fw, or found: fwfind.c) */
 };
 _Static_assert(offsetof(struct a_header, ue4_value) == 120, "agent header");
 _Static_assert(offsetof(struct a_header, unused) == 152, "agent header");
 _Static_assert(offsetof(struct a_header, hands) == 160, "agent header");
 _Static_assert(offsetof(struct a_header, rumble) == 168, "agent header");
 _Static_assert(offsetof(struct a_header, hand_work) == 184, "agent header");
+_Static_assert(offsetof(struct a_header, vo_layout) == 188 && offsetof(struct a_header, vo_flags) == 200, "agent header");
 _Static_assert(offsetof(struct a_header, mods) == 164, "agent header");
 _Static_assert(offsetof(struct a_header, sisr_base) == 176, "agent header");
 struct a_shared_head {
@@ -429,6 +433,14 @@ static int is_game_module(uint64_t handle, const char *path) {
   return handle == 0 || strstr(path, "app0") != NULL;
 }
 
+/* Where this game's eboot is. 14.x puts it somewhere else at every start (Blood & Truth on 14.23, 12-26: 0x56e04000), so
+ * it comes from the kernel's record of the module, which says 0x400000 on the firmwares before. */
+static uint64_t g_eboot_at = EBOOT_BASE;
+
+static uint64_t eboot_at(uint64_t mapbase) {
+  return mapbase >= 0x10000 && !(mapbase & 0x3fff) && mapbase < 0x800000000ull ? mapbase : EBOOT_BASE;
+}
+
 static int add_module_imports(uint64_t handle, uint64_t mapbase, uint64_t dynsec) {
   uint64_t s[0x60 / 8];
   if ((dynsec >> 48) != 0xffff || kernel_copyout(dynsec, s, sizeof s) != 0)
@@ -462,7 +474,7 @@ static int add_module_imports(uint64_t handle, uint64_t mapbase, uint64_t dynsec
       struct import_slot *e = &g_slots[g_nslots++];
       memset(e->nid, 0, sizeof e->nid);
       memcpy(e->nid, name, len);
-      e->slot = (handle == 0 ? EBOOT_BASE : mapbase) + r->r_offset;
+      e->slot = (handle == 0 ? eboot_at(mapbase) : mapbase) + r->r_offset;
       e->module = (uint32_t)handle;
     }
     rc = 0;
@@ -496,6 +508,8 @@ static int read_game_imports(pid_t pid) {
     if (pathp)
       kernel_copyout(pathp, path, sizeof path - 1);
     if (is_game_module(handle, path)) {
+      if (handle == 0)
+        g_eboot_at = eboot_at(mapbase);
       if (strstr(path, "Il2CppUserAssemblies"))
         g_il2cpp_base = mapbase;
       if (add_module_imports(handle, mapbase, dynsec) == 0) {
@@ -507,7 +521,7 @@ static int read_game_imports(pid_t pid) {
         say("game module %lu %s: base 0x%lx text 0x%lx", (unsigned long)handle, path,
             (unsigned long)mapbase, (unsigned long)textsize);
       if (g_ntext < 32) {
-        uint64_t b = handle == 0 ? EBOOT_BASE : mapbase;
+        uint64_t b = handle == 0 ? g_eboot_at : mapbase;
         g_text[g_ntext].base = b, g_text[g_ntext].end = b + textsize;
         g_text[g_ntext].handle = (uint32_t)handle;
         g_ntext++;
@@ -521,19 +535,19 @@ static int read_game_imports(pid_t pid) {
 
 /* A thread stopped in the eboot's own code (not a library's, not a system call): the register
  * work must happen there, where the kernel's restart path doesn't undo it. The eboot's code is
- * the executable map entry at 0x400000 (the module record's size field isn't usable). */
+ * the executable map entry at g_eboot_at (the module record's size field isn't usable). */
 static uint64_t g_eboot_end;
 
 static void find_eboot_text(pid_t pid) {
   uint64_t start = 0, end = 0;
   unsigned prot = 0;
-  if (pt_vm_entry_at(pid, EBOOT_BASE, &start, &end, &prot) == 0 && end > EBOOT_BASE &&
-      end - EBOOT_BASE < 0x20000000) {
+  if (pt_vm_entry_at(pid, g_eboot_at, &start, &end, &prot) == 0 && end > g_eboot_at &&
+      end - g_eboot_at < 0x20000000) {
     g_eboot_end = end;
     say("eboot code 0x%lx-0x%lx (prot 0x%x)", (unsigned long)start, (unsigned long)end, prot);
   } else {
-    g_eboot_end = EBOOT_BASE + 0x4000000; /* 64 MB: far below the libraries at 0x800000000 */
-    say("eboot code range not readable: assuming 0x%lx-0x%lx", (unsigned long)EBOOT_BASE,
+    g_eboot_end = g_eboot_at + 0x4000000; /* 64 MB: far below the libraries at 0x800000000 */
+    say("eboot code range not readable: assuming 0x%lx-0x%lx", (unsigned long)g_eboot_at,
         (unsigned long)g_eboot_end);
   }
 }
@@ -822,6 +836,9 @@ static int load_agent(pid_t pid) {
   }
   hdr->profile = profile_for(g_title);
   hdr->firmware = g_fw->version;
+  hdr->vo_layout = g_fw->vo_layout, hdr->vo_lookup = g_fw->vo_lookup, hdr->vo_release = g_fw->vo_release;
+  for (int i = 0; i < 5; i++)
+    hdr->vo_flags[i] = g_fw->vo_flags[i];
   hdr->ue4_pct = g_engine.ue4_n ? g_engine.ue4_pct : 0;
   {
     struct stat st;
@@ -1793,6 +1810,7 @@ static void reset_game_state(void) {
   g_npatched = 0;
   g_ntext = 0;
   g_eboot_end = 0;
+  g_eboot_at = EBOOT_BASE;
   g_base = g_size = g_hdroff = 0;
   pt_tid = 0;
 }
@@ -2081,7 +2099,7 @@ static uint64_t eboot_entry(void) {
     if (ph->p_type == PT_LOAD && ph->p_vaddr < lo)
       lo = ph->p_vaddr;
   }
-  return lo == ~0ull ? 0 : EBOOT_BASE + eh->e_entry - lo;
+  return lo == ~0ull ? 0 : g_eboot_at + eh->e_entry - lo;
 }
 
 /* Memory imports of every game module, trapped from the first attach: a game whose own malloc
@@ -2298,6 +2316,9 @@ static void engine_find(pid_t pid, const struct es_mem *m) {
 }
 
 static void engine_settings(uint64_t lo) {
+  const uint64_t code = agent_sym("g_code_at"); /* calib.c looks through the game's code */
+  if (code)
+    *(uint64_t *)(g_mirror + code - lo) = g_eboot_at;
   const uint64_t va = agent_sym("g_engine_in");
   if (va)
     *(struct engine_in *)(g_mirror + va - lo) = g_engine.in;
@@ -2345,7 +2366,7 @@ static void engine_patch(pid_t pid) {
   }
   if (!g_eboot_end)
     find_eboot_text(pid);
-  size_t size = g_eboot_end > EBOOT_BASE ? g_eboot_end - EBOOT_BASE : 0;
+  size_t size = g_eboot_end > g_eboot_at ? g_eboot_end - g_eboot_at : 0;
   uint8_t *b = size && size <= 0x20000000 ? malloc(size) : NULL;
   if (!b) {
     say("render size: no copy of the game's code (%zu bytes)", size);
@@ -2353,13 +2374,13 @@ static void engine_patch(pid_t pid) {
   }
   for (size_t at = 0; at < size; at += 4 << 20) {
     size_t n = size - at < (4u << 20) ? size - at : 4u << 20;
-    if (kernel_proc_copyout(pid, EBOOT_BASE + at, b + at, n) != 0) {
-      say("render size: the game's code at 0x%lx can't be read", (unsigned long)(EBOOT_BASE + at));
+    if (kernel_proc_copyout(pid, g_eboot_at + at, b + at, n) != 0) {
+      say("render size: the game's code at 0x%lx can't be read", (unsigned long)(g_eboot_at + at));
       free(b);
       return;
     }
   }
-  struct es_mem m = {b, EBOOT_BASE, size};
+  struct es_mem m = {b, g_eboot_at, size};
   engine_find(pid, &m);
   /* the player's own "Picture size" for this game (vr.ini `drawn`) comes before all of the above: Unity's through the
    * stub, Unreal's in the agent (graphics.c) */
@@ -2599,7 +2620,9 @@ static int game_code_at(pid_t pid, uint64_t addr) {
     if (kernel_copyout(obj, o, sizeof o) != 0)
       return 0;
     uint64_t next = *(uint64_t *)&o[0], pathp = *(uint64_t *)&o[8];
-    uint64_t handle = *(uint64_t *)&o[0x28], base = handle == 0 ? EBOOT_BASE : *(uint64_t *)&o[0x30];
+    uint64_t handle = *(uint64_t *)&o[0x28], base = *(uint64_t *)&o[0x30];
+    if (handle == 0)
+      base = eboot_at(base);
     if (base <= addr && base >= best) {
       char path[256] = {0};
       if (pathp)
@@ -3219,7 +3242,7 @@ static int serve(pid_t pid, intptr_t proc, int adopted) {
 /* Resident: waits for a PS VR game (launched from the home screen or anywhere else), puts the agent
  * in as the game starts, serves it until the game ends, then waits for the next one. */
 int main(void) {
-  mkdir(OUT_DIR, 0777);
+  int shut = out_dir_ready(OUT_DIR);
   mkdir(OUT_DIR "/profiles", 0777);
   g_logf = fopen(OUT_DIR "/agent.log", "a");
   {
@@ -3227,15 +3250,24 @@ int main(void) {
     if (pthread_create(&wd, NULL, watchdog, NULL) == 0)
       pthread_detach(wd);
   }
+  if (shut == EACCES || shut == EPERM || shut == EROFS) { /* nothing can be logged, built or saved */
+    klog_printf("tgovr: can't write in " OUT_DIR " (errno %d)\n", shut);
+    notify("TGOVR can't write in " OUT_DIR ". Delete that folder, then load TGOVR again.");
+    return 1;
+  }
   standin_server_start();
   unsigned fw = kernel_get_fw_version() >> 16;
   g_fw = fw_profile(fw);
+#ifndef TGOVR_SAVE_FILES /* tgovr-fw14.elf: saves the files of a firmware without a built-in profile, for one to be made */
+  if (!g_fw)
+    g_fw = found_profile(OUT_DIR, fw, find_proc("SceSysAvControl.elf"));
+#endif
   if (!g_fw || !g_fw->av[0].va) {
     /* Not supported yet, or the AV control service of this firmware is still missing: save
      * what a profile is made from, decrypted, so the player can send it over. */
     char dir[64];
     snprintf(dir, sizeof dir, OUT_DIR "/firmware-%x.%02x", fw >> 8, fw & 0xff);
-    if (dump_firmware(dir, find_proc("SceSysAvControl.elf")) == 6)
+    if (dump_firmware(dir, fw, find_proc("SceSysAvControl.elf")) == 6)
       notify("TGOVR doesn't support firmware %x.%02x yet. Send the files in %s to theghostonline to get it added.",
              fw >> 8, fw & 0xff, dir);
     else

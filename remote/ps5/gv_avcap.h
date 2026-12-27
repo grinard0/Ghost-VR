@@ -268,15 +268,16 @@ static uint32_t avc_fw_version(void) {
 /* Where the record's fields from 0x198 on sit, relative to 13.00's 0x2e0-byte record. The encoder
  * block at 0xb8 grows with the firmware and everything after it moves with it. Sizes measured on
  * consoles and published by other capture projects (facts only): 9.60 0x2c0 (-0x20), 10.20 and
- * 10.40 0x2c8 (-0x18), 12.40 to 13.00 0x2e0, 13.40 and 13.60 0x2e8 (+8). Below 9.60 the record of
- * 9.60 is a guess; 11.x and 13.01 to 13.39 aren't measured (0). A record of the wrong size gets
- * 0x81950008 (10.01 here, reports 425/426, every size from 4K to 720p) or 0x81950001 at OpenVideo. */
+ * 10.40 0x2c8 (-0x18), 12.40 to 13.00 0x2e0, 13.40, 13.60 and 14.23 0x2e8 (+8; the other 14.x are
+ * taken to be 14.23's). Below 9.60 the record of 9.60 is a guess; 11.x and 13.01 to 13.39 aren't
+ * measured (0). A record of the wrong size gets 0x81950008 (10.01 here, reports 425/426, every size
+ * from 4K to 720p) or 0x81950001 at OpenVideo. */
 static int avc_shift_for(uint32_t fw) {
   fw &= 0xffff0000u;
   if (!fw) return 0;
   if (fw < 0x10000000u) return -0x20;
   if (fw < 0x11000000u) return -0x18;
-  return fw >= 0x13400000u && fw < 0x14000000u ? 8 : 0;
+  return fw >= 0x13400000u && fw < 0x15000000u ? 8 : 0;
 }
 static int avc_shift_found = 1000; /* a layout that opened in this process (avc_open's probe); 1000 = none */
 static int avc_trying_shift = 1000; /* the layout avc_open's probe asks avc_open_at for; 1000 = the usual */

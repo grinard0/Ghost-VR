@@ -4,6 +4,7 @@
  * a community dump the same way. A table is used only when its anchor string sits at its offset
  * in the loaded library, so it can't be used on another build. Builds that several firmware share
  * (checked from their libraries):
+ *   1423  14.23 (the only 14.x libraries we have; read with JohninNL's ps5-self-pager)
  *   1360  13.20, 13.40 (VrTracker2), 13.60      1240  12.20, 12.40
  *   1000  10.00, 10.01, 10.20, 10.40, 10.60     1160  11.60
  *   900, 840, 761 (7.20, 7.61), 650, 602, 550   their own
@@ -11,6 +12,43 @@
  * anchors are bytes of .eh_frame_hdr's table of function starts, where the two builds differ
  * (gen_export_table.py --unlike), so neither build takes the other's table.
  * Any other firmware: gv-tool's exports file (psvr2.c, exports_file_resolve). */
+static const export_sig_t klibSceHmd2Exports_1423[] = {
+  {"sceHmd2GazeGetResult", 0x35090},
+  {"sceHmd2InternalGazeStart", 0x316b0},
+  {"sceHmd2InternalGazeStop", 0x316d0},
+  {"sceHmd2Initialize", 0x2a220},
+  {"sceHmd2Open", 0x2a2f0},
+  {"sceHmd2GetDeviceInformation", 0x2a740},
+  {"sceHmd2GetFieldOfViewWithoutHandle", 0x274b0},
+  {"sceHmd2ReprojectionQueryBufferSizeAlign", 0x21530},
+  {"sceHmd2ReprojectionQueryDisplayBufferSizeAlign", 0x215b0},
+  {"sceHmd2ReprojectionInitialize", 0x21670},
+  {"sceHmd2ReprojectionEnableVrMode", 0x21b70},
+  {"sceHmd2ReprojectionDisableVrMode", 0x21c00},
+  {"sceHmd2ReprojectionBeginFrame", 0x21d40},
+  {"sceHmd2ReprojectionGetPredictedDisplayTime", 0x21d50},
+  {"sceHmd2ReprojectionSetParam", 0x21d80},
+  {"sceHmd2ReprojectionSetRenderConfig", 0x21da0},
+  {"sceHmd2ReprojectionGetMirroringWorkMemorySizeAlign", 0x21e20},
+  {"sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign", 0x21e30},
+  {"sceHmd2ReprojectionSetMirroringOption", 0x21f30},
+  {"sceHmd2ReprojectionEnableMirroring", 0x21e40},
+  {"sceHmd2ReprojectionDisableMirroring", 0x21ec0},
+  {"sceHmd2ReprojectionTerminate", 0x21a60},
+  {"sceHmd2Close", 0x2a490},
+  {"sceHmd2Terminate", 0x2a2c0},
+  {"sceHmd2SetVibration", 0x2a9b0},
+};
+static const export_anchor_t klibSceHmd2Anchor_1423 = {0x7c706, "Not Initialized"};
+static const export_sig_t klibSceVrTracker2Exports_1423[] = {
+  {"sceVrTracker2QueryMemory", 0xe0},
+  {"sceVrTracker2Initialize", 0x230},
+  {"sceVrTracker2RegisterDevice", 0x11e0},
+  {"sceVrTracker2GetResult", 0x2890},
+  {"sceVrTracker2UnregisterDevice", 0x13d0},
+  {"sceVrTracker2Finalize", 0x1140},
+};
+static const export_anchor_t klibSceVrTracker2Anchor_1423 = {0x11e8cd, "MININLIERS-FOR-MULTICAMSTRICTGRAVITYBOOT"};
 static const export_sig_t klibSceHmd2Exports_1360[] = {
   {"sceHmd2GazeGetResult", 0x35510},
   {"sceHmd2InternalGazeStart", 0x31b60},
@@ -383,12 +421,20 @@ static const export_sig_t klibSceVrTracker2Exports_550[] = {
 static const export_anchor_t klibSceVrTracker2Anchor_550 = {0xf8361, "SCALEDPOTHOLE-THRESHOLD"};
 #define EXPORT_TABLE(fw, lib) {fw, k##lib##Exports_##fw, COUNT(k##lib##Exports_##fw), &k##lib##Anchor_##fw}
 /* libSceVrHand (hand tracking), one table per build, read from the builds themselves
- * (tests/fw/test_firmware.py rebuilds each from a dump and compares). 1360: 13.00, 13.20, 13.40,
+ * (tests/fw/test_firmware.py rebuilds each from a dump and compares). 1423: 14.23; 1360: 13.00, 13.20, 13.40,
  * 13.42, 13.60 (PS5VR 10-03); 1240: 12.00, 12.02, 12.20, 12.40, 12.60, 12.70 (AstroBotVR2 1.0.7);
  * 1160: 11.60 (the 1100 build's code and offsets, its read-only strings in another order); 1100: 11.00,
  * 11.40; 1000: 10.01, 10.20; 900: 9.00, 9.05, 9.40, 9.60 (its 7.6 MB build). The older builds take
  * the same InitializeParam and give the same result (26 joints of 0x60 from +0x10);
  * sceVrHandStart ignores its argument there, and 9.x's wants 80 MB of work (kHandBuilds, psvr2.c). */
+static const export_sig_t klibSceVrHandExports_1423[] = {
+  {"sceVrHandInitialize", 0x18e10},
+  {"sceVrHandFinalize", 0x19e60},
+  {"sceVrHandStart", 0x1a070},
+  {"sceVrHandStop", 0x19fe0},
+  {"sceVrHandGetResult", 0x1a2c0},
+};
+static const export_anchor_t klibSceVrHandAnchor_1423 = {0xb8720, "handPose_%02d"};
 static const export_sig_t klibSceVrHandExports_1360[] = {
   {"sceVrHandInitialize", 0x197c0},
   {"sceVrHandFinalize", 0x1a540},
@@ -439,6 +485,7 @@ static const export_sig_t klibSceVrHandExports_900[] = {
 static const export_anchor_t klibSceVrHandAnchor_900 = {0x183b30, "handPose_00.bin"};
 
 static const export_table_t klibSceHmd2Tables[] = {
+    EXPORT_TABLE(1423, libSceHmd2),
     EXPORT_TABLE(1360, libSceHmd2),
     EXPORT_TABLE(1240, libSceHmd2),
     EXPORT_TABLE(1160, libSceHmd2),
@@ -451,6 +498,7 @@ static const export_table_t klibSceHmd2Tables[] = {
     EXPORT_TABLE(550, libSceHmd2),
 };
 static const export_table_t klibSceVrTracker2Tables[] = {
+    EXPORT_TABLE(1423, libSceVrTracker2),
     EXPORT_TABLE(1360, libSceVrTracker2),
     EXPORT_TABLE(1240, libSceVrTracker2),
     EXPORT_TABLE(1160, libSceVrTracker2),
@@ -463,6 +511,7 @@ static const export_table_t klibSceVrTracker2Tables[] = {
     EXPORT_TABLE(550, libSceVrTracker2),
 };
 static const export_table_t klibSceVrHandTables[] = {
+    EXPORT_TABLE(1423, libSceVrHand),
     EXPORT_TABLE(1360, libSceVrHand),
     EXPORT_TABLE(1240, libSceVrHand),
     EXPORT_TABLE(1160, libSceVrHand),

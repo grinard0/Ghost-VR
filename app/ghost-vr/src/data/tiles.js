@@ -227,14 +227,24 @@ async function fetchArt(url, destination) {
   }
 }
 
+// On 14.23 what gv-tool wrote (a tile's art, a runtime fix) is a payload's, and the app may not chmod it (EPERM,
+// tests/fw1423); gv-tool leaves its own 0777, so one already open to everyone is done.
+function openUp(path) {
+  try {
+    FileSystem.chmod(path, 0o777);
+  } catch (error) {
+    if ((FileSystem.stat(path)?.mode & 0o777) !== 0o777) throw error;
+  }
+}
+
 /** Every file and folder under `folder` open to every user and executable (see OPEN_MARK); the count. */
 function openTree(folder) {
   let count = 0;
-  FileSystem.chmod(folder, 0o777);
+  openUp(folder);
   for (const entry of FileSystem.readDir(folder)) {
     const path = `${folder}/${entry.name}`;
     if (entry.isDirectory) count += openTree(path);
-    else { FileSystem.chmod(path, 0o777); count++; }
+    else { openUp(path); count++; }
   }
   return count;
 }
@@ -253,15 +263,48 @@ export function openRuntimes() {
   return done;
 }
 
+/** The folders the app makes that a game's tile writes in, opened to every user; the ones it opened. Ghost VR made
+ * them 0755 before PS5 React made new folders 0777 (shared_files.hpp), and on 14.23 nobody is root for the others:
+ * a tile that isn't the app's user couldn't write its logs, shader cache, prefix or marks there, and gv-tool
+ * couldn't lay a file in them (tests/fw1423). TGOVR's folder is in here too: made by the app first (a game's settings),
+ * TGOVR couldn't make its log or anything else in it (issue 20). A folder the app doesn't own stays as it is. */
+export function openSharedFolders() {
+  const opened = [];
+  const open = path => {
+    const mode = FileSystem.stat(path)?.mode;
+    if (mode === undefined || (mode & 0o777) === 0o777) return;
+    try {
+      FileSystem.chmod(path, 0o777);
+      opened.push(path);
+    } catch { /* not the app's */ }
+  };
+  // a folder and the ones between it and `top`
+  const down = (top, rel) => {
+    let path = top;
+    for (const part of rel.split('/')) open(path = `${path}/${part}`);
+  };
+  for (const folder of [DATA_DIR, GAMES, '/data/prospero-win', '/data/prospero-win/logs', '/data/prospero-win/cache', PREFIXES]) open(folder);
+  for (const folder of ['', '/titles', '/mods', '/profiles']) open(`/data/tgovr${folder}`);
+  for (const title of names('/data/tgovr/titles')) open(`/data/tgovr/titles/${title}`);
+  for (const title of names(GAMES)) down(GAMES, `${title}/art`);
+  for (const name of names(PREFIXES).filter(item => !item.includes('.'))) {
+    const prefix = `${PREFIXES}/${name}`;
+    open(prefix);
+    for (const rel of [PREFIX_SYSTEM32, `${OPENVR_RUNTIME}/bin`, OPENVR_PATHS]) down(prefix, rel);
+  }
+  if (opened.length) note(`folders opened to the games: ${opened.length} (${opened.slice(0, 6).join(', ')}${opened.length > 6 ? ', ...' : ''})`);
+  return opened;
+}
+
 // A title's files open to every user, as the console's services need them. gv-tool leaves win/ so.
 function openToAll(folder) {
-  FileSystem.chmod(folder, 0o777);
+  openUp(folder);
   for (const entry of FileSystem.readDir(folder)) {
     if (entry.name === 'win') continue;
     const path = `${folder}/${entry.name}`;
     if (entry.isDirectory) openToAll(path);
     else if (entry.name.startsWith('.ps5-react')) FileSystem.remove(path);   // the unpacker's receipts
-    else FileSystem.chmod(path, 0o777);
+    else openUp(path);
   }
 }
 
@@ -300,7 +343,7 @@ function mergeInto(from, to) {
 // reinstall: PS5XR (kit runtime-fix.zip, engine/build_kit.sh) over each runtime and each tile's own copy of
 // it, and our OpenComposite over the copy install.js put in each OpenVR game's folder. FIX names the level;
 // a folder's mark says which it has.
-const FIX = '1.4.13-1';
+const FIX = '1.4.15-1';
 const FIX_ZIP = '/app0/data/kit/runtime-fix.zip';
 // The fix zip's ntdll/<size>/ntdll.prx replaces a runtime's ntdll.prx of exactly that many bytes (the one
 // a release shipped), so a build it wasn't made from is never touched (pc/vrtitle/patch_ntdll_unregister.py).
@@ -417,7 +460,7 @@ async function staged(zip, name, maxBytes = 64 * 1024 * 1024) {
 // app carries a newer one (SFPC names the level, the folder's mark says which it has). ShadowMount lists it
 // like a tile so the console can start it; the app doesn't put it on its own Home.
 export const SFPC_TITLE = 'PPSA99492';
-const SFPC = '0.9.17-3';
+const SFPC = '0.9.17-4';
 const SFPC_ZIP = '/app0/data/kit/sfpc.zip';
 const SFPC_MARK = '.ghostvr-sfpc';
 
@@ -1652,6 +1695,11 @@ async function bringUpToFix() {
     note(`runtime files: ${error?.message || error}`);
   }
   try {
+    openSharedFolders();
+  } catch (error) {
+    note(`shared folders: ${error?.message || error}`);
+  }
+  try {
     pruneStages();
   } catch (error) {
     note(`cache: ${error?.message || error}`);
@@ -1683,7 +1731,7 @@ async function bringUpToFix() {
     note(`backgrounds: ${error?.message || error}`);
   }
   for (const [what, step] of [['profiles.lst', () => listTilesInIndex()], ['winedebug', () => refreshWinedebug()], ['turns', () => refreshTurns()], ['dxvk', () => refreshDxvk()], ['textures', () => refreshTextures(gameTitles())],
-    ['overrides', () => refreshOverrides()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(syncGraphics)], ['first person', () => gameTitles().forEach(syncFirstPerson)],
+    ['overrides', () => refreshOverrides()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(title => syncGraphics(title))], ['first person', () => gameTitles().forEach(syncFirstPerson)],
     ['steam online', () => sweepOnline(gameTitles())], ['quest storage', questStorage]]) {
     try {
       step();

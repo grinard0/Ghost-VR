@@ -1,5 +1,8 @@
 /* From idlesauce's ps5-self-pager (https://github.com/idlesauce/ps5-self-pager), released
- * under the Unlicense. */
+ * under the Unlicense. The firmware 14.00-14.42 case (pagertab 0xE13E00) is JohninNL's, from the
+ * 13.60-14.42 fork (https://gitlab.com/johninnld/ps5-self-pager-1360-1442), also public domain,
+ * so TGOVR can read a 14.x console's own system libraries. 14.43 is left out: JohninNL marks it
+ * experimental. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -193,6 +196,17 @@ static int init() {
     case 0x1342:
     case 0x1360:
         pagertab_addr = KERNEL_ADDRESS_DATA_BASE + 0xE03910;
+        break;
+
+    /* JohninNL's, for 14.00 to 14.42 (one kernel image family). */
+    case 0x1400:
+    case 0x1410:
+    case 0x1420:
+    case 0x1422:
+    case 0x1423:
+    case 0x1440:
+    case 0x1442:
+        pagertab_addr = KERNEL_ADDRESS_DATA_BASE + 0xE13E00;
         break;
 
     default:

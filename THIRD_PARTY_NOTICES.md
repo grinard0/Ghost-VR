@@ -35,7 +35,7 @@ Steam online downloads Valve's Steam client from Valve on the player's console (
 | --- | --- | --- |
 | `pt.c`, `pt.h` from [elfldr](https://github.com/ps5-payload-dev/elfldr) by John Törnblom, changed (registers of a chosen thread, thread list, timed attach) | `ps4/payload/` | GPL-3.0-or-later |
 | `fself.c`, a C version of `make_fself.py` from the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) (John Törnblom) | `ps4/payload/` | GPL-3.0-or-later |
-| `selfpager.c`, `selfpager.h` from [ps5-self-pager](https://github.com/idlesauce/ps5-self-pager) by idlesauce | `ps4/payload/` | Unlicense |
+| `selfpager.c`, `selfpager.h` from [ps5-self-pager](https://github.com/idlesauce/ps5-self-pager) by idlesauce, with the firmware 14.00 to 14.42 case from [JohninNL's fork](https://gitlab.com/johninnld/ps5-self-pager-1360-1442) | `ps4/payload/` | Unlicense |
 | PS4 VR structure layouts after [shadPS4](https://github.com/shadps4-emu/shadPS4)'s HLE (hmd, vr_tracker, camera, move, pad) | `ps4/agent/psvr1.h` | GPL-2.0-or-later |
 | `rdna2gcn_tables.h`, opcode numbers from LLVM's `llvm-mc` encodings | `ps4/payload/` | Apache-2.0 WITH LLVM-exception |
 | EASU (the optional upscaler), a port of `FsrEasuF` from [AMD FidelityFX Super Resolution 1.0](https://github.com/GPUOpen-Effects/FidelityFX-FSR), Copyright (c) 2021 Advanced Micro Devices, Inc. | `ps4/gpu/compose.c` | MIT |

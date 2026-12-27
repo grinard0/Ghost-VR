@@ -796,6 +796,34 @@ static inline const struct fw_profile *fw_profile(unsigned version) {
         {0x431ed8,7,{0x4c,0x89,0xe7,0x4c,0x89,0xfe,0xe8},{0x31,0xc0,0xe9,0x85,0,0,0}},
       },
     },
+    {
+      /* From 14.23's own files: /system/common/lib read with JohninNL's ps5-self-pager (12-26), SceSysAvControl.elf
+       * from the running service (12-22, prepare.c dump_av_live). Close to 13.60: the Hmd2 shader is 13.60's byte for
+       * byte at the same address (3501 -> 3853 dwords), and the VideoOut layout and the five globals are at 13.60's
+       * addresses. Its own: the Hmd2 SDK stub, the VideoOut lookup and release, and the AV sites, which hold 13.60's
+       * bytes 0x240 and 0x470 lower (the second one's jump ends at the function's exit, 0x431af4). libSceVrHand is
+       * another build with a rewritten sceVrHandGetResult: the checks on InitializeParam (60 MB of work) and the
+       * result (26 joints of 0x60 from +0x10) are 13.60's. av_record is off as on 13.60; not known yet whether 14.23
+       * needs it. */
+      .version = 0x1423, .name = "14.23",
+      .libs = {
+        {"libSceAgcDriver",174736,"98d5a269bca96e567eaa092df96aa5615133f323fce201e44f8a6c727fe4de1e"},
+        {"libSceAgc",383048,"7c8d98d897973a68c282097b605b653cd53b7fb013e564b1c954c1d772867eac"},
+        {"libSceHmd2",853624,"dc8030e0d5b4b7b2b3f3be7dde6b782e7bd37c59a449329566a62fc03ca4b479"},
+        {"libSceVrTracker2",1394924,"b7192d3e7a8b167bf209c01a75d18f0a59fc6dbddf47ce2f53fc11956ecf5841"},
+        {"libSceVideoOut",244964,"9a99d148f758ae0812cbd92deead47b7e60b89c94bc3c7346251ba7d94f9fd6b"},
+      },
+      .hand = {"libSceVrHand",1169716,"8e495012bde8b2ffe14d829a6181bdb47669e5de8e6187ccc754c7d6cb2ab759"},
+      .hmd_sdk_plt = 0x67490, .hmd_shader_va = 0x9cf00,
+      .hmd_sdk_orig = {0xff,0x25,0x22,0xce,0x02,0},
+      .shader_src_dwords = 3501, .shader_out_dwords = 3853,
+      .vo_layout = 0x358d4, .vo_lookup = 0x101a0, .vo_release = 0x10160,
+      .vo_flags = {0x3007c,0x30018,0x30080,0x30084,0x30088},
+      .av = {
+        {0x41715b,6,{0x0f,0x84,0xfd,0,0,0},{0x66,0x0f,0x1f,0x44,0,0}},
+        {0x431a68,7,{0x4c,0x89,0xe7,0x4c,0x89,0xfe,0xe8},{0x31,0xc0,0xe9,0x85,0,0,0}},
+      },
+    },
   };
   for (unsigned i = 0; i < sizeof profiles / sizeof profiles[0]; ++i)
     if (profiles[i].version == version)

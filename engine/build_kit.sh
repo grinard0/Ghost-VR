@@ -22,6 +22,11 @@ done
 # every zip this script makes goes first; sfpc.zip (Stream from PC, remote/client/build_ps5.sh) isn't made here and
 # stays (1.4.6's first kit had lost it: engine/release.py's KIT_SOURCES now names it)
 find "${kit:?}" -maxdepth 1 -name '*.zip' ! -name sfpc.zip -delete
+# only its hand-tracking helper is made again here, so it starts on the firmware every other helper does (helper_sdk.json)
+if [[ -f $kit/sfpc.zip ]]; then
+  sh remote/client/build_ps5.sh helper
+  python3 engine/kit_swap.py "$kit/sfpc.zip" gv-sfpc-helper.elf=remote/build/ps5-client/gv-sfpc-helper.elf
+fi
 ( cd pc/out/shell && zip -qr9X "$OLDPWD/$kit/shell.zip" . -x '.*' )
 zip -qj9X "$kit/opencomposite.zip" pc/opencomposite/out/openvr_api.dll
 # and its 32-bit build for 32-bit games (OC_ARCH=i686 pc/opencomposite/build.sh; install.js putOpenComposite)
@@ -131,4 +136,6 @@ ca=$kit/cacert.pem
 ca_hash=a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
 [[ "$(shasum -a 256 "$ca" 2>/dev/null | cut -d' ' -f1)" == "$ca_hash" ]] || curl -fsSL https://curl.se/ca/cacert-2026-09-25.pem -o "$ca"
 [[ "$(shasum -a 256 "$ca" | cut -d' ' -f1)" == "$ca_hash" ]] || { echo "cacert.pem hash mismatch" >&2; exit 1; }
+# every helper in the kit starts on every firmware we name
+python3 tools/helper_fw.py "$kit"
 ls -la "$kit"

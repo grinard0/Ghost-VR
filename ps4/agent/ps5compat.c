@@ -5,7 +5,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "vr2.h"
 #include "sense_use.h"
-#include "../../core/fw/firmware.h"
 
 extern struct agent_header tgovr_hdr; /* core.c */
 
@@ -101,10 +100,9 @@ static int sdk_version(u32 *out) {
 /* libSceVideoOut caches whether param.json lets the app change the output layout (attribute3
  * 0x400; data +0x358d4). EnableVrMode needs it. */
 void ps5compat_allow_vr_layout(void) {
-  const struct fw_profile *fw = fw_profile(tgovr_hdr.firmware);
   u64 base = vr2_module_base(vr2_find_module("libSceVideoOut.sprx"));
-  if (base && fw)
-    *(volatile u32 *)(base + fw->vo_layout) = 1;
+  if (base && tgovr_hdr.vo_layout)
+    *(volatile u32 *)(base + tgovr_hdr.vo_layout) = 1;
 }
 
 /* ---------------------------------------------------------------- linear headset buffers */
@@ -121,9 +119,9 @@ static void set_buffer_attr2(u32 *attr, u64 format, u32 tiling, u32 w, u32 h, u6
 }
 
 static void enhance_port(int handle) {
-  const struct fw_profile *fw = fw_profile(tgovr_hdr.firmware);
+  const struct agent_header *fw = &tgovr_hdr;
   u64 vo = vr2_module_base(vr2_find_module("libSceVideoOut.sprx"));
-  if (!vo || !fw || !sceVideoOutEnhancedAttribute)
+  if (!vo || !fw->vo_layout || !sceVideoOutEnhancedAttribute)
     return;
   if (!fw->vo_flags[0]) { /* 8.40 and older: it only sets the port's own fields */
     sceVideoOutEnhancedAttribute(handle);
@@ -147,9 +145,8 @@ static int register_buffers2(int handle, int set, int start, void **bufs, int nu
     /* the pitch VideoOut chose is in its copy of the attribute: port +0x248 + set * 0x108,
      * +0xa0 attribute, +0xb4 pitch (ports looked up and released with sub_10400/sub_103c0) */
     u64 vo = vr2_module_base(vr2_find_module("libSceVideoOut.sprx"));
-    const struct fw_profile *fw = fw_profile(tgovr_hdr.firmware);
-    void *(*lookup)(int) = fw ? (void *(*)(int))(vo + fw->vo_lookup) : 0;
-    void (*release)(void *) = fw ? (void (*)(void *))(vo + fw->vo_release) : 0;
+    void *(*lookup)(int) = tgovr_hdr.vo_lookup ? (void *(*)(int))(vo + tgovr_hdr.vo_lookup) : 0;
+    void (*release)(void *) = tgovr_hdr.vo_lookup ? (void (*)(void *))(vo + tgovr_hdr.vo_release) : 0;
     void *wr = vo && lookup ? lookup(handle) : 0;
     if (wr) {
       const u32 *rec = (const u32 *)(*(u8 **)wr + 0x248 + (u64)set * 0x108 + 0xa0);
@@ -315,8 +312,7 @@ void ps5compat_install_hand(int h) {
   vr2_override(h, NID_sceKernelMprotect, (void *)hand_mprotect);
   vr2_override(h, NID_sceAgcToolkitA, (void *)hand_tk_a);
   vr2_override(h, NID_sceAgcToolkitB, (void *)hand_tk_b);
-  const struct fw_profile *fw = fw_profile(tgovr_hdr.firmware);
-  if (fw && fw->version < 0x1200)
+  if (tgovr_hdr.firmware < 0x1200)
     LOG("hand: hands and Sense controllers share the cameras (%d slots)",
         vr2_override(h, NID_sceVrTracker2SenseInUse, (void *)sense_in_use));
 }

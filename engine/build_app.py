@@ -12,6 +12,11 @@ The same goes for Steam: gv_steam.cpp and Playden's Steam client (engine/playden
 flags) are compiled with that neighbour's flags too, once, and kept in engine/out/steam-objects. They
 use PS5 React's curl and OpenSSL, since one eboot can hold one of each.
 
+The helpers the app sends (lapy, the PKG installer, the RAR unpacker, the relauncher and the browser capture) are
+built with the SDK every Ghost VR helper has (engine/helper_sdk.json): PS5 React's own stops at 13.60, and on a newer
+firmware its helpers quit before main() ("native networking requires successful console filesystem elevation"). The
+eboot keeps PS5 React's SDK.
+
   build_app.py    -> ps5-react/dist/PPSA99480 (needs engine/build_tool.sh and engine/build_kit.sh first)
 """
 import subprocess, concurrent.futures
@@ -30,7 +35,16 @@ THREADS = 'pthread_create'   # gv_steam.cpp gives std::thread a real stack
 PAD_READ = 'scePadRead'   # gv_bridge.cpp lays the Sense controllers over PS5 React's DualSense samples
 
 sys.path.insert(0, str(REACT / 'tools'))
+sys.path.insert(0, str(ENGINE.parent / 'tools'))
 import build_ps5   # noqa: E402
+import helper_fw   # noqa: E402
+import helper_sdk   # noqa: E402
+
+# The app's helpers, by the file each is built as.
+HELPERS = ('pkg-installer.elf', 'relauncher.elf', 'browser-capture.elf')
+# What PS5 React needs for a title on 14.x, each found on the console: sockets (fcntl refuses close-on-exec), files
+# (lstat refuses a title every path) and what the app makes being open to the payloads and games that share it.
+REACT_14 = ('native/ps5/fcntl_compat.c', 'native/ps5/lstat_compat.c', 'native/shared/shared_files.hpp')
 
 original = build_ps5.run
 bridge = {}
@@ -81,8 +95,22 @@ def steam_objects(flags, env, logs):
         return list(pool.map(build, sources))
 
 
+def helper_command(parts, env):
+    """A helper's build command with the helper SDK in place of PS5 React's; None for any other command."""
+    sdk = str(helper_sdk.folder())
+    if any(part.endswith('build_filesystem_helper.py') for part in parts) and '--sdk' in parts:
+        at = parts.index('--sdk') + 1
+        return [*parts[:at], sdk, *parts[at + 1:]], {**(env or os.environ), 'PS5_PAYLOAD_SDK': sdk}
+    if Path(parts[0]).name == 'prospero-clang' and '-o' in parts and Path(parts[parts.index('-o') + 1]).name in HELPERS:
+        return [f'{sdk}/bin/prospero-clang', *parts[1:]], {**(env or os.environ), 'PS5_PAYLOAD_SDK': sdk}
+    return None
+
+
 def run(command, env=None, log=None, cwd=None):
     parts = [str(part) for part in command]
+    helper = helper_command(parts, env)
+    if helper:
+        return original(mapped(helper[0]), env=helper[1], log=log, cwd=cwd)
     if parts[-3:-2] and parts[-3].endswith('native/ps5/relaunch.cpp') and not bridge:
         out = Path(parts[-1]).with_name('gv_bridge.o')
         logs = Path(parts[-1]).parent.parent
@@ -102,9 +130,22 @@ def run(command, env=None, log=None, cwd=None):
 
 
 build_ps5.run = run
+rar_worker = build_ps5.build_rar_worker
+
+
+def build_rar_worker(output, compiler, flags, libraries, env):
+    sdk = helper_sdk.folder()
+    return rar_worker(output, [sdk / 'bin/prospero-clang++'], flags, libraries, {**env, 'PS5_PAYLOAD_SDK': str(sdk)})
+
+
+build_ps5.build_rar_worker = build_rar_worker
 
 
 def main():
+    lacks = [name for name in REACT_14 if not (REACT / name).exists()]
+    if lacks:
+        raise SystemExit(f"build_app: {REACT} has no {', '.join(lacks)}: on 14.x the app would have no pictures, downloads or "
+                         "installs. Build with a PS5 React that has 5bec579 (PS5_REACT)")
     # the TGOVR build this app ships with, so it can tell when another one is running (tools/tgovr_build.py)
     subprocess.run([sys.executable, '-I', str(ENGINE.parent / 'tools/tgovr_build.py')], check=True)
     (REACT / '.build').mkdir(exist_ok=True)
@@ -114,6 +155,10 @@ def main():
         sys.argv = ['build_ps5.py', '--app-dir', str(APP)]
         build_ps5.main()
         mark_vr_app()
+        late = [f"{name}: {', '.join(firmware)}" for name, firmware in helper_fw.check([REACT / 'dist/PPSA99480']) if firmware]
+        if late:
+            raise SystemExit("build_app: helpers that don't start on every firmware:\n  " + '\n  '.join(late))
+        print('every helper in the app knows every firmware in engine/helper_sdk.json', flush=True)
 
 
 def mark_vr_app():

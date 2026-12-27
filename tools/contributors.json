@@ -23,9 +23,10 @@
  "firmware": {
   "5.50": ["HeadsetHero5.50", "rmznoky"], "7.20": ["Vincenzo", "tertiumndatur"], "7.40": ["PRINC3 ALI"], "7.61": ["tvk-source (TVK)"], "8.40": ["Vorenu5"],
   "8.60": ["Slim Jack"], "9.00": ["HAKIM", "vnall"], "9.05": ["ivmreg"], "9.20": ["ps5retroagogo"], "9.40": ["salshaikh"], "9.60": ["marrinerwolverine", "BrivsMekis"],
-  "10.00": ["hu601"], "10.01": ["starman", "S4m1n9"], "10.20": ["GametimeUK", "PerfectKiki"], "10.40": ["astrobot", "ytc44"], "10.60": ["Micael Azevedo", "hsv2049cs"],
+  "10.00": ["hu601"], "10.01": ["starman", "S4m1n9"], "10.20": ["GametimeUK", "PerfectKiki"], "10.40": ["astrobot", "ytc44", "rombo"], "10.60": ["Micael Azevedo", "hsv2049cs"],
   "11.00": ["Cosmo099"], "11.40": ["scrdcow", "impurfect"], "11.60": ["playsamay4", "jimicaoo"], "12.00": ["sagacity"], "12.02": ["Vince559"],
   "12.20": ["Und3adShr3d", "mschifino"], "12.40": ["mtp"], "12.60": ["My2centsURwelcome"], "12.70": ["Charley", "Dark", "H1Vltg3"],
-  "13.00": ["deadhead", "fwadfthy", "Dmullen96"], "13.20": ["Izzysin", "Gitlizard2"], "13.40": ["damimimi", "jarmster"], "13.42": ["js"]
+  "13.00": ["deadhead", "fwadfthy", "Dmullen96"], "13.20": ["Izzysin", "Gitlizard2"], "13.40": ["damimimi", "jarmster"], "13.42": ["js"],
+  "14.42": ["JohninNL", "rombo"]
  }
 }

@@ -97,6 +97,8 @@ struct agent_header {
   /* written by the injector: the work memory libSceVrHand asks for on this firmware (core/fw hand_work: 80 MB for
    * 9.x's 7.6 MB build), 0 = 60 MB */
   u32 hand_work;
+  /* written by the injector: this firmware's VideoOut addresses (core/fw, or found on the console: payload fwfind.c) */
+  u32 vo_layout, vo_lookup, vo_release, vo_flags[5];
 };
 _Static_assert(__builtin_offsetof(struct agent_header, ue4_value) == 120, "agent header");
 _Static_assert(__builtin_offsetof(struct agent_header, unused) == 152, "agent header");
@@ -105,6 +107,7 @@ _Static_assert(__builtin_offsetof(struct agent_header, mods) == 164, "agent head
 _Static_assert(__builtin_offsetof(struct agent_header, rumble) == 168, "agent header");
 _Static_assert(__builtin_offsetof(struct agent_header, sisr_base) == 176, "agent header");
 _Static_assert(__builtin_offsetof(struct agent_header, hand_work) == 184, "agent header");
+_Static_assert(__builtin_offsetof(struct agent_header, vo_layout) == 188 && __builtin_offsetof(struct agent_header, vo_flags) == 200, "agent header");
 extern struct agent_header tgovr_hdr; /* core.c */
 
 /* per-title behaviour (payload/profiles.c) */

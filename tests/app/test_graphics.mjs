@@ -167,6 +167,16 @@ expect('the page’s words', g.graphicsWords(d, 2) === '' && g.graphicsWords({..
   run.FAKE79061 = {text: line(100000), end: 'unhandled', mark: '1'};
   expect('a game that isn’t Unreal: nothing written', g.syncGraphics('FAKE79061') === false && !existsSync(`${games}/FAKE79061/memory.ini`));
 }
+// the app's start does every tile through its own line in tiles.js: forEach(syncGraphics) gave the tile's number in the
+// list as `facts`, and the step stopped at the first Unreal game ("graphics: not a function", console 12-24)
+{
+  const step = /\['graphics', (\(\) => .*?)\], \['first person'/.exec(text(join(source, 'tiles.js')))[1], seen = [];
+  const each = new Function('gameTitles', 'syncGraphics', `(${step})()`);
+  try {
+    each(() => ['FAKE79060', 'FAKE79061'], (title, facts) => { seen.push([title, facts]); g.syncGraphics(title, facts); });
+  } catch (error) { seen.push(String(error)); }
+  expect('every tile at the app’s start', same(seen, [['FAKE79060', undefined], ['FAKE79061', undefined]]));
+}
 rmSync(temp, {recursive: true, force: true});
 console.log(failed ? `test_graphics: ${failed} FAILED` : 'test_graphics: all ok');
 process.exit(failed ? 1 : 0);

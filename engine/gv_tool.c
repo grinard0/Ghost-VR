@@ -178,12 +178,55 @@ static void png_bytes(void *context, void *data, int size) {
   if (write(*(int *)context, data, (size_t)size) != size) *(int *)context = -1;
 }
 
+// --- 14.23's owners ------------------------------------------------------------------------------
+// On 14.23 a payload is user 0 without root's override, so a folder the app made 0755 refused gv-tool a file
+// ("copy: .../drive_c/windows/system32/version.dll: Permission denied", 12-24), as a folder a game made 0755
+// refuses gv-tool what's in it; but a payload may chmod any folder. A create or removal refused there opens the
+// folder to everyone, as Ghost VR makes its own (PS5 React's shared_files.hpp), and is tried once more.
+// Only Ghost VR's folders, under /data, on the console; the Mac build (the preview's, tests/fw1423) takes any.
+static int open_up(const char *folder) {
+#ifdef GV_CONSOLE
+  if (strncmp(folder, "/data/", 6)) return 0;
+#endif
+  return chmod(folder, 0777) == 0;
+}
+
+static int open_up_parent(const char *path) {
+  char folder[PATH_MAX];
+  snprintf(folder, sizeof folder, "%s", path);
+  char *slash = strrchr(folder, '/');
+  if (!slash || slash == folder) return 0;
+  *slash = 0;
+  return open_up(folder);
+}
+
+// A .part file of ours, made new: one left by someone else that can't be opened goes first.
+static int create_part(const char *part, mode_t mode) {
+  int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, mode);
+  if (fd < 0 && errno == EACCES && open_up_parent(part)) {
+    fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0 && errno == EACCES && unlink(part) == 0) fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, mode);
+  }
+  return fd;
+}
+
+static int make_folder(const char *path, mode_t mode) {
+  const int status = mkdir(path, mode);
+  return status != 0 && errno == EACCES && open_up_parent(path) ? mkdir(path, mode) : status;
+}
+
+static int take_away(const char *path, int folder) {
+  const int status = folder ? rmdir(path) : unlink(path);
+  if (status == 0 || errno != EACCES || !open_up_parent(path)) return status;
+  return folder ? rmdir(path) : unlink(path);
+}
+
 // Written beside its name and renamed in, open to every user: the console's services read it.
 static int save_png(const char *folder, const char *name, const Picture *picture) {
   char path[PATH_MAX], part[PATH_MAX];
   snprintf(path, sizeof path, "%s/%s", folder, name);
   snprintf(part, sizeof part, "%s.part", path);
-  int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+  int fd = create_part(part, 0777);
   if (fd < 0) return -1;
   const int file = fd;
   const int ok = stbi_write_png_to_func(png_bytes, &fd, picture->w, picture->h, 3, picture->rgb, picture->w * 3);
@@ -197,7 +240,7 @@ static int save_bytes(const char *folder, const char *name, const unsigned char 
   char path[PATH_MAX], part[PATH_MAX];
   snprintf(path, sizeof path, "%s/%s", folder, name);
   snprintf(part, sizeof part, "%s.part", path);
-  int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+  int fd = create_part(part, 0777);
   if (fd < 0) return -1;
   size_t done = 0;
   while (done < size) {
@@ -287,7 +330,7 @@ static int copy_file(const char *from, const char *to) {
   static char buffer[1 << 20];
   char part[PATH_MAX];
   snprintf(part, sizeof part, "%s.part", to);
-  int in = open(from, O_RDONLY), out = in < 0 ? -1 : open(part, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+  int in = open(from, O_RDONLY), out = in < 0 ? -1 : create_part(part, 0777);
   ssize_t count = 0;
   int ok = out >= 0;
   while (ok && (count = read(in, buffer, sizeof buffer)) > 0) ok = write(out, buffer, (size_t)count) == count;
@@ -303,7 +346,7 @@ static int copy_file(const char *from, const char *to) {
 static int copy_tree(const char *from, const char *to) {
   DIR *dir = opendir(from);
   if (!dir) return -1;
-  if (mkdir(to, 0777) != 0 && errno != EEXIST) { closedir(dir); return -1; }
+  if (make_folder(to, 0777) != 0 && errno != EEXIST) { closedir(dir); return -1; }
   chmod(to, 0777);
   int status = 0;
   for (struct dirent *entry; status == 0 && (entry = readdir(dir));) {
@@ -647,8 +690,9 @@ static int do_allow(void) {
 static int remove_tree(const char *path) {
   struct stat info;
   if (lstat(path, &info) != 0) return errno == ENOENT ? 0 : -1;
-  if (!S_ISDIR(info.st_mode)) { tick(); return unlink(path); }
+  if (!S_ISDIR(info.st_mode)) { tick(); return take_away(path, 0); }
   DIR *dir = opendir(path);
+  if (!dir && errno == EACCES && open_up(path)) dir = opendir(path);
   if (!dir) return -1;
   int status = 0;
   for (struct dirent *entry; status == 0 && (entry = readdir(dir));) {
@@ -658,7 +702,7 @@ static int remove_tree(const char *path) {
     status = remove_tree(inner);
   }
   closedir(dir);
-  return status == 0 ? rmdir(path) : status;
+  return status == 0 ? take_away(path, 1) : status;
 }
 
 static int do_rmtree(void) {
@@ -1023,7 +1067,7 @@ done:
 static int write_whole(const char *out, const unsigned char *bytes, size_t size) {
   char part[PATH_MAX];
   snprintf(part, sizeof part, "%s.part", out);
-  const int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  const int fd = create_part(part, 0666);
   if (fd < 0) return -1;
   const int written = write(fd, bytes, size) == (ssize_t)size;
   close(fd);

@@ -75,7 +75,7 @@ If a game is cracked, the crack may be why it doesn't work. A legit copy may wor
 - A jailbroken PS5 with kstuff, an ELF loader on port 9021 (Payload Manager or elfldr) and
   ShadowMount+ (it installs the app and each PC game's Home tile)
 - PS VR2 and its Sense controllers, set up
-- Firmware: made on **13.60**. PS4 games are set up for 13.60, 13.42, 13.40, 13.20, 13.00, 12.70, 12.60,
+- Firmware: made on **13.60** and **14.23**. PS4 games are set up for 14.42, 14.23, 13.60, 13.42, 13.40, 13.20, 13.00, 12.70, 12.60,
   12.40, 12.20, 12.02, 12.00, 11.60, 11.40, 11.00, 10.60, 10.40, 10.20, 10.01, 9.60, 9.40, 9.20, 9.05, 9.00, 8.60, 8.40, 7.61,
   7.40, 7.20, 6.50, 6.02 and 5.50. Players run PC games on 9.00 and up.
 - For PC games, the game itself: from your Steam account, a folder on the console or a link
@@ -146,6 +146,14 @@ commit, in the release notes and in [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 If TGOVR doesn't support your firmware yet, it says so and saves the files it needs in
 `/data/tgovr/firmware-X.YY`. Send them over on Discord and your firmware gets added.
+
+On 14.00, 14.10, 14.20, 14.22 and 14.40 it first tries to find what it needs in your console's own files. No one has
+sent files from these yet. To send yours, load
+[tgovr-fw14.elf](https://github.com/theghostonline1/Ghost-VR/releases/tag/fw14-dumper) once.
+
+**On 14.xx, reading those files can crash the console.** TGOVR does it the first time it loads. Close every game, app and
+download first, and don't open anything until it says it's done. If the console freezes or turns off, start it again and
+run the jailbreak again.
 
 ## Building
 

@@ -1396,7 +1396,7 @@ void psvr2_haptic(int side, float amplitude, float seconds)
 }
 
 /* -- adaptive triggers ----------------------------------------------------------- */
-/* libScePad's trigger effect for the Sense controllers (13.60: export 0xa730, 12.40: 0x84c0,
+/* libScePad's trigger effect for the Sense controllers (14.23: export 0xa7f0, 13.60: 0xa730, 12.40: 0x84c0,
  * other firmware from the exports file):
  * the two controllers' handles and the effects, laid out as the DualSense's
  * scePadSetTriggerEffect takes them (PSVR2Toolkit's ScePadTriggerEffectCommand).
@@ -1424,13 +1424,15 @@ static int bind_trigger_effects(void)
         return set_vr_trigger_effects ? 0 : -1;
     bound = 1;
     const int pad = pad_module();
-    /* By name, or else at its 13.60 or 12.40 offset once a string of that firmware's
+    /* By name, or else at its 14.23, 13.60 or 12.40 offset once a string of that firmware's
      * libScePad is where it should be (its code is execute-only: never read it), or
      * else from gv-tool's exports file on other firmware. 12.40's offset and anchor are
      * milpugeda's (HLA-PSVR2 pull request 5): its read-only data holds only three
-     * strings, and "/dev/ctrlp_sync" at 0x1b630 is unique there. */
+     * strings, and "/dev/ctrlp_sync" at 0x1b630 is unique there. 13.60's and 14.23's string ends in a
+     * newline: without it 13.60's entry never matched and the exports file was used (12-26). */
     static const struct { export_anchor_t anchor; uint32_t offset; } known[] = {
-        {{0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]", 0}, 0xa730}, /* 13.60 */
+        {{0x1f720, "scePadCtrlpSyncInit Error : cannot open [%08x]\n", 0}, 0xa7f0}, /* 14.23 */
+        {{0x1f650, "scePadCtrlpSyncInit Error : cannot open [%08x]\n", 0}, 0xa730}, /* 13.60 */
         {{0x1b630, "/dev/ctrlp_sync", 0}, 0x84c0},                             /* 12.40 */
     };
     const int found = pad >= 0;
@@ -2004,6 +2006,7 @@ static int gv_hand_model_read(int id, void *buf, size_t size, size_t *out)
  * first version compared it with one export offset per firmware: 13.60's and 12.40's only). use: the slot of its
  * question whether the Sense controllers are in use (IB0qcDVu8vU), for the builds before 12.00 (hand_sense_in_use). */
 static const struct { int fw; uint32_t got, work, use; } kHandBuilds[] = {
+    {1423, 0xf4e78, 60u << 20, 0},
     {1360, 0xf4e68, 60u << 20, 0},
     {1240, 0xf4e68, 60u << 20, 0},
     {1160, 0x1e71e0, 60u << 20, 0x1e6f40},
