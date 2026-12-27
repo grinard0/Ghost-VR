@@ -7,7 +7,7 @@
 
 #include "../../core/fw/firmware.h"
 
-/* 14.00 to 14.42: the firmwares the self-pager can read libraries on. 14.23 has a profile of its own. */
+/* 14.00 to 14.42: the firmwares the self-pager can read libraries on. 14.00 and 14.23 have a profile of their own. */
 static inline int fw_findable(unsigned version) { return version >= 0x1400 && version <= 0x1442; }
 
 /* p becomes version's empty profile: its name and the libraries' names, no addresses. */

@@ -199,7 +199,7 @@ static void one(const struct file *f) {
   int same = !rc && (hmd2 ? same_hmd2 : vo ? same_vo : same_av)(&p, own);
   check(rc ? own->version < 0x1200 : same, "%s of %x.%02x: %s%s", base, (f->fw ? f->fw : own->version) >> 8,
         (f->fw ? f->fw : own->version) & 0xff, rc ? "refused: " : same ? "the profile's addresses" : "OTHER addresses", rc ? why : "");
-  if (own->version != 0x1423 || rc)
+  if ((own->version != 0x1423 && own->version != 0x1400) || rc)
     return;
   if (hmd2)
     tampered(f, fw_find_hmd2, p.hmd_sdk_plt, 6, "Hmd2's SDK stub", 0);

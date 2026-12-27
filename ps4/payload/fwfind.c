@@ -1,7 +1,7 @@
 /* The addresses a firmware profile holds, found in the console's own files instead of a table (fwfind.h).
  *
- * These are astrovr/tools/fwprofile's steps, which made the profiles from 9.00 on. 14.42's libraries are 14.23's
- * code with other version stamps, so a SHA-256 per firmware would turn away builds that are the same; the code
+ * These are astrovr/tools/fwprofile's steps, which made the profiles from 9.00 on. 14.00's and 14.42's libraries are
+ * 14.23's code with other version stamps, so a SHA-256 per firmware would turn away builds that are the same; the code
  * itself is what gets checked here. tests/ps4/test_fwfind.c runs the finders over every decrypted file on the Mac:
  * each must give the profile's own addresses or refuse.
  * SPDX-License-Identifier: GPL-3.0-or-later */

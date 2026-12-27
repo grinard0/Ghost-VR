@@ -62,5 +62,21 @@ expect "the app's start opens its folder" "$(mode "$dir")" 777
 expect "and a game's settings folder" "$(mode "$dir/titles/CUSA00001")" 777
 expect "so the TGOVR before this one can write there" "$(as tool "$work/tgovr" old "$dir")" "shut=0 log=1 folder=1"
 [ $bad = 0 ] || printf '%s\n' "$out" | cut -c1-600
-echo "tgovr folder on 14.23: $((checks-bad)) of $checks passed"
+
+# the Steam sign-in of an app that was user 1 (up to 1.4.14), read by the same app as user 0 (since 1.4.15): 0600, so closed to it
+{ printf '#include <cerrno>\n#include <cstdio>\n#include <fcntl.h>\n#include <string>\n#include <sys/stat.h>\n#include <unistd.h>\n'
+  printf 'static std::string root_dir;\nstatic void log(const std::string &line) { std::puts(line.c_str()); }\n'
+  sed -n '/^void own_private_files() {/,/^}/p' "$repo/engine/gv_steam.cpp"
+  printf 'int main(int n, char **a) { root_dir = a[1]; if (n > 2) own_private_files();\n'
+  printf '  const int f = ::open((root_dir + "/session.v1").c_str(), O_RDONLY); char b[32] = {0}; if (f >= 0) (void)!::read(f, b, 31); std::puts(f >= 0 ? b : "closed"); }\n'
+} > "$work/private.cpp"
+clang++ -std=c++20 -O1 -Wall -Werror -o "$work/private" "$work/private.cpp"
+fresh; steam=$root/data/steam; mkdir -p "$steam"; chmod 777 "$steam"; printf token > "$steam/session.v1"; printf id > "$steam/steam-device-id"
+chmod 600 "$steam"/*; /usr/bin/xattr -w gv.owner app "$steam/session.v1"; /usr/bin/xattr -w gv.owner app "$steam/steam-device-id"
+expect "before: the sign-in user 1 made is closed to user 0" "$(as tool "$work/private" "$steam")" closed
+expect "now it's taken over" "$(as tool "$work/private" "$steam" fix | tail -1)" token
+expect "and private again" "$(mode "$steam/session.v1") $(mode "$steam/steam-device-id")" "600 600"
+expect "nothing left beside it" "$(ls -A "$steam" | tr '\n' ' ')" "session.v1 steam-device-id "
+expect "the next start changes nothing" "$(as tool "$work/private" "$steam" fix)" token
+echo "folders and files two users share on 14.23: $((checks-bad)) of $checks passed"
 [ $bad = 0 ]

@@ -921,6 +921,33 @@ std::string client_signout() {
   return std::string("{\"clean\":") + (clean ? "true" : "false") + "}";
 }
 
+// The sign-in's own files are 0600. On 14.xx the app was the console's user 1 up to 1.4.14 (the helper that raises it didn't
+// start there) and is user 0 since, which doesn't pass another user's 0600 on 14.xx: the sign-in an older version kept
+// couldn't be read ("could not open 'session.v1': Permission denied") and Steam asked for a new one. User 0 may still
+// chmod it, so before Playden's code reads it the file is opened up, copied to a 0600 file of this user's and put in its
+// place. (Not chown: lchown's address is 0 in a title, and calling it closed the app at its start on 14.23.)
+void own_private_files() {
+  for (const char *name : {"session.v1", "steam-device-id"}) {
+    const std::string path = root_dir + "/" + name, mine = path + ".mine";
+    int fd = ::open(path.c_str(), O_RDONLY);
+    if (fd >= 0) { ::close(fd); continue; }
+    if (errno != EACCES) continue;
+    bool took = false;
+    if (::chmod(path.c_str(), 0666) == 0 && (fd = ::open(path.c_str(), O_RDONLY)) >= 0) {
+      char bytes[65536];
+      const ssize_t size = ::read(fd, bytes, sizeof bytes);
+      ::close(fd);
+      const int out = size > 0 && size < static_cast<ssize_t>(sizeof bytes) ? ::open(mine.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600) : -1;
+      if (out >= 0) {
+        const bool wrote = ::write(out, bytes, static_cast<size_t>(size)) == size && ::fchmod(out, 0600) == 0 && ::fsync(out) == 0;
+        took = ::close(out) == 0 && wrote && ::rename(mine.c_str(), path.c_str()) == 0;
+      }
+      if (!took) ::unlink(mine.c_str());
+    }
+    log(std::string(name) + " was another user's: " + (took ? "taken over" : "still closed, errno " + std::to_string(errno)));
+  }
+}
+
 }  // namespace
 
 void configure_online(const std::string &prefixes, const std::string &client_folder, const std::string &host) {
@@ -940,6 +967,7 @@ void configure(const std::string &root, const std::string &ca_bundle, const std:
     log("ids uid=" + std::to_string(::getuid()) + " euid=" + std::to_string(::geteuid()) + " folder_owner=" +
         (seen ? std::to_string(folder.st_uid) : std::string("?")));
   }
+  own_private_files();
 }
 
 std::string call(const std::string &name, const std::string &args) {

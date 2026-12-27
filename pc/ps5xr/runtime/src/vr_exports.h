@@ -4,7 +4,7 @@
  * a community dump the same way. A table is used only when its anchor string sits at its offset
  * in the loaded library, so it can't be used on another build. Builds that several firmware share
  * (checked from their libraries):
- *   1423  14.23 (the only 14.x libraries we have; read with JohninNL's ps5-self-pager)
+ *   1423  14.00, 14.23, 14.42 (read with JohninNL's ps5-self-pager)
  *   1360  13.20, 13.40 (VrTracker2), 13.60      1240  12.20, 12.40
  *   1000  10.00, 10.01, 10.20, 10.40, 10.60     1160  11.60
  *   900, 840, 761 (7.20, 7.61), 650, 602, 550   their own
@@ -421,7 +421,7 @@ static const export_sig_t klibSceVrTracker2Exports_550[] = {
 static const export_anchor_t klibSceVrTracker2Anchor_550 = {0xf8361, "SCALEDPOTHOLE-THRESHOLD"};
 #define EXPORT_TABLE(fw, lib) {fw, k##lib##Exports_##fw, COUNT(k##lib##Exports_##fw), &k##lib##Anchor_##fw}
 /* libSceVrHand (hand tracking), one table per build, read from the builds themselves
- * (tests/fw/test_firmware.py rebuilds each from a dump and compares). 1423: 14.23; 1360: 13.00, 13.20, 13.40,
+ * (tests/fw/test_firmware.py rebuilds each from a dump and compares). 1423: 14.00, 14.23, 14.42; 1360: 13.00, 13.20, 13.40,
  * 13.42, 13.60 (PS5VR 10-03); 1240: 12.00, 12.02, 12.20, 12.40, 12.60, 12.70 (AstroBotVR2 1.0.7);
  * 1160: 11.60 (the 1100 build's code and offsets, its read-only strings in another order); 1100: 11.00,
  * 11.40; 1000: 10.01, 10.20; 900: 9.00, 9.05, 9.40, 9.60 (its 7.6 MB build). The older builds take

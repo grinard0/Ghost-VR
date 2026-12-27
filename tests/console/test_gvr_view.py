@@ -276,6 +276,7 @@ def main():
     # the words for buttons, as each layer takes them
     gv.press('right', 'trigger,a,grip')
     check('PS4: trigger, a, grip -> r2, cross, r1', 'press right r2,cross,r1' in ps4.got)
+    check('PS4: no placed hands', 'error' in gv.hands(True))
     gv.press('left', 'stick,menu', 200)
     check('PS4: stick, menu -> l3, options, with the time', 'press left l3,options 200' in ps4.got)
     gv.layer_cmd('head 45.0 -10.0')
@@ -298,6 +299,18 @@ def main():
     pc.start()
     gv.press('left', 'l2,r1,cross')
     check('PC: l2, r1, cross -> trigger, grip, cross', 'press left trigger,grip,cross' in pc.got)
+    r = gv.hands(True)
+    check('PC: both controllers placed', r.get('hands') == 'on' and
+          [g.split()[1] for g in pc.got if g.startswith('pose ')] == ['left', 'right'])
+    check('PC: the hands 20 cm under a low headset',
+          gv.hand_height(['session x', 'headset status 0 worn 1 real 0 tracked 1 head 0.000 0.625 0.000  q 0 0 0 1']) == 0.42)
+    check('PC: no head line, a standing player', gv.hand_height(['session none']) == 1.2)
+    gv.press('right', 'trigger', 50)
+    check('PC: a timed press leaves the placed hand', pc.got[-2:] == ['press right trigger 900000', 'press right none 900000'])
+    gv.hands(False)
+    check('PC: the controllers given back', pc.got[-2:] == ['release left', 'release right'])
+    gv.press('right', 'trigger', 50)
+    check('PC: then a timed press as before', pc.got[-1] == 'press right trigger 50')
     p, s, err = gv.headset_shot(os.path.join(scratch, 'pc.png'))
     check('PC: a shot at quarter size', p and 'shot 4' in pc.got and Image.open(p).size == (1000, 500))
 

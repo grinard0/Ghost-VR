@@ -824,6 +824,30 @@ static inline const struct fw_profile *fw_profile(unsigned version) {
         {0x431a68,7,{0x4c,0x89,0xe7,0x4c,0x89,0xfe,0xe8},{0x31,0xc0,0xe9,0x85,0,0,0}},
       },
     },
+    {
+      /* From Angelo Franco's 14.00 files (12-27, saved by tgovr-fw14.elf). 14.23's code: Agc, AgcDriver, Hmd2, Pad,
+       * VideoOut and VrTracker2 differ from 14.23's in 30 bytes each (version stamp and build id), and what differs in
+       * libSceVrHand's and the AV service's code leads to the same text elsewhere (another build path). fwfind.c finds
+       * the same addresses in them. */
+      .version = 0x1400, .name = "14.00",
+      .libs = {
+        {"libSceAgcDriver",174736,"81c94c3f29f19c18aad23c75cbc238091e3e0f186b2eb1628e7f15e0d959df05"},
+        {"libSceAgc",383048,"b3450cdf585082ea5640bda5d5739e337133af22fabf9f1122060b41bdfe901a"},
+        {"libSceHmd2",853624,"d8a311cac400dd946dbb03e18ab60071a66ffd6e6fe86c97dd0904d463772ded"},
+        {"libSceVrTracker2",1394924,"c162b26e86f899c575f17365ae9ab9788b894e34e443fcfc736e2535ec619493"},
+        {"libSceVideoOut",244964,"86ebf6cdc1f111c76af7b132d30a04304e58ed6c26da5822af868fcf00e19dac"},
+      },
+      .hand = {"libSceVrHand",1169716,"0f98183b60aa3f6000286ecef6b9a7be783a310801bbffb0cfd9b71303e96e56"},
+      .hmd_sdk_plt = 0x67490, .hmd_shader_va = 0x9cf00,
+      .hmd_sdk_orig = {0xff,0x25,0x22,0xce,0x02,0},
+      .shader_src_dwords = 3501, .shader_out_dwords = 3853,
+      .vo_layout = 0x358d4, .vo_lookup = 0x101a0, .vo_release = 0x10160,
+      .vo_flags = {0x3007c,0x30018,0x30080,0x30084,0x30088},
+      .av = {
+        {0x41715b,6,{0x0f,0x84,0xfd,0,0,0},{0x66,0x0f,0x1f,0x44,0,0}},
+        {0x431a68,7,{0x4c,0x89,0xe7,0x4c,0x89,0xfe,0xe8},{0x31,0xc0,0xe9,0x85,0,0,0}},
+      },
+    },
   };
   for (unsigned i = 0; i < sizeof profiles / sizeof profiles[0]; ++i)
     if (profiles[i].version == version)

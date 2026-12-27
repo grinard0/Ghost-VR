@@ -29,6 +29,7 @@ A firmware only works because someone sent its files from their own console.
 | Firmware | Files from |
 |---|---|
 | 14.42 | JohninNL, rombo |
+| 14.00 | Angelo Franco |
 | 13.42 | js |
 | 13.40 | damimimi, jarmster |
 | 13.20 | Izzysin, Gitlizard2 |
