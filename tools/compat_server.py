@@ -5,7 +5,7 @@
 ones that need fixing. The logs of the run that went wrong are private: only the theghostonline account
 reads them, signed in on theghostonline.dev (the session cookie) or with its API token.
 
-usage: compat_server.py --data <folder> [--port 8791] [--fixes-repo <Forgejo repo URL>] [--discord <bot.json>]
+usage: compat_server.py --data <folder> [--port 8791] [--fixes-repo <GitHub repo URL>] [--discord <bot.json>]
        compat_server.py --data <folder> --takeback <key> [--console <hash prefix>]   take a false Works back
        compat_server.py --data <folder> --works <key>                                 who said it works (hashes)
        compat_server.py --data <folder> --fixed <version> --reports 10,11            a release fixed these reports
@@ -163,6 +163,8 @@ SHOWCASE_PART = 2 * 1024 * 1024      # what a new upload is told: a slow uplink 
 SHOWCASE_STALE = 24 * 3600        # an upload that stops for this long is dropped
 SHOWCASE_TYPES = set(NEEDS)
 SITE = 'https://theghostonline.dev'
+REPO = 'https://github.com/theghostonline1/Ghost-VR'   # the code, the releases and the recipe files
+MANUAL = 'https://theghostonline1.github.io/Ghost-VR/'
 OWNER = 'theghostonline'   # the one Forgejo account that reads report logs and hidden reports
 TITLE = re.compile(r'(CUSA|PPSA|FAKE)\d{5}')       # PS4, PS5 and Ghost VR's PC tiles
 CLIP = re.compile(r'\d{8}_\d{6}_\d{8}\.(webm|mp4)')   # as the PS5 names a clip
@@ -582,7 +584,8 @@ def version(text):
 
 class Fixes:
     """The community fixes file, rebuilt from the repo's main branch every few minutes. The last good
-    build is kept on disk, so a Forgejo restart never empties it. So are the times games' entries changed
+    build is kept on disk, so GitHub being away never empties it. GitHub's API allows 60 calls an hour, so
+    this reads what git, raw files and the releases feed say, which have no such limit. So are the times games' entries changed
     and the app's releases with their dates, which say which reports a fix covers."""
     def __init__(self, folder, repo, every=FIX_EVERY):
         self.path = Path(folder) / 'fixes.json'
@@ -626,21 +629,36 @@ class Fixes:
         with self.lock:
             return dict(self.release_dates)
 
+    def _read(self, url, limit=8 * 1024 * 1024):
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'gvr-compat'}), timeout=30) as response:
+            return response.read(limit)
+
     def _fetch(self, url, limit=8 * 1024 * 1024):
-        with urllib.request.urlopen(url, timeout=30) as response:
-            return json.loads(response.read(limit))
+        return json.loads(self._read(url, limit))
+
+    def raw(self, commit, path):
+        """Where a file of one commit is read."""
+        if self.repo.startswith('https://github.com/'):
+            return f'https://raw.githubusercontent.com/{self.repo[19:]}/{commit}/{path}'
+        return f'{self.repo}/raw/{commit}/{path}'
+
+    def head(self):
+        """The commit main is at, as git asks for it."""
+        refs = self._read(f'{self.repo}/info/refs?service=git-upload-pack')
+        found = re.search(rb'([0-9a-f]{40}) refs/heads/main\n', refs)
+        if not found:
+            raise ValueError('main was not in the list of branches')
+        return found[1].decode()
 
     def refresh(self):
-        owner_repo = urllib.parse.urlparse(self.repo).path.strip('/')
-        base = self.repo[:-len(owner_repo)].rstrip('/')
-        sha = self._fetch(f'{base}/api/v1/repos/{owner_repo}/branches/main')['commit']['id']
+        sha = self.head()
         old = self.get()
         if sha == old.get('commit') and all(name in old for name in FIX_FILES) and all(name in self.about for name in PAGE_FILES):
             return False
         built = {'schema': 1, 'version': sha[:12], 'commit': sha}
         for name in FIX_FILES:
             try:
-                data = self._fetch(f'{self.repo}/raw/commit/{sha}/{FIX_PATH}/{name}.json')
+                data = self._fetch(self.raw(sha, f'{FIX_PATH}/{name}.json'))
             except urllib.error.HTTPError as error:
                 if error.code != 404 or name not in NEW_FILES:
                     raise
@@ -651,7 +669,7 @@ class Fixes:
         about = {}
         for name in PAGE_FILES:
             try:
-                about[name] = self._fetch(f'{self.repo}/raw/commit/{sha}/{FIX_PATH}/{name}.json')
+                about[name] = self._fetch(self.raw(sha, f'{FIX_PATH}/{name}.json'))
             except (OSError, ValueError):   # not in this commit: the pages say less
                 about[name] = {}
         changes = self.changed()
@@ -671,14 +689,15 @@ class Fixes:
         return True
 
     def refresh_releases(self):
-        owner_repo = urllib.parse.urlparse(self.repo).path.strip('/')
-        base = self.repo[:-len(owner_repo)].rstrip('/')
-        dates = {}
-        for release in self._fetch(f'{base}/api/v1/repos/{owner_repo}/releases?limit=50'):
-            number = version(release.get('tag_name', ''))
-            if number and not release.get('draft') and release.get('published_at'):
-                stamp = datetime.fromisoformat(release['published_at'].replace('Z', '+00:00')).timestamp()
-                dates['.'.join(map(str, number))] = int(stamp)
+        # The feed has the newest ten and a date that moves when a release is edited: the first date seen stays.
+        dates = self.releases()
+        for entry in re.findall(r'<entry>.*?</entry>', self._read(f'{self.repo}/releases.atom').decode(), re.S):
+            tag = re.search(r'/releases/tag/([^"/]+)"', entry)
+            at = re.search(r'<updated>([^<]+)</updated>', entry)
+            number = version(urllib.parse.unquote(tag[1])) if tag and at else None
+            if number:
+                stamp = datetime.fromisoformat(at[1].replace('Z', '+00:00')).timestamp()
+                dates.setdefault('.'.join(map(str, number)), int(stamp))
         if dates != self.releases():
             self._save(self.releases_path, dates)
             with self.lock:
@@ -743,7 +762,7 @@ class Art:
         commit = self.fixes.get().get('commit')
         if not commit or commit == self.commit:
             return False
-        data = self.fixes._fetch(f'{self.repo}/raw/commit/{commit}/{CATALOG_PATH}', 16 * 1024 * 1024)
+        data = self.fixes._fetch(self.fixes.raw(commit, CATALOG_PATH), 16 * 1024 * 1024)
         games, names, listed, titles = {}, {}, [], {}
         for entry in data['games']:
             for game in [entry] + entry.get('v', []):   # the entry is its best version: its name wins
@@ -1981,7 +2000,7 @@ def clip_html(row, preview=False):
 <style>body{{margin:0;background:#0d0c16;color:#f4f2fa;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}}
 main{{max-width:1100px;margin:0 auto;padding:32px 16px}}h1{{font-size:26px;margin:0 0 4px}}p{{color:#b9b4d6;margin:0 0 18px}}
 video{{width:100%;border-radius:14px;background:#000}}a{{color:#8466ff}}</style></head><body><main>
-<h1>{name}</h1><p>{kind}, {length(row['seconds'])}. Played on a PS5 with <a href="{SITE}/theghostonline/Ghost-VR">Ghost VR</a>.</p>
+<h1>{name}</h1><p>{kind}, {length(row['seconds'])}. Played on a PS5 with <a href="{REPO}">Ghost VR</a>.</p>
 <video src="{src}" controls playsinline preload="metadata"></video></main></body></html>"""
 
 
@@ -2443,12 +2462,12 @@ color:var(--s);background:color-mix(in srgb,var(--s) 13%,transparent);box-shadow
 .hero .wrap{padding-top:40px;padding-bottom:32px}.btn{height:42px;padding:0 15px}.head{padding:0 16px}.status{padding:14px 16px 0}.reports{margin:14px 16px 0}}
 </style></head><body><div class="glow" id="glow"></div>
 <nav class="nav"><a class="logo" href="/" aria-label="theghostonline"><img src="/assets/img/logo.svg" alt=""></a>
-<a href="/explore/repos">Explore</a><a class="hide" href="/theghostonline/Ghost-VR">Ghost VR</a><a href="DISCORD_URL" rel="noopener">Discord</a>{owner}</nav>
+<a href="https://github.com/theghostonline1">GitHub</a><a class="hide" href="REPO_URL">Ghost VR</a><a href="DISCORD_URL" rel="noopener">Discord</a>{owner}</nav>
 <header class="hero"><div class="wallbox" aria-hidden="true"><div class="wall">{wall}</div></div><div class="wrap"><div class="copy">
 <h1>Ghost VR compatibility<span class="dot">.</span></h1>
 <p class="lead">Every game the Ghost VR app lists, with what players sent from their PS5. Community tested means players say it plays in the headset. A problem is listed here so it can be fixed. The logs that come with a report are private. Only the developer can read them.</p>
 <p class="lead more">When an update fixes it, the game says which version to try. After that, a report only counts when it comes from the newest Ghost VR. Waiting for info means a new report would help: the logs didn't show the cause yet and a newer version logs more, or there's something to try first (the report says what). Can't be fixed means it's outside what Ghost VR can change, and the report says why.</p>
-<div class="actions"><a class="btn gvr" href="/theghostonline/Ghost-VR/releases">Ghost VR{version}</a><a class="btn" href="/manual/ghost-vr/">Manual</a>
+<div class="actions"><a class="btn gvr" href="REPO_URL/releases">Ghost VR{version}</a><a class="btn" href="MANUAL_URL">Manual</a>
 <a class="btn" href="DISCORD_URL" rel="noopener">DISCORD_ICONJoin the Discord</a></div></div></div></header>
 <main class="wrap">
 <div class="stats" role="group" aria-label="Show">{stats}</div>
@@ -2457,8 +2476,8 @@ color:var(--s);background:color-mix(in srgb,var(--s) 13%,transparent);box-shadow
 <div class="seg" role="group" aria-label="Order"><button type="button" data-o="first" aria-pressed="true">Tested first</button><button type="button" data-o="name" aria-pressed="false">A to Z</button><button type="button" data-o="new" aria-pressed="false">Newest reports</button></div></div>
 <div class="chips" role="group" aria-label="Kind">{chips}</div><p class="count" id="count" aria-live="polite"></p>
 <div class="grid" id="grid">{cards}</div><template id="more">{more}</template><div id="end" aria-hidden="true"></div><p class="none" id="none" hidden>No game matches that.</p>
-<footer class="foot"><a class="home" href="/"><img src="/assets/img/logo.svg" alt="">theghostonline</a><a href="/theghostonline/Ghost-VR">Source</a>
-<a href="/manual/ghost-vr/">Manual</a><a href="DISCORD_URL" rel="noopener">Discord</a></footer></main>
+<footer class="foot"><a class="home" href="/"><img src="/assets/img/logo.svg" alt="">theghostonline</a><a href="REPO_URL">Source</a>
+<a href="MANUAL_URL">Manual</a><a href="DISCORD_URL" rel="noopener">Discord</a></footer></main>
 <script id="setup" type="application/json">{setup}</script>
 <script>(()=>{
 const S=JSON.parse(document.getElementById('setup').textContent),grid=document.getElementById('grid'),q=document.getElementById('q'),
@@ -2512,14 +2531,15 @@ render(false);
 if(S.games)fetch(S.games).then(r=>{if(!r.ok)throw r.status;return r.json()}).then(d=>{for(const g of d.games){if(byKey.has(g[0]))continue;
 const t=S.colours[g[2]]?g[2]:'other';add({k:g[0],n:g[1],f:fold(g[1]),a:az(g[1].toLowerCase()),t,s:g[3],p:g[4]||0,why:g[5],c:g[6],sh:g[7],wd:g[8],
 st:'',w:g[3]==='works',when:0,r:RANK[g[3]]??3,el:null})}}).catch(()=>{}).finally(()=>{loaded=true;render(false)})
-})();</script></body></html>""".replace('GVR_GRADIENT', GVR_GRADIENT).replace('DISCORD_URL', DISCORD).replace('DISCORD_ICON', DISCORD_ICON)
+})();</script></body></html>""".replace('GVR_GRADIENT', GVR_GRADIENT).replace('DISCORD_URL', DISCORD).replace('DISCORD_ICON', DISCORD_ICON) \
+    .replace('REPO_URL', REPO).replace('MANUAL_URL', MANUAL)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--data', required=True)
     ap.add_argument('--port', type=int, default=8791)
-    ap.add_argument('--fixes-repo', default='http://127.0.0.1:3000/theghostonline/Ghost-VR')
+    ap.add_argument('--fixes-repo', default=REPO)
     ap.add_argument('--takeback')
     ap.add_argument('--console', default='')
     ap.add_argument('--works')

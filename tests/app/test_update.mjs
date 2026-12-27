@@ -77,20 +77,24 @@ writeFileSync(join(release, 'sce_sys/param.json'), '{"contentVersion": "1.4.11"}
 writeFileSync(join(release, 'assets/new.txt'), 'new');
 const zipBytes = Buffer.from('a stand-in zip: Archives.extract below lays the release folder out');
 const zipSum = createHash('sha256').update(zipBytes).digest('hex');
-const FEED = 'https://theghostonline.dev/api/v1/repos/theghostonline/Ghost-VR/releases?limit=10';
-const feed = [{tag_name: 'v1.4.11', draft: false, assets: [
+const FEED = 'https://api.github.com/repos/theghostonline1/Ghost-VR/releases?per_page=30';
+const ATOM = 'https://github.com/theghostonline1/Ghost-VR/releases.atom';
+const ON_GITHUB = 'https://github.com/theghostonline1/Ghost-VR/releases/download/v1.4.11';
+let limited = false;   // the API's hourly calls used up
+const feed = [{tag_name: 'fw14-dumper', draft: false, assets: []}, {tag_name: 'v1.4.11', draft: false, assets: [
   {name: 'Ghost-VR-PPSA99480.zip', browser_download_url: 'https://example/zip', size: zipBytes.length},
   {name: 'SHA256SUMS', browser_download_url: 'https://example/sums', size: 100},
 ]}];
-const response = (body, ok = true) => ({ok, status: ok ? 200 : 500, json: async () => JSON.parse(body), text: async () => body});
+const response = (body, ok = true, status = 500) => ({ok, status: ok ? 200 : status, json: async () => JSON.parse(body), text: async () => body});
 const Http = {request: async url => {
-  if (url === FEED) return response(JSON.stringify(feed));
-  if (url === 'https://example/sums') return response(`${zipSum}  Ghost-VR-PPSA99480.zip\n`);
+  if (url === FEED) return limited ? response('{}', false, 403) : response(JSON.stringify(feed));
+  if (url === ATOM) return response(['fw14-dumper', 'v1.4.9', 'v1.4.11', 'v1.4.10'].map(tag => `<entry><link rel="alternate" href="https://github.com/theghostonline1/Ghost-VR/releases/tag/${tag}"/></entry>`).join(''));
+  if (url === 'https://example/sums' || url === `${ON_GITHUB}/SHA256SUMS`) return response(`${zipSum}  Ghost-VR-PPSA99480.zip\n`);
   throw new Error(`no stand-in for ${url}`);
 }};
 let downloads = 0;
 const Downloads = {enqueue: ({url, destination, sha256}) => ({done: (async () => {
-  if (url !== 'https://example/zip' || sha256 !== zipSum) throw new Error(`unexpected download ${url}`);
+  if (!['https://example/zip', `${ON_GITHUB}/Ghost-VR-PPSA99480.zip`].includes(url) || sha256 !== zipSum) throw new Error(`unexpected download ${url}`);
   downloads += 1;
   writeFileSync(real(destination), zipBytes);
 })()})};
@@ -214,6 +218,18 @@ try {
   run = await load('1.4.10');
   await run.updateInBackground();
   expect('drive without modes: updated, and the log says chmod was refused', text(`${usb}/eboot.bin`) === 'eboot 1.4.11' && notes.some(line => /keeps no file modes/.test(line)));
+
+  // GitHub's 60 calls an hour are used up (a shared line): the feed page says the newest release instead.
+  installApp(usb);
+  linkTo(usb);
+  limited = true;
+  run = await load('1.4.10');
+  await run.updateInBackground();
+  expect('API limit reached: updated from the feed page', text(`${usb}/eboot.bin`) === 'eboot 1.4.11' && toasts.length === 1 && downloads === 1);
+  run = await load('1.4.11');
+  await run.updateInBackground();
+  expect('API limit reached, already newest: nothing downloaded', downloads === 1);
+  limited = false;
 
   // The swap fails half way: everything goes back, the player is told, it tries again.
   installApp(usb);

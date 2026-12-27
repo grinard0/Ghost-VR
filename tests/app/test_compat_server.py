@@ -44,20 +44,24 @@ class Forgejo(BaseHTTPRequestHandler):
             data = json.dumps({'login': 'theghostonline'} if ok else {'message': 'no'}).encode()
             self.send_response(200 if ok else 401); self.send_header('Content-Length', str(len(data))); self.end_headers()
             self.wfile.write(data); return
-        if self.path == '/api/v1/repos/theghostonline/Ghost-VR/branches/main':
-            body = {'commit': {'id': sha}}
-        elif self.path == f'/theghostonline/Ghost-VR/raw/commit/{sha}/app/ghost-vr/src/catalog/catalog.json':
+        if self.path == '/theghostonline1/Ghost-VR/info/refs?service=git-upload-pack':   # GitHub, as git reads it
+            data = (f'001e# service=git-upload-pack\n00000130{sha} HEAD\0multi_ack symref=HEAD:refs/heads/main\n'
+                    f'003f{"9" * 40} refs/heads/main-old\n003d{sha} refs/heads/main\n0000').encode()
+            self.send_response(200); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if self.path == '/theghostonline1/Ghost-VR/releases.atom':
+            data = ('<feed><entry><id>tag:github.com,2008:Repository/1/v0.9.4-beta</id>'
+                    f'<updated>{RELEASED}</updated><link rel="alternate" type="text/html" href="https://github.com/theghostonline1/Ghost-VR/releases/tag/v0.9.4-beta"/></entry>'
+                    f'<entry><updated>{RELEASED}</updated><link href="https://github.com/theghostonline1/Ghost-VR/releases/tag/fw14-dumper"/></entry></feed>').encode()
+            self.send_response(200); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if self.path == f'/theghostonline1/Ghost-VR/raw/{sha}/app/ghost-vr/src/catalog/catalog.json':
             body = CATALOG
         elif self.path.startswith('/steam/?input_json='):   # Steam's store API
             ids = [item['appid'] for item in json.loads(urllib.parse.unquote(self.path.split('=', 1)[1]))['ids']]
             body = {'response': {'store_items': [{'appid': appid, 'success': 1, 'assets': STEAM_ASSETS[appid]}
                                                  for appid in ids if appid in STEAM_ASSETS]}}
-        elif self.path == '/api/v1/repos/theghostonline/Ghost-VR/releases?limit=50':
-            body = [{'tag_name': 'v0.9.4-beta', 'published_at': RELEASED, 'prerelease': True, 'draft': False},
-                    {'tag_name': 'v0.9.5-beta', 'published_at': None, 'prerelease': True, 'draft': True}]
         else:
             name = self.path.rsplit('/', 1)[-1].removesuffix('.json')
-            if not self.path.startswith(f'/theghostonline/Ghost-VR/raw/commit/{sha}/app/ghost-vr/src/data/') or name not in files:
+            if not self.path.startswith(f'/theghostonline1/Ghost-VR/raw/{sha}/app/ghost-vr/src/data/') or name not in files:
                 self.send_response(404); self.end_headers(); return
             body = files[name]
         data = json.dumps(body).encode()
@@ -190,7 +194,7 @@ def main():
     conf.write_text(json.dumps({'token': 't', 'review': REVIEW, 'public': PUBLIC, 'owner': OWNER, 'tickets': TICKETS}))
     port = 18791
     server = subprocess.Popen([sys.executable, '-I', str(ROOT / 'tools/compat_server.py'), '--data', data, '--port', str(port),
-                               '--fixes-repo', f'http://127.0.0.1:{fake.server_port}/theghostonline/Ghost-VR',
+                               '--fixes-repo', f'http://127.0.0.1:{fake.server_port}/theghostonline1/Ghost-VR',
                                '--discord', str(conf), '--discord-api', f'http://127.0.0.1:{discord.server_port}/api',
                                '--showcase-every', '0.1', '--fixes-every', '0.2', '--disk-floor', '0', '--forgejo', f'127.0.0.1:{fake.server_port}',
                                '--steam-api', f'http://127.0.0.1:{fake.server_port}/steam/', '--no-art-check',
@@ -447,7 +451,7 @@ def cloud(expect, forgejo_port):
                                    '--port', str(port), '--cloud', str(remote), '--rclone', rclone, '--ffmpeg', '',
                                    '--disk-floor', '0', '--fixes-every', '60', '--forgejo', f'127.0.0.1:{forgejo_port}', '--no-art-check',
                                    '--github-api', f'http://127.0.0.1:{forgejo_port}/none',
-                                   '--fixes-repo', f'http://127.0.0.1:{forgejo_port}/theghostonline/Ghost-VR'],
+                                   '--fixes-repo', f'http://127.0.0.1:{forgejo_port}/theghostonline1/Ghost-VR'],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         base = f'http://127.0.0.1:{port}/gvr'
         for _ in range(50):
@@ -518,12 +522,22 @@ def fixes_checks(expect, forgejo_port):
     try:
         (folder / 'fixes.json').write_text(json.dumps({'schema': 1, 'version': SHA[:12], 'commit': SHA, 'gamedata': FILES['gamedata'],
                                                        'modrecipes': {}, 'uevrpacks': {}}))
-        fixes = cs.Fixes(folder, f'http://127.0.0.1:{forgejo_port}/theghostonline/Ghost-VR')
+        fixes = cs.Fixes(folder, f'http://127.0.0.1:{forgejo_port}/theghostonline1/Ghost-VR')
         expect('payload mods join the fixes on the same commit', fixes.refresh() and fixes.get()['payloadmods'] == FILES['payloadmods'])
         expect('a file served for the first time isn\'t a fix', list(fixes.changed()) == ['steam:1465360'])
         expect('what the pages say is kept apart from the fixes', fixes.extra()['modabout'] == FILES['modabout'] and 'modabout' not in fixes.get()
                and cs.Fixes(folder, 'http://x/a/b').extra() == fixes.extra())
         expect('the same commit isn\'t built twice', fixes.refresh() is False)
+        expect('GitHub\'s files are read from its raw host', cs.Fixes(folder, cs.REPO).raw('abc', 'a/b.json')
+               == 'https://raw.githubusercontent.com/theghostonline1/Ghost-VR/abc/a/b.json')
+        (folder / 'releases.json').write_text(json.dumps({'0.9.4': 1000, '0.9.3': 900}))
+        fixes = cs.Fixes(folder, f'http://127.0.0.1:{forgejo_port}/theghostonline1/Ghost-VR')
+        fixes.refresh_releases()
+        expect('a release keeps the first date seen for it, and an old one stays known', fixes.releases() == {'0.9.4': 1000, '0.9.3': 900})
+        (folder / 'releases.json').unlink()
+        fixes = cs.Fixes(folder, f'http://127.0.0.1:{forgejo_port}/theghostonline1/Ghost-VR')
+        fixes.refresh_releases()
+        expect('a new release gets the feed\'s date, one without a version number is left out', list(fixes.releases()) == ['0.9.4'])
     finally:
         shutil.rmtree(folder)
 

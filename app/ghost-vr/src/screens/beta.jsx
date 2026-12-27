@@ -81,7 +81,7 @@ export function BetaScreen({params, hide, covered}) {
             </View>
           </View>
           <View className="flex-row items-center justify-between">
-            <Text className="font-mid text-[14px] text-muted">{brief ? '' : 'theghostonline.dev/manual/ghost-vr'}</Text>
+            <Text className="font-mid text-[14px] text-muted">{brief ? '' : 'theghostonline1.github.io/Ghost-VR'}</Text>
             <Button focusKey="beta-close" icon="check" label="Got it" primary autoFocus onPress={close} />
           </View>
         </View>

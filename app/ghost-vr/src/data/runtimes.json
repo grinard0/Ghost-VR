@@ -1,6 +1,6 @@
 {
  "tag": "v1.4.6",
- "base": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v1.4.6",
+ "base": "https://github.com/theghostonline1/Ghost-VR/releases/download/v1.4.6",
  "current": "kit048",
  "runtimes": {
   "kit048": [
@@ -20,13 +20,13 @@
     "name": "runtime-pw020-1.zip",
     "bytes": 199774228,
     "sha256": "25c59520e0af9ef38b7e7fdd79ffe79d487b9014cfb874dbb33ce54f3de40a77",
-    "url": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v0.9.0-beta/runtime-pw020-1.zip"
+    "url": "https://github.com/theghostonline1/Ghost-VR/releases/download/v0.9.0-beta/runtime-pw020-1.zip"
    },
    {
     "name": "runtime-pw020-2.zip",
     "bytes": 84954086,
     "sha256": "9f7636e2f3aa7ad0db2c4ccf041ed14c872b0b647b9a085c0fb1672238194517",
-    "url": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v0.9.0-beta/runtime-pw020-2.zip"
+    "url": "https://github.com/theghostonline1/Ghost-VR/releases/download/v0.9.0-beta/runtime-pw020-2.zip"
    }
   ],
   "kit012": [
@@ -34,13 +34,13 @@
     "name": "runtime-kit012-1.zip",
     "bytes": 199821409,
     "sha256": "ee7ec76d80653fa52a1dd10c025f3c9933b047ceaa9a66017527b6614be461cd",
-    "url": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v0.9.0-beta/runtime-kit012-1.zip"
+    "url": "https://github.com/theghostonline1/Ghost-VR/releases/download/v0.9.0-beta/runtime-kit012-1.zip"
    },
    {
     "name": "runtime-kit012-2.zip",
     "bytes": 95885571,
     "sha256": "41df4874e2a25bf7651733815cb5f91dd586e87fceb497a798cf820c8cb7af79",
-    "url": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v0.9.0-beta/runtime-kit012-2.zip"
+    "url": "https://github.com/theghostonline1/Ghost-VR/releases/download/v0.9.0-beta/runtime-kit012-2.zip"
    }
   ],
   "kit028": [
@@ -48,13 +48,13 @@
     "name": "runtime-kit028-1.zip",
     "bytes": 199631243,
     "sha256": "4fda6f6279b4845cd82f6f78bf5c262e3f557db464dbec26ebaf3aacb8e48105",
-    "url": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v1.0.5/runtime-kit028-1.zip"
+    "url": "https://github.com/theghostonline1/Ghost-VR/releases/download/v1.0.5/runtime-kit028-1.zip"
    },
    {
     "name": "runtime-kit028-2.zip",
     "bytes": 117532292,
     "sha256": "8f7e62b76a5f2193a6091de7423315cd0005f58320ae298e71e5c76f3c2c9e4f",
-    "url": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v1.0.5/runtime-kit028-2.zip"
+    "url": "https://github.com/theghostonline1/Ghost-VR/releases/download/v1.0.5/runtime-kit028-2.zip"
    }
   ],
   "venture-0324": [
@@ -62,7 +62,7 @@
     "name": "venture-0324-gv8-1.zip",
     "bytes": 177258234,
     "sha256": "1560fb7e77f11e9b1cba190932846c04f9872fd2f15c308b0bd350799c9c1d7d",
-    "url": "https://theghostonline.dev/theghostonline/Ghost-VR/releases/download/v1.4.13/venture-0324-gv8-1.zip"
+    "url": "https://github.com/theghostonline1/Ghost-VR/releases/download/v1.4.13/venture-0324-gv8-1.zip"
    }
   ]
  },

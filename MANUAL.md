@@ -1,6 +1,6 @@
 # Ghost VR manual
 
-The manual is easier to read on the web, with a menu and diagrams: [https://theghostonline.dev/manual/ghost-vr/](https://theghostonline.dev/manual/ghost-vr/)
+The manual is easier to read on the web, with a menu and diagrams: [https://theghostonline1.github.io/Ghost-VR/](https://theghostonline1.github.io/Ghost-VR/)
 
 
 ## Start here
@@ -26,7 +26,7 @@ adds both:
   console and answers every PS VR question with PS VR2.
 - **PC games** run in a Windows layer on the PS5, with Ghost VR's own VR runtime talking to the headset.
 
-You don't need to know any of that to play. The [How it works](https://theghostonline.dev/manual/ghost-vr/how-it-works.html) pages explain it for
+You don't need to know any of that to play. The [How it works](https://theghostonline1.github.io/Ghost-VR/how-it-works.html) pages explain it for
 anyone curious.
 
 ### How this manual is laid out
@@ -65,7 +65,7 @@ Ghost VR is made on **13.60**. PS4 games are set up for every firmware below. Pl
 ## Installing
 
 1. **Download the release.** Get `Ghost-VR-PPSA99480.zip` and `tgovr.elf` from the
-   [latest release](https://theghostonline.dev/theghostonline/Ghost-VR/releases).
+   [latest release](https://github.com/theghostonline1/Ghost-VR/releases).
 2. **Copy the app.** Unzip it and copy the `PPSA99480` folder to `/data/homebrew/` on the console.
    ShadowMount+ installs it as a **Ghost VR** tile on Home.
 3. **Add TGOVR.** Upload `tgovr.elf` to Payload Manager as `tgovr`. PS4 games need it running.
@@ -159,7 +159,7 @@ Any other copy of Astro Bot runs the same as before. The game stays at 60 fps re
 Every PS VR game's page has **Picture settings** (sharpness, smoother edges, colours), **Frame rate** (90 or 120 frames from the
 game itself, or pictures made between its own), **Comfort**, **Buttons** and **Rumble and triggers**. Games made with Unreal 4 or Unity
 have **Graphics** too: shadows, far detail, picture size. All of it is off until you set it, game by game, and most of it changes
-while you play, also from the menu in the headset (L1 + R1 + touchpad). See [Picture, comfort and buttons](https://theghostonline.dev/manual/ghost-vr/game-settings.html).
+while you play, also from the menu in the headset (L1 + R1 + touchpad). See [Picture, comfort and buttons](https://theghostonline1.github.io/Ghost-VR/game-settings.html).
 
 
 ## PC VR games
@@ -394,7 +394,7 @@ game runs slow, open **Graphics** on its page and lower shadows, reflections or 
 
 **More frames.** **Frame rate** on the game's page makes pictures between the game's own, or lets the game draw one eye at a time
 and fills in the other. A game with DLSS, FSR or XeSS has **AI upscaling** too. See
-[Picture, comfort and buttons](https://theghostonline.dev/manual/ghost-vr/game-settings.html).
+[Picture, comfort and buttons](https://theghostonline1.github.io/Ghost-VR/game-settings.html).
 
 > **Older copies of RE7, RE2 and RE3.** REFramework has a separate build for older versions of these games, like RE7 from before its ray tracing update. If an older copy closes on its first start because REFramework can't read it, open Ghost VR again and give it a few seconds: it reads which version REFramework found and swaps in the right build. Then press Play.
 
@@ -537,7 +537,7 @@ payload, some change the game's files, and some are a game of their own. Ghost V
 | **Minecraft: Java Edition** | [MCVR](https://github.com/Shadow1363/MCVR) | Shadow1363 |
 | **The Legend of Zelda: Breath of the Wild** | [BotW VR](https://github.com/Papyszoo/botw-bettervr-ps5) | Papyszoo |
 
-New ones show up in the app's **Mods** tab as their makers add them. Made one yourself? See [Add your VR mod](https://theghostonline.dev/manual/ghost-vr/make-mods.html).
+New ones show up in the app's **Mods** tab as their makers add them. Made one yourself? See [Add your VR mod](https://theghostonline1.github.io/Ghost-VR/make-mods.html).
 
 ### Grand Theft Auto VI with VIVR
 
@@ -891,7 +891,7 @@ headset lists the WiVRn servers it finds on the network instead.
 - **Mods**: VR mods and players' fixes, with who made them. The ones for your games come first.
 - **A game's page**: Its versions (PS4, PC, PS5), its mods, install and play, its settings, It works and Report.
 - **Works**: Games other players marked as working. It updates every 30 seconds.
-- **Settings**: How Ghost VR and your games behave. See [Settings](https://theghostonline.dev/manual/ghost-vr/settings.html).
+- **Settings**: How Ghost VR and your games behave. See [Settings](https://theghostonline1.github.io/Ghost-VR/settings.html).
 
 ### A game's page
 
@@ -899,7 +899,7 @@ headset lists the WiVRn servers it finds on the network instead.
 - **How to play** opens the steps for that kind of game and what to do if it doesn't start. It
   stays open on every game page until you close it.
 - **Picture**, **Playing** and **This copy** hold its settings: sharpness and colours, graphics, frame rate, comfort, buttons and
-  rumble. See [Picture, comfort and buttons](https://theghostonline.dev/manual/ghost-vr/game-settings.html).
+  rumble. See [Picture, comfort and buttons](https://theghostonline1.github.io/Ghost-VR/game-settings.html).
 - **Picture size** (PC and Quest games) is Ghost VR's pick until you set a smaller size per eye for a heavy
   game. A Quest game gets the size a Quest 3 gives it, and a light one can go up to 125%. It takes effect from the
   game's next start.
@@ -907,9 +907,9 @@ headset lists the WiVRn servers it finds on the network instead.
   [Picture width](pc-games.html#picture-width).
 - **It works** tells everyone the game runs for you. It goes to the shared list other players see.
 - **Report** sends what Ghost VR logged about the game's last run. See
-  [Sending a report](https://theghostonline.dev/manual/ghost-vr/reports.html).
+  [Sending a report](https://theghostonline1.github.io/Ghost-VR/reports.html).
 - **Mods** and **Fixes from players** list what others made for this game. Each opens its own page.
-- **Share my fix** shows up when you changed something that got the game going. See [Share a fix](https://theghostonline.dev/manual/ghost-vr/app.html#share-a-fix).
+- **Share my fix** shows up when you changed something that got the game going. See [Share a fix](https://theghostonline1.github.io/Ghost-VR/app.html#share-a-fix).
 - **Last time it ended** (PC games) says why the last run stopped, in plain words, when there was a
   reason: out of memory, a missing file, Wine stopped it, or Steam's DRM.
 
@@ -936,7 +936,7 @@ Say what it puts right, then press **Share it**. Someone checks it first. After 
 **Fixes from players**: **Use this fix** sets it and **Undo** brings back what they had. You can take yours off the list whenever
 you want.
 
-It says "by a player" unless you link your Discord, in [Settings](https://theghostonline.dev/manual/ghost-vr/settings.html) or right there. Then it has your name on it.
+It says "by a player" unless you link your Discord, in [Settings](https://theghostonline1.github.io/Ghost-VR/settings.html) or right there. Then it has your name on it.
 
 ### Searching
 
@@ -980,8 +980,8 @@ Settings has its sections down the left. Move onto one and its options show on t
 
 | Setting | What it does |
 |---|---|
-| **Stream to headset** | Plays PC games on a Quest over your network instead of PS VR2: the PIN a Quest types once, pairing another headset, the paired headsets and the last stream. See [Stream to a Quest](https://theghostonline.dev/manual/ghost-vr/stream-to-headset.html) |
-| **Stream from PC** | Plays a VR game from a PC running WiVRn's server in PS VR2. Asks for the PC's address the first time. See [Stream from a PC](https://theghostonline.dev/manual/ghost-vr/stream-from-pc.html) |
+| **Stream to headset** | Plays PC games on a Quest over your network instead of PS VR2: the PIN a Quest types once, pairing another headset, the paired headsets and the last stream. See [Stream to a Quest](https://theghostonline1.github.io/Ghost-VR/stream-to-headset.html) |
+| **Stream from PC** | Plays a VR game from a PC running WiVRn's server in PS VR2. Asks for the PC's address the first time. See [Stream from a PC](https://theghostonline1.github.io/Ghost-VR/stream-from-pc.html) |
 | **PC to stream from** | The PC's address Stream from PC connects to. Empty: the headset lists the WiVRn servers it finds |
 
 ### In the headset
@@ -1031,7 +1031,7 @@ Settings has its sections down the left. Move onto one and its options show on t
 
 > **Cracked copies.** If a game is cracked, the crack may be why it doesn't work. A legit copy may work.
 
-Nothing here helps? [Send a report](https://theghostonline.dev/manual/ghost-vr/reports.html). Most fixes in Ghost VR started as one.
+Nothing here helps? [Send a report](https://theghostonline1.github.io/Ghost-VR/reports.html). Most fixes in Ghost VR started as one.
 
 
 ## Sending a report
@@ -1126,10 +1126,10 @@ Files that go beside the game's program. Ghost VR puts them there when a player 
 |---|---|
 | `exe` | The game's program, like `Game.exe`. Your files go in its folder |
 | `vr` | What your mod talks to: `openxr` or `openvr` |
-| `downloads` | The release files to put there, in order. See [Downloads](https://theghostonline.dev/manual/ghost-vr/make-mods.html#downloads) |
+| `downloads` | The release files to put there, in order. See [Downloads](https://theghostonline1.github.io/Ghost-VR/make-mods.html#downloads) |
 | `overrides` | DLLs of yours the game has to load instead of Windows' own, without `.dll`: `["dxgi"]`, `["winhttp"]` |
 | `args` | Launch arguments the game needs |
-| `log` | The log your mod writes in the game's folder. It goes with a report, see [Reports from players](https://theghostonline.dev/manual/ghost-vr/make-mods.html#reports-from-players) |
+| `log` | The log your mod writes in the game's folder. It goes with a report, see [Reports from players](https://theghostonline1.github.io/Ghost-VR/make-mods.html#reports-from-players) |
 
 ### A UEVR profile
 
@@ -1150,7 +1150,7 @@ Files that go beside the game's program. Ghost VR puts them there when a player 
 | `profile` | The release file with the profile, as UEVR exports it. Scripts and plugins can be in it |
 | `uevr` | Only when the profile needs one certain UEVR build: `{"repo": "praydog/UEVR-nightly", "tag": "...", "asset": "uevr.zip"}`. Left out, it gets the newest |
 | `says` | One line for the game's page on what the setup does |
-| `downloads` | More files that go in the profile's folder. See [Downloads](https://theghostonline.dev/manual/ghost-vr/make-mods.html#downloads) |
+| `downloads` | More files that go in the profile's folder. See [Downloads](https://theghostonline1.github.io/Ghost-VR/make-mods.html#downloads) |
 
 An update replaces your scripts and plugins. UEVR settings the player changed themselves stay, the others follow your new
 version. What your scripts save in `data/` stays too.
@@ -1184,7 +1184,7 @@ List every region your files fit in `games`: the ids can differ, and so can the 
 A mod that changes or adds files of a PS5 game. Players keep their own copy of the game, and your mod is only what you made:
 never put the game, or a repack of it, on a release.
 
-[gvmod.py](https://theghostonline.dev/theghostonline/Ghost-VR/src/branch/main/tools/gvmod.py) makes the zip for your
+[gvmod.py](https://github.com/theghostonline1/Ghost-VR/blob/main/tools/gvmod.py) makes the zip for your
 release on Windows, Mac or Linux. It needs Python 3.8 or newer and nothing else:
 
 ```
@@ -1277,7 +1277,7 @@ and knows from its log whether that worked.
 
 `play` is how to play, a line each, and `fix` is what to do when it doesn't work. Both are on the game's page.
 
-The [Ghost VR kit](https://theghostonline.dev/theghostonline/Ghost-VR-Kit) has Ghost VR's own PS VR2 code and the places it needs
+The [Ghost VR kit](https://github.com/theghostonline1/Ghost-VR-Kit) has Ghost VR's own PS VR2 code and the places it needs
 in each firmware, a small sample that also runs on your computer, and a log writer whose lines fit `ready` and `closed`. New
 firmwares come to it with each Ghost VR version, so you don't have to find them yourself.
 
@@ -1324,7 +1324,7 @@ For a PC VR mod, a zip with everything in one folder is opened as that folder.
 
 ### Check it on your own PC
 
-With Python 3.8 or newer and nothing else to install, [gvr_recipes.py](https://theghostonline.dev/theghostonline/Ghost-VR/src/branch/main/tools/gvr_recipes.py)
+With Python 3.8 or newer and nothing else to install, [gvr_recipes.py](https://github.com/theghostonline1/Ghost-VR/blob/main/tools/gvr_recipes.py)
 does the same checks as the site. For a PS5 game's files, keep gvmod.py beside it:
 
 ```
@@ -1371,7 +1371,7 @@ what you write there and keep it until they remove it. Deleting your repository 
 ### No repository?
 
 If you only changed a game's settings to make it work, press **Share my fix** on the game's page in the app. See
-[The app](https://theghostonline.dev/manual/ghost-vr/app.html).
+[The app](https://theghostonline1.github.io/Ghost-VR/app.html).
 
 Just starting on a mod? Ask in #workshop on [Discord](https://discord.gg/PU9Er858Qp). People there can help and test it.
 

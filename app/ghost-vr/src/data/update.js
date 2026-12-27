@@ -2,7 +2,7 @@
 // Copyright (C) 2026 theghostonline
 // Ghost VR keeps itself current, as LZ4 Compression does, but with nothing to press and no dialog: every
 // player runs the newest fixes. A few seconds after start it reads the newest release on
-// theghostonline.dev (pre-releases too, as the betas were), downloads the app zip, checks it against the
+// GitHub (pre-releases too, as the betas were), downloads the app zip, checks it against the
 // release's SHA256SUMS and swaps the new files into the app's folder. The running app keeps the files it
 // has open, so the new version is the one that starts next time. tgovr.elf is replaced the same way where
 // Payload Manager keeps it, on disk only, and loads at the next console start (never sent live). A toast
@@ -18,7 +18,9 @@ import {TGOVR_PAYLOADS} from './tgovr.js';
 import {showToast} from '../app/events.js';
 import {VERSION} from '../version.js';
 
-const FEED = 'https://theghostonline.dev/api/v1/repos/theghostonline/Ghost-VR/releases?limit=10';
+const REPO = 'theghostonline1/Ghost-VR';
+const FEED = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+const ATOM = `https://github.com/${REPO}/releases.atom`;
 const TITLE = 'PPSA99480';
 const APP_ASSET = `Ghost-VR-${TITLE}.zip`;
 const TGOVR_ASSET = 'tgovr.elf';
@@ -40,7 +42,7 @@ export function isNewer(tag, current) {
   return false;
 }
 
-// Forgejo lists no digests, so each file's SHA-256 comes from the release's SHA256SUMS.
+// Each file's SHA-256 comes from the release's SHA256SUMS.
 export function parseSums(text) {
   const sums = {};
   for (const line of String(text || '').split('\n')) {
@@ -55,10 +57,24 @@ const assetOf = (release, name, sums) => {
   return file && sums[name] ? {url: file.browser_download_url, size: file.size, sha256: sums[name]} : null;
 };
 
-async function newest() {
+/** The releases in GitHub's feed page, each with the files every release of ours has (their addresses follow the tag). */
+export function fromFeed(xml) {
+  return [...String(xml || '').matchAll(/\/releases\/tag\/(v\d[\w.-]*)"/g)].map(([, tag]) => ({tag_name: tag,
+    assets: [APP_ASSET, TGOVR_ASSET, SUMS_ASSET].map(name => ({name, browser_download_url: `https://github.com/${REPO}/releases/download/${tag}/${name}`}))}));
+}
+
+// GitHub's API answers 60 calls an hour for one address, which a shared line can use up (403 or 429). Its feed page has no such limit.
+async function releaseList() {
   const response = await Http.request(FEED, {headers: {Accept: 'application/json', 'User-Agent': 'ghost-vr'}, maxBytes: 1024 * 1024});
-  if (!response.ok) throw new Error(`release list answered ${response.status}`);
-  const releases = (await response.json()).filter(release => !release.draft && release.tag_name);
+  if (response.ok) return (await response.json()).filter(release => !release.draft && /^v\d/.test(release.tag_name));
+  if (response.status !== 403 && response.status !== 429) throw new Error(`release list answered ${response.status}`);
+  const feed = await Http.request(ATOM, {headers: {'User-Agent': 'ghost-vr'}, maxBytes: 1024 * 1024});
+  if (!feed.ok) throw new Error(`release list answered ${response.status}, the feed ${feed.status}`);
+  return fromFeed(await feed.text());
+}
+
+async function newest() {
+  const releases = await releaseList();
   releases.sort((a, b) => (isNewer(a.tag_name, b.tag_name) ? -1 : isNewer(b.tag_name, a.tag_name) ? 1 : 0));
   return releases[0] || null;
 }

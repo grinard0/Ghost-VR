@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 real = json.loads(c.DATA.read_text())
 expect('CONTRIBUTORS.md is up to date (contributors.py md)', (ROOT / 'CONTRIBUTORS.md').read_text() == c.page(real))
-expect('only theghostonline.dev addresses nobody can write to', all(re.fullmatch(r'[\w.-]+@noreply\.theghostonline\.dev', p['email']) for p in real['people'] if p.get('email')))
+expect('only noreply addresses nobody can write to', all(re.fullmatch(r'[\w.+-]+@(noreply\.theghostonline\.dev|users\.noreply\.github\.com)', p['email']) for p in real['people'] if p.get('email')))
 expect('no address on the page', '@' not in (ROOT / 'CONTRIBUTORS.md').read_text())
 guide = (ROOT / 'CONTRIBUTING.md').read_text()
 expect('CONTRIBUTING.md names folders that exist', all((ROOT / path).exists() for path in re.findall(r'`((?:app|ps4|pc|quest|remote|tools|tests)/[\w./-]*)`', guide)))

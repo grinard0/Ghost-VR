@@ -9,7 +9,7 @@
    {"name": "premohq", "for": "PlayTendoh, the PS5 app it’s built on", "url": "https://github.com/premohq/PlayTendoh"}, {"name": "Cemu", "for": "the Wii U emulator", "url": "https://github.com/cemu-project/Cemu"}]},
  "astrobot-dualsense": {"name": "DualSense for ASTRO BOT", "by": "theghostonline", "license": "CC BY 4.0",
   "summary": "The PS5’s DualSense in your hands instead of the DualShock 4.",
-  "links": {"source": "https://theghostonline.dev/theghostonline/AstroBotVR2"},
+  "links": {"source": "https://github.com/theghostonline1/AstroBotVR2"},
   "credits": [{"name": "AHarmlessPotato", "for": "the DualSense 3D model", "url": "https://sketchfab.com/models/878c1f882808477ab81c2fe86d5a3936"}, {"name": "johnwilliam", "for": "the model split into parts", "url": "https://sketchfab.com/models/42a8cf0910324e93a7e3debeb19ce293"}]},
  "beyond-two-souls-vr-mod": {"summary": "Third person in 3D around you, or through Jodie’s eyes with your controllers as her hands.", "license": "MIT"},
  "snowrunner-vr": {"summary": "The truck’s cabin with full head tracking, at your headset’s own resolution.", "license": "MIT"},

@@ -18,10 +18,10 @@ and marked as working from the console.
 - **Flat PC games in VR:** UEVR games like Stray, and Resident Evil 7 and Resident Evil 2 through
   REFramework.
 - **Community mods:** the Mods tab has them all, with their makers' names and links, and installs, updates
-  and removes them. [Add yours](https://theghostonline.dev/manual/ghost-vr/make-mods.html).
+  and removes them. [Add yours](https://theghostonline1.github.io/Ghost-VR/make-mods.html).
 - **Mods from Nexus Mods:** VR mods for 118 PC games, straight from Nexus Mods with your own account.
   Ghost VR puts each one in with the loader it needs (BepInEx, MelonLoader, UE4SS or Unity Mod Manager)
-  and takes it out again. [How it works](https://theghostonline.dev/manual/ghost-vr/nexus-mods.html).
+  and takes it out again. [How it works](https://theghostonline1.github.io/Ghost-VR/nexus-mods.html).
 - **PS5 games with a mod:** Grand Theft Auto VI, with thenayr's [VIVR](https://github.com/thenayr/vivr).
   The mod's page gets VIVR's newest release, sets it up in Payload Manager and keeps it up to date. VIVR
   needs firmware 13.60 and the game's PPSA38500 copy. Mods that change a PS5 game's own files go over
@@ -41,7 +41,7 @@ and marked as working from the console.
 
 Every game's page has the same panels, for PS4, PC and Quest games. All of it is off until you turn it on, and most
 of it can be changed while you play: press **L1 + R1 + touchpad**, or squeeze both Sense grips and click both sticks.
-The [manual's page](https://theghostonline.dev/manual/ghost-vr/game-settings.html) has the details.
+The [manual's page](https://theghostonline1.github.io/Ghost-VR/game-settings.html) has the details.
 
 - **Picture:** sharpening, smoother edges, better upscaling, colours, dark scenes you can see into, 10-bit colour on
   PC. With eye tracking on, only where you look.
@@ -82,13 +82,13 @@ If a game is cracked, the crack may be why it doesn't work. A legit copy may wor
 
 ## Manual
 
-New here? The [Ghost VR manual](https://theghostonline.dev/manual/ghost-vr/) takes you from
+New here? The [Ghost VR manual](https://theghostonline1.github.io/Ghost-VR/) takes you from
 installing to playing, page by page, and explains how it all works under the hood.
 
 ## Install
 
 1. Download `Ghost-VR-PPSA99480.zip` and `tgovr.elf` from the
-   [latest release](https://theghostonline.dev/theghostonline/Ghost-VR/releases).
+   [latest release](https://github.com/theghostonline1/Ghost-VR/releases).
 2. Unzip the app and copy the `PPSA99480` folder to `/data/homebrew/`. ShadowMount+ installs
    it as a "Ghost VR" tile.
 3. Upload `tgovr.elf` to Payload Manager as `tgovr`. PS4 games need it. The app adds it to
@@ -109,8 +109,8 @@ installing to playing, page by page, and explains how it all works under the hoo
 | Menu in the headset | L1 + R1 + touchpad, or both Sense grips and both sticks clicked in. You choose whether to keep what you changed |
 | Picture size | On a PC game's page: Ghost VR's pick, or a fixed size per eye for a heavy game, from its next start |
 | Showcase | On the game's page: pick a clip you recorded in that game and send it to #showcase on Discord. I watch each one before it goes up, and you can remove yours any time |
-| Stream to headset | On a PC game's page: the game plays on a Quest instead of PS VR2 from its next start. PIN and paired headsets in Settings > Streaming ([guide](https://theghostonline.dev/manual/ghost-vr/stream-to-headset.html)) |
-| Stream from PC | Settings > Streaming > Stream from PC: type your PC's address once, then PS VR2 plays what WiVRn's server on the PC sends ([guide](https://theghostonline.dev/manual/ghost-vr/stream-from-pc.html)) |
+| Stream to headset | On a PC game's page: the game plays on a Quest instead of PS VR2 from its next start. PIN and paired headsets in Settings > Streaming ([guide](https://theghostonline1.github.io/Ghost-VR/stream-to-headset.html)) |
+| Stream from PC | Settings > Streaming > Stream from PC: type your PC's address once, then PS VR2 plays what WiVRn's server on the PC sends ([guide](https://theghostonline1.github.io/Ghost-VR/stream-from-pc.html)) |
 | Swap hands | On a PS4 Move game's page, when your left hand is the right one in the game. It takes effect the next time the game starts |
 | Reports | [theghostonline.dev/gvr](https://theghostonline.dev/gvr/), every game players have marked or reported |
 | Hand tracking | Settings > PS VR games. Off by default: a few games crash the console with it on |
@@ -135,8 +135,8 @@ be sent, and then others can use it with one button, with your name on it.
 
 **A mod:** put a `ghostvr.json` in your own repository. Your releases, Discord and donation page stay
 yours, and Ghost VR lists it, installs it and keeps it up to date. The
-[guide](https://theghostonline.dev/manual/ghost-vr/make-mods.html) has an example for each kind: PC VR mods, UEVR
-profiles, PS4 and PS5 game files and payloads. The [Ghost VR kit](https://theghostonline.dev/theghostonline/Ghost-VR-Kit)
+[guide](https://theghostonline1.github.io/Ghost-VR/make-mods.html) has an example for each kind: PC VR mods, UEVR
+profiles, PS4 and PS5 game files and payloads. The [Ghost VR kit](https://github.com/theghostonline1/Ghost-VR-Kit)
 has the PS VR2 code and firmware tables for mods of your own.
 
 **Code:** pull requests are welcome, [CONTRIBUTING.md](CONTRIBUTING.md) says how. Your name goes on the
@@ -162,7 +162,7 @@ It builds on a Mac (Apple silicon) against the
 
 If Ghost VR got a game into your headset, you can buy me a coffee.
 
-<a href="https://buymeacoffee.com/theghostonline"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height="50"></a> <a href="https://ko-fi.com/theghostonline"><img src="https://theghostonline.dev/assets/img/kofi-button.png" alt="Support on Ko-fi" height="50"></a>
+<a href="https://buymeacoffee.com/theghostonline"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" height="50"></a> <a href="https://ko-fi.com/theghostonline"><img src="https://raw.githubusercontent.com/theghostonline1/.github/main/assets/kofi-button.png" alt="Support on Ko-fi" height="50"></a>
 
 Can't donate? Testing games, pressing It works or Report and sending clips to the showcase helps the most.
 Every release gets posted on Discord, and it's the quickest place to get help:

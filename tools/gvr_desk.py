@@ -41,7 +41,7 @@ from pathlib import Path
 import gvr_recipes as recipes
 
 SITE = 'https://theghostonline.dev'
-MANUAL = f'{SITE}/manual/ghost-vr/make-mods.html'
+MANUAL = 'https://theghostonline1.github.io/Ghost-VR/make-mods.html'
 REPO = re.compile(r'(?:https?://)?(?:www\.)?(?:github\.com/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})/([\w.-]{1,100}?)(?:\.git)?(?:/.*)?', re.A)
 ART_BUDGET = 150 * 1024 * 1024
 PICTURE_MAX = 8 * 1024 * 1024

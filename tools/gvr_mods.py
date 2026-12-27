@@ -32,6 +32,8 @@ import urllib.request
 from pathlib import Path
 
 SITE = 'https://theghostonline.dev'
+REPO = 'https://github.com/theghostonline1/Ghost-VR'
+MANUAL = 'https://theghostonline1.github.io/Ghost-VR/'
 GITHUB = 'https://api.github.com'
 STATS_AGE = 6 * 3600
 STATS_PER_HOUR = 40
@@ -360,7 +362,7 @@ class Mods:
         wide = self.picture(top, 1600)[0] if top else ''
         text = (f'<header class="hero"{bg(wide)}><div class="wrap"><h1>Community VR mods</h1>'
                 f'<p class="lead">{len(mods):,} VR mods by {makers:,} people, each with its maker’s name on it. Ghost VR installs them on your PS5 from the maker’s own releases.</p>'
-                '<div class="actions"><a class="btn gvr" href="/theghostonline/Ghost-VR">Get Ghost VR</a>'
+                f'<div class="actions"><a class="btn gvr" href="{REPO}">Get Ghost VR</a>'
                 '<a class="btn" href="/gvr/mods/submit">Add your mod</a></div></div></header><main class="wrap">'
                 '<div class="bar"><input id="q" type="search" placeholder="Search a game, a mod or a maker" aria-label="Search the mods"></div>'
                 f'<section><h2>Mods <small>{len(whole)}</small></h2><div class="grid">{"".join(self.card(mod, mod is late) for mod in whole)}</div></section>'
@@ -400,7 +402,7 @@ class Mods:
                 '<form id="f" class="actions"><input id="repo" required placeholder="https://github.com/you/your-mod" aria-label="Your GitHub repository" autocapitalize="off" spellcheck="false" '
                 f'value="{esc(repo)}"><button class="btn gvr">Check it</button></form></div></header><main class="wrap"><section id="out" aria-live="polite"></section>'
                 '<section><h2>How it goes</h2><ol class="steps"><li><b>A small file in your repository</b> called <code>ghostvr.json</code>: the game, the files in your release and where they go. '
-                'No file yet? Send the repository in and this page writes one to begin with. <a href="/manual/ghost-vr/make-mods.html">What each line does</a></li>'
+                'No file yet? Send the repository in and this page writes one to begin with. <a href="' + MANUAL + 'make-mods.html">What each line does</a></li>'
                 '<li><b>It’s checked here</b>: your newest release has the files, they’re safe to put on a console, and no game files are in them.</li>'
                 '<li><b>A reviewer looks at it</b>, then it’s in the app for everyone. After that, publish a release as usual and it goes out to your players.</li></ol></section></main>' + SUBMIT)
         return shell('Add your VR mod to Ghost VR', text, 'Put your VR mod in Ghost VR. It stays yours, with your name on it.', wide)
@@ -513,5 +515,5 @@ def shell(title, body, about='', image=''):
             "<script>document.addEventListener('error',e=>{const i=e.target;if(i.tagName!=='IMG')return;"
             "if(i.dataset.raw&&i.getAttribute('src')!==i.dataset.raw)i.src=i.dataset.raw;else i.remove()},true)</script></head><body>"
             '<nav><a href="/" aria-label="theghostonline"><img src="/assets/img/favicon.svg" alt=""></a><a href="/gvr/mods">Mods</a><a href="/gvr/">Compatibility</a>'
-            '<a href="/theghostonline/Ghost-VR">Ghost VR</a></nav>'
+            f'<a href="{REPO}">Ghost VR</a></nav>'
             f'{body}<footer class="wrap">Every mod belongs to its maker. Ghost VR installs it from their own releases.</footer></body></html>')

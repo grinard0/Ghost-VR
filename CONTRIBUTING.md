@@ -14,7 +14,7 @@ Your mod stays in your own repository, with your own releases, Discord and donat
 press, keeps it up to date and shows who made it.
 
 Put a `ghostvr.json` in your repository and send the link in. The
-[guide for makers](https://theghostonline.dev/manual/ghost-vr/make-mods.html) has an example for every kind of mod, and
+[guide for makers](https://theghostonline1.github.io/Ghost-VR/make-mods.html) has an example for every kind of mod, and
 you can check yours on your own PC first:
 
     python3 tools/gvr_recipes.py you/your-mod
@@ -30,14 +30,14 @@ For Ghost VR itself. Small is good: one fix per pull request is the quickest to 
 - `pc/`: the runtime for PC games. `pc/ps5xr/` is the OpenXR runtime for PS VR2
 - `quest/` and `remote/`: Quest games and streaming
 - `tools/`: the server behind mods, fixes and reports
-- `docs/` isn't here: the manual is [on the website](https://theghostonline.dev/manual/ghost-vr/), suggest changes to it
+- `docs/` isn't here: the manual is [on the website](https://theghostonline1.github.io/Ghost-VR/), suggest changes to it
   in an issue
 
 `tests/run.sh` runs on a Mac and needs no console. A test that fails without your change helps a lot, and so does saying
 which firmware you tried it on and what the log said before and after. "Not tried on a console" is fine too, just say so.
 
 Every release is one commit here, with a `Co-authored-by` line for everyone whose work is in it, so it counts on your
-profile. Commit with your `name@noreply.theghostonline.dev` address if you'd rather not show your own. You're also named
+profile. Commit with your GitHub `noreply` address if you'd rather not show your own. You're also named
 in the release notes and in [CONTRIBUTORS.md](CONTRIBUTORS.md), under the name you pick. Put `Discord: yourname` in the
 pull request and you get the Contributor role once it's merged.
 
