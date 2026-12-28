@@ -34,12 +34,18 @@ export const SETTINGS_ADDED = {refw: ['re2_fw_config.txt FirstPerson_Enabled=tru
 // PS5XR starts the headset at this rate and Venture tells the game PS5XR's (asked for later, the headset already runs).
 export const QUEST_RATE = 'PW_PS5XR_REFRESH=90';
 
+// RE Engine games start at PS VR2's own 2000x2040 per eye, not at the 3400x3468 every other PC game is tried at first.
+// RE7 drew 40 fps there, 32 at 2360x2407, and had no memory at 2440x2489 (research/06 7c), and no RE Engine report ever
+// rendered above 2441x2489: the first starts only ran the console's memory out (xr_instance.c probe_cap). PS5XR still goes
+// smaller when the memory runs out, and a Picture size set on the game's page wins over it.
+export const REFW_CAP = 'PW_PS5XR_RENDER_CAP=1';
+
 export const CLASS = {
   quest: {overrides: '', env: [QUEST_RATE], settings: []},
   openvr: {overrides: 'openvr_api=n', env: ['DXVK_NO_VR=1'], settings: []},
   openxr: {overrides: '', env: [], settings: []},
   uevr: {overrides: 'version=n,b', env: [], settings: []},
-  refw: {overrides: 'dinput8=n,b;mfreadwrite=n', env: [], settings: REFW_SETTINGS},
+  refw: {overrides: 'dinput8=n,b;mfreadwrite=n', env: [REFW_CAP], settings: REFW_SETTINGS},
   realvr: {overrides: 'openvr_api=n', env: ['DXVK_NO_VR=1'], settings: []},
   mod: {overrides: 'openvr_api=n', env: ['DXVK_NO_VR=1'], settings: []},
 };

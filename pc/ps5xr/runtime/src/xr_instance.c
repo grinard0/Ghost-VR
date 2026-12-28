@@ -975,7 +975,8 @@ float warp_strength(void)
  * within 3%, then keeps the largest that rendered. A launch with no verdict (closed early,
  * headset off) is tried once more before it counts as a failure. One line per app in
  * ps5xr-probe.txt next to ps5xr.ini: "name<TAB>rendered<TAB>failed<TAB>tried<TAB>pending".
- * ps5xr.ini render_scale > 0 sets a fixed f instead. */
+ * ps5xr.ini render_scale > 0 sets a fixed f instead. render_cap > 0 is the largest size the learner picks, x 2000x2040
+ * (RE Engine games, entry.js REFW_CAP): the first launch starts there, not at the target. */
 typedef struct {
     float ok, fail, tried;
     int pending;
@@ -998,6 +999,9 @@ uint32_t texture_limit_at(uint64_t left, bool ran_out_before)
 }
 /* The smallest size a game that runs out of memory steps down to: 0.72 of 2000x2040 (1440x1469) */
 #define PROBE_MEM_FLOOR 0.72f
+/* Sizes this close are one size: the record keeps 4 decimals, and 2000x2040 is 0.588235 live and 0.5882 read back. A game
+ * that rendered at it once and ran the memory out at it later kept "rendered up to" it, and was given it for good. */
+#define PROBE_SAME 1e-4f
 
 static struct {
     pthread_mutex_t lock;
@@ -1097,12 +1101,26 @@ static void probe_size(float f, uint32_t *w, uint32_t *h)
 
 void render_size(const char *app, uint32_t *w, uint32_t *h) { render_size_asked(app, 0, 0, w, h); }
 
-/* The game's record: its name, with "@stream" while a streamed headset asks its own size, "@quads" with quad views. */
+/* render_cap as a fraction of what 1.0 stands for, 0 for no cap (none set, or the cap is above the target anyway).
+ * RE7 can't render the target: it draws 40 fps at 2000x2040, 32 at 2360x2407, and has no memory for 2440x2489
+ * (research/06 7c). The first launch still tried 3400x3468, ran the console's memory out, and the player was told to
+ * start the game again (Discord 12-27); no RE Engine report ever rendered above 2441x2489 (RE2 368, RE3 367). */
+static float probe_cap(void)
+{
+    const float cap = cfg_float("render_cap", 0.0f);
+    const float tw = asked_w && asked_h ? (float)asked_w : 2000.0f * cfg_float("render_target", 1.7f);
+    return cap > 0.0f && 2000.0f * cap < tw ? 2000.0f * cap / tw : 0.0f;
+}
+
+/* The game's record: its name, with "@stream" while a streamed headset asks its own size, "@quads" with quad views,
+ * "@cap" under a render_cap: the sizes an RE Engine game failed at before it had one were learned from 3400x3468 down,
+ * with every quality setting forced to its highest (pc/refw/ps5vr_settings.lua until 1.4.16), and say nothing now. */
 static void probe_key(const char *game, char *key, size_t n)
 {
-    const bool stream = asked_w && asked_h;
-    const size_t room = 1 + (stream ? 7 : 0) + (asked_quads ? 6 : 0);
-    snprintf(key, n, "%.*s%s%s", (int)(n > room ? n - room : 0), game, stream ? "@stream" : "", asked_quads ? "@quads" : "");
+    const bool stream = asked_w && asked_h, capped = probe_cap() > 0.0f;
+    const size_t room = 1 + (stream ? 7 : 0) + (asked_quads ? 6 : 0) + (capped ? 4 : 0);
+    snprintf(key, n, "%.*s%s%s%s", (int)(n > room ? n - room : 0), game, stream ? "@stream" : "",
+             asked_quads ? "@quads" : "", capped ? "@cap" : "");
 }
 
 /* Decided once per launch (apps ask more than once). A streamed headset's asked size (ask_w x ask_h, 0 for PS VR2) is
@@ -1131,7 +1149,7 @@ void render_size_asked(const char *game, uint32_t ask_w, uint32_t ask_h, uint32_
     }
     const float target = cfg_float("render_target", 1.7f);
     const float base = target > 1.0f ? 1.0f / target : 1.0f; /* 2000x2040 */
-    const float fixed = cfg_float("render_scale", 0.0f);
+    const float fixed = cfg_float("render_scale", 0.0f), cap = probe_cap();
     probe_rec r = {0.0f, 2.0f, 0.0f, 0, 0};
     const bool known = probe_read(app, &r);
     float f;
@@ -1166,6 +1184,10 @@ void render_size_asked(const char *game, uint32_t ask_w, uint32_t ask_h, uint32_
         } else {
             f = sqrtf(lo * hi);
             why = "trying between what rendered and what didn't";
+        }
+        if (cap > 0.0f && f > cap) {
+            f = cap;
+            why = "render_cap";
         }
         /* A size the game renders but too slowly: the speed cap (render_learn_speed) */
         if (r.speed > 0.0f && f > r.speed) {
@@ -1486,7 +1508,7 @@ static void *probe_watch(void *arg)
             probe_read(probe.app, &r);
             if (probe.f < r.fail)
                 r.fail = probe.f;
-            if (r.ok >= r.fail)
+            if (r.ok >= r.fail - PROBE_SAME)
                 r.ok = 0.0f;
             r.pending = 0;
             r.mem = 1;
@@ -1540,7 +1562,7 @@ static void *probe_watch(void *arg)
             probe_read(probe.app, &r);
             if (probe.f < r.fail)
                 r.fail = probe.f;
-            if (r.ok >= r.fail)
+            if (r.ok >= r.fail - PROBE_SAME)
                 r.ok = 0.0f;
             r.pending = 0;
             /* memory that ran out before the frames stopped lets the next sizes go below 2000x2040 */

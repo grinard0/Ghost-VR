@@ -256,6 +256,57 @@ int main(void)
     render_size_asked("streamgame", 2476, 2594, &w, &h);
     CHECK(w < before_speed, "streamed: the speed learner reads the same record (%u after %u)", w, before_speed);
 
+    /* RE7 (Discord 12-27, research/06 7c): 40 fps at 2000x2040, no memory at 2440x2489, and the first launch tried
+     * 3400x3468. PW_PS5XR_RENDER_CAP=1 (entry.js REFW_CAP) starts it at 2000x2040. */
+    render_size("re7", &w, &h);
+    render_probe_frame(300);
+    CHECK(w == 3400, "no cap: RE7's first launch tries 3400x3468 (%ux%u)", w, h);
+    render_size("othergame", &w, &h);
+    render_probe_frame(300);
+    setenv("PW_PS5XR_RENDER_CAP", "1", 1);
+    render_size("re7", &w, &h);
+    render_probe_start();
+    CHECK(w == 2000 && h == 2040, "RE7 with its cap: 2000x2040 on the first launch (%ux%u)", w, h);
+    render_probe_frame(300);
+    render_learn_speed("re7", 6.0, 1.6, 8.3, 8.34); /* a quick scene: it still doesn't grow over the cap */
+    render_size("othergame", &w, &h);
+    render_probe_frame(300);
+    render_size("re7", &w, &h);
+    render_probe_start();
+    CHECK(w == 2000 && h == 2040, "and on the next one (%ux%u)", w, h);
+    /* the memory watch is still on, so a console with less of it gets a smaller picture next time */
+    g_null.dmem_largest = 100ull << 20;
+    usleep(2600000);
+    CHECK(record("re7@cap", &fail, &mem) && mem == 1, "capped: memory that ran out is counted (fail %.3f, mem %d)", fail, mem);
+    g_null.dmem_largest = 0;
+    render_size("othergame", &w, &h);
+    render_probe_frame(300);
+    render_size("re7", &w, &h);
+    render_probe_frame(300);
+    CHECK(w < 2000 && w >= 1440, "capped: then the next launch is smaller (%ux%u)", w, h);
+    /* DMC5 643: pushed down to 1440x1469 by failures from 3400x3468; under the cap that record isn't read */
+    unsetenv("PW_PS5XR_RENDER_CAP");
+    put("dmc5\t0.0000\t0.4350\t0.4350\t0\t1\n");
+    render_size("dmc5", &w, &h);
+    CHECK(w < 2000, "DMC5 without the cap: learned down (%ux%u)", w, h);
+    render_size("othergame", &w, &h);
+    setenv("PW_PS5XR_RENDER_CAP", "1", 1);
+    render_size("dmc5", &w, &h);
+    CHECK(w == 2000 && h == 2040, "DMC5 with it: starts over at 2000x2040 (%ux%u)", w, h);
+    /* streamed to a Quest 3, 2476 asked: the cap is 2000 wide there too, in the headset's own shape */
+    render_size("othergame", &w, &h);
+    render_size_asked("re7", 2476, 2594, &w, &h);
+    CHECK(w >= 1990 && w <= 2000 && h > w, "capped and streamed: 2000 wide (%ux%u)", w, h);
+    /* a Picture size the player set wins */
+    render_size("othergame", &w, &h);
+    setenv("PW_PS5XR_RENDER_SCALE", "0.7", 1);
+    render_size("re7", &w, &h);
+    CHECK(w > 2300 && w < 2420, "a Picture size of the player's own is used as it is (%ux%u)", w, h);
+    unsetenv("PW_PS5XR_RENDER_SCALE");
+    unsetenv("PW_PS5XR_RENDER_CAP");
+    render_size("othergame", &w, &h);
+    render_probe_frame(300);
+
     /* how large a new texture may be (xrTextureLimitPS5XR): by the memory left, sooner for a game that ran out before */
     CHECK(texture_limit_at(UINT64_MAX, false) == 0 && texture_limit_at(UINT64_MAX, true) == 0, "memory not known: any size");
     CHECK(texture_limit_at(5000ull << 20, false) == 0 && texture_limit_at(3000ull << 20, false) == 2048 &&

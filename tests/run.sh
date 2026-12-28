@@ -878,6 +878,13 @@ if [ -x "$oc_wine/bin/wine" ] && [ -f "${GVR_DXVK:-$HOME/.local/opt/dxvk-macOS-1
 else
     echo "gl: skipped (no Wine at $oc_wine or no DXVK)"
 fi
+# What our REFramework script sets in an RE Engine game, and what it must leave to the player (tests/refw/settings_test.lua)
+if command -v lua >/dev/null; then
+    lua tests/refw/settings_test.lua >"$out/refw-settings.txt" 2>&1 && tail -1 "$out/refw-settings.txt" ||
+        { grep -E '^FAIL|lua:' "$out/refw-settings.txt" | head -20; fail=1; }
+else
+    echo "settings script: skipped (no lua)"
+fi
 # Our REFramework plugin (pc/refw/gvr_window.c, REFramework's menu in the headset, w27) under Wine with Wine's D3D12
 if [ -x "$oc_wine/bin/wine" ]; then
     r=0; REFW_TEST_OUT="$out/refw" tests/refw/run.sh >"$out/refw.txt" 2>&1 || r=$?

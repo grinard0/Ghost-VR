@@ -36,6 +36,7 @@ expect('every game: DXVK options from dxvk.conf', has(ini7, 'DXVK_CONFIG_FILE=Z:
 expect('the env value is one a profile takes (no ; or backslash)', !/[;\\ ]/.test('DXVK_CONFIG_FILE=Z:/data/ghostvr/dxvk.conf'.split('=').slice(1).join('=')));
 expect('REFramework: TAA setting', has(ini7, 're2_fw_config.txt VR_ForceAntiAliasing=false'));
 expect('REFramework: first person on (user 11-08)', has(ini7, 're2_fw_config.txt FirstPerson_Enabled=true'));
+expect('REFramework: starts at 2000x2040 per eye (RE7 had no memory above)', has(ini7, 'PW_PS5XR_RENDER_CAP=1'));
 expect('REFramework: no DXVK_NO_VR', !ini7.includes('DXVK_NO_VR'));
 expect('REFramework: dinput8 override', ini7.includes('dinput8=n,b'));
 expect('RE7 keeps its prefix and saves', has(ini7, 'profile = re7'));
@@ -53,6 +54,7 @@ expect('REFramework: movies override (class)', ini7.includes('mfreadwrite=n'));
 const re9 = entryIni(entry({k: 'steam:3764200', n: 'Resident Evil Requiem', i: {steam: 3764200}}, 'refw', 're9.exe'));
 expect('Requiem: class only', re9.includes('dinput8=n,b;mfreadwrite=n') && has(re9, 'runtime = pw020') &&
   has(re9, 're2_fw_config.txt VR_ForceAntiAliasing=false') && has(re9, 'profile = fake79003'));
+expect('Requiem: the size cap comes from the class too', has(re9, 'PW_PS5XR_RENDER_CAP=1'));
 expect('RE7 DLC prefix', has(ini7, 'dlc_prefix = re_dlc_stm_'));
 expect('REFramework stays on pw020 (kit020: TLS on the driver thread)', has(ini7, 'runtime = pw020'));
 

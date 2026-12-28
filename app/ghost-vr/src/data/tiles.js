@@ -15,7 +15,7 @@ import {coverOf, loadHero} from '../art.js';
 import {typeOf} from '../theme.js';
 import {DATA_DIR, note, prefs} from './state.js';
 import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, VENTURE, VENTURE_EXE,
-  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE} from './entry.js';
+  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, REFW_CAP} from './entry.js';
 import {tool} from './engine.js';
 import {extendedGame, helperProgram, scanFolder} from './detect.js';
 import {gameBySteam, gameByKey} from '../catalog/index.js';
@@ -343,7 +343,7 @@ function mergeInto(from, to) {
 // reinstall: PS5XR (kit runtime-fix.zip, engine/build_kit.sh) over each runtime and each tile's own copy of
 // it, and our OpenComposite over the copy install.js put in each OpenVR game's folder. FIX names the level;
 // a folder's mark says which it has.
-const FIX = '1.4.15-1';
+const FIX = '1.4.17-1';
 const FIX_ZIP = '/app0/data/kit/runtime-fix.zip';
 // The fix zip's ntdll/<size>/ntdll.prx replaces a runtime's ntdll.prx of exactly that many bytes (the one
 // a release shipped), so a build it wasn't made from is never touched (pc/vrtitle/patch_ntdll_unregister.py).
@@ -893,18 +893,31 @@ export function refreshSound(titles = gameTitles(), on = !!prefs.tvSound) {
   return done;
 }
 
-/** Quest tiles made before QUEST_RATE get it, unless theirs names a rate of its own. */
-export function refreshQuestRate(titles = gameTitles()) {
-  const done = [];
+/** A class's [env] line for its tiles made before it, unless theirs names a value of its own. */
+function addClassEnv(titles, method, line) {
+  const done = [], key = line.slice(0, line.indexOf('=') + 1);
   for (const title of titles) {
     const path = `${GAMES}/${title}/entry.ini`;
     const text = textOf(path);
-    if (!/^method[ \t]*=[ \t]*quest[ \t]*$/m.test(text) || /^PW_PS5XR_REFRESH=/m.test(text)) continue;
-    const next = /^\[env\][ \t]*$/m.test(text) ? text.replace(/^\[env\][ \t]*$/m, `[env]\n${QUEST_RATE}`) : `${text.replace(/\n*$/, '\n')}\n[env]\n${QUEST_RATE}\n`;
+    if (/^method[ \t]*=[ \t]*(\S*)[ \t]*$/m.exec(text)?.[1] !== method || text.split('\n').some(l => l.startsWith(key))) continue;
+    const next = /^\[env\][ \t]*$/m.test(text) ? text.replace(/^\[env\][ \t]*$/m, `[env]\n${line}`) : `${text.replace(/\n*$/, '\n')}\n[env]\n${line}\n`;
     FileSystem.writeFile(path, next, {sync: true});
     done.push(title);
   }
+  return done;
+}
+
+/** Quest tiles made before QUEST_RATE get it, unless theirs names a rate of its own. */
+export function refreshQuestRate(titles = gameTitles()) {
+  const done = addClassEnv(titles, 'quest', QUEST_RATE);
   if (done.length) note(`quest rate 90 Hz: ${done.join(', ')}`);
+  return done;
+}
+
+/** RE Engine tiles made before 1.4.17 start at 2000x2040 per eye too (REFW_CAP). */
+export function refreshRefwCap(titles = gameTitles()) {
+  const done = addClassEnv(titles, 'refw', REFW_CAP);
+  if (done.length) note(`RE Engine picture size from 2000x2040: ${done.join(', ')}`);
   return done;
 }
 
@@ -1731,7 +1744,7 @@ async function bringUpToFix() {
     note(`backgrounds: ${error?.message || error}`);
   }
   for (const [what, step] of [['profiles.lst', () => listTilesInIndex()], ['winedebug', () => refreshWinedebug()], ['turns', () => refreshTurns()], ['dxvk', () => refreshDxvk()], ['textures', () => refreshTextures(gameTitles())],
-    ['overrides', () => refreshOverrides()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(title => syncGraphics(title))], ['first person', () => gameTitles().forEach(syncFirstPerson)],
+    ['overrides', () => refreshOverrides()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['RE Engine size', () => refreshRefwCap()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(title => syncGraphics(title))], ['first person', () => gameTitles().forEach(syncFirstPerson)],
     ['steam online', () => sweepOnline(gameTitles())], ['quest storage', questStorage]]) {
     try {
       step();
