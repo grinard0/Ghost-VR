@@ -398,24 +398,39 @@ int main(void)
     }
     xr_close();
 
-    /* A Quest game's 90 Hz (the tile's PW_PS5XR_REFRESH=90, 616): the session has it from the start, which is when
-     * Venture reads it for the game. Asked for after xrBeginSession it comes too late: the headset runs. */
+    /* A Quest game is told 60 and shown at 120, reprojected (the tile's PW_PS5XR_REFRESH=60; 90 in a tile made up to
+     * 1.4.17 is the same). The session has it from the start, which is when Venture reads it for the game. Asked for
+     * after xrBeginSession it comes too late: the headset runs. */
     PFN_xrGetDisplayRefreshRateFB rate_of;
     PFN_xrRequestDisplayRefreshRateFB ask;
-    float hz = 0;
-    setenv("PW_PS5XR_REFRESH", "90", 1);
-    xr_open(0);
-    XR(xrGetInstanceProcAddr(xi, "xrGetDisplayRefreshRateFB", (PFN_xrVoidFunction *)&rate_of));
-    XR(xrGetInstanceProcAddr(xi, "xrRequestDisplayRefreshRateFB", (PFN_xrVoidFunction *)&ask));
-    XR(rate_of(ss, &hz));
-    CHECK(hz == 90.0f, "a tile's PW_PS5XR_REFRESH=90 -> %.0f Hz", (double)hz);
-    XrSessionBeginInfo bi = {XR_TYPE_SESSION_BEGIN_INFO};
-    bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-    XR(xrBeginSession(ss, &bi));
-    XR(ask(ss, 120.0f));
-    XR(rate_of(ss, &hz));
-    CHECK(hz == 90.0f, "120 Hz asked for once the headset runs -> %.0f Hz", (double)hz);
-    xr_close();
+    PFN_xrEnumerateDisplayRefreshRatesFB rates_of;
+    for (int k = 0; k < 2; k++) {
+        float hz = 0, rates[4] = {0};
+        uint32_t nrates = 0;
+        setenv("PW_PS5XR_REFRESH", k ? "90" : "60", 1);
+        xr_open(0);
+        XR(xrGetInstanceProcAddr(xi, "xrGetDisplayRefreshRateFB", (PFN_xrVoidFunction *)&rate_of));
+        XR(xrGetInstanceProcAddr(xi, "xrRequestDisplayRefreshRateFB", (PFN_xrVoidFunction *)&ask));
+        XR(xrGetInstanceProcAddr(xi, "xrEnumerateDisplayRefreshRatesFB", (PFN_xrVoidFunction *)&rates_of));
+        XR(rate_of(ss, &hz));
+        CHECK(hz == 60.0f, "a tile's PW_PS5XR_REFRESH=%s -> %.0f a second", k ? "90" : "60", (double)hz);
+        XR(rates_of(ss, 4, &nrates, rates));
+        CHECK(nrates == 2 && rates[0] == 60.0f && rates[1] == 120.0f, "%u rates offered, %.0f and %.0f", nrates,
+              (double)rates[0], (double)rates[1]);
+        XR(ask(ss, 90.0f));
+        XR(rate_of(ss, &hz));
+        CHECK(hz == 60.0f, "a game that asks for 90 before its start -> %.0f", (double)hz);
+        XR(ask(ss, 0.0f));
+        XR(rate_of(ss, &hz));
+        CHECK(hz == 60.0f, "a game that leaves it to the runtime -> %.0f", (double)hz);
+        XrSessionBeginInfo bi = {XR_TYPE_SESSION_BEGIN_INFO};
+        bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+        XR(xrBeginSession(ss, &bi));
+        XR(ask(ss, 120.0f));
+        XR(rate_of(ss, &hz));
+        CHECK(hz == 60.0f, "120 asked for once the headset runs -> %.0f", (double)hz);
+        xr_close();
+    }
     unsetenv("PW_PS5XR_REFRESH");
 
     printf(failures ? "reattach: %d failure(s)\n" : "reattach: ok (one attach without the extension; with it the new "

@@ -252,6 +252,20 @@ export function setVrValues(place, values, console_ = ON_CONSOLE) {
   return vrValues(place, console_);
 }
 
+/** Games that need Turbo to hold 60 (Resident Evil 7: 60 with it, 40 without; measured 12-28). It goes on in the game's own
+ * settings once, where the player sees it and can turn it off for good. */
+const TURBO_GAMES = ['steam:418370'];
+export function turboOnce(title, console_ = ON_CONSOLE) {
+  const dir = `${DATA_DIR}/games/${title}`, path = `${dir}/game.json`;
+  let record = null;
+  try { record = JSON.parse(read(path)); } catch { /* not a finished tile */ }
+  if (!record || !TURBO_GAMES.includes(record.key) || record.turbo_once) return false;
+  const place = {side: PC, dir}, values = vrValues(place, console_), on = values.turbo === 1;
+  if (!on) setVrValues(place, {...values, turbo: 1}, console_);
+  FileSystem.writeFile(path, `${JSON.stringify({...record, turbo_once: 1})}\n`, {sync: true});
+  return !on;
+}
+
 /** A PC tile whose tool draws one eye at a time (data/eyes.js). */
 export const eyesInTurns = title => vrValues({side: PC, dir: `${DATA_DIR}/games/${title}`}).eyes === 1;
 /** A PC tile of a REFramework game kept in its own third-person view (data/firstperson.js). */

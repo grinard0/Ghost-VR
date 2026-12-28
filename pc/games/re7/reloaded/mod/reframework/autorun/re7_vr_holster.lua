@@ -150,35 +150,51 @@ pcall(function()
     WeaponIDEnum = statics.generate("app.WeaponID")
 end)
 
-local function safe_call(obj, m, ...)
-    if not obj then return nil end
-    local ok, a, b, c = pcall(function(...) return obj:call(m, ...) end, ...)
-    if not ok then return nil end
-    return a, b, c
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local safe_call
+do
+    local function do_call(obj, m, ...) return obj:call(m, ...) end
+    function safe_call(obj, m, ...)
+        if not obj then return nil end
+        local ok, a, b, c = pcall(do_call, obj, m, ...)
+        if not ok then return nil end
+        return a, b, c
+    end
 end
 
-local function managed_object_alive(obj)
-    if not obj then return false end
-    if sdk.is_valid_obj then
-        local okv, valid = pcall(function() return sdk.is_valid_obj(obj) end)
-        if okv and valid == false then return false end
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local managed_object_alive
+do
+    local function there(obj)
+        local addr = obj:get_address()
+        if addr == nil or addr == 0 then return false end
+        return obj:get_type_definition() ~= nil
     end
-    local ok, addr = pcall(function() return obj:get_address() end)
-    if not ok or addr == nil or addr == 0 then return false end
-    local ok2, td = pcall(function() return obj:get_type_definition() end)
-    return ok2 and td ~= nil
+    local function valid_and_there(obj)
+        if sdk.is_valid_obj and sdk.is_valid_obj(obj) == false then return false end
+        return there(obj)
+    end
+    function managed_object_alive(obj)
+        if not obj then return false end
+        local ok, alive = pcall(valid_and_there, obj)
+        if not ok then ok, alive = pcall(there, obj) end -- is_valid_obj itself failed: the rest decides
+        return ok and alive
+    end
 end
 
 -- Item-box / storage can leave Weapon components that still pass managed_object_alive
 -- but throw InvalidOperationException on get_GameObject. Avoid touching them.
-local function weapon_component_usable(weapon)
-    if not weapon or not managed_object_alive(weapon) then return false end
-    local ok = false
-    pcall(function()
+local weapon_component_usable
+do
+    local function its_object_lives(weapon)
         local go = weapon:call("get_GameObject")
-        if go and managed_object_alive(go) then ok = true end
-    end)
-    return ok
+        return go and managed_object_alive(go)
+    end
+    function weapon_component_usable(weapon)
+        if not weapon or not managed_object_alive(weapon) then return false end
+        local ok, lives = pcall(its_object_lives, weapon)
+        return ok and lives and true or false
+    end
 end
 rawset(_G, "__re7_weapon_component_usable", weapon_component_usable)
 
@@ -200,8 +216,20 @@ local function read_system_string(s)
     return nil
 end
 
+-- Ghost VR: a handful of names, asked for over and over; what each one is never changes, so it is worked out once.
+local work_out_item_id, work_out_weapon_type
+local KNOWN = { ids = {}, types = {} }
 local function normalize_item_id(id)
     if type(id) ~= "string" then return nil end
+    local kept = KNOWN.ids[id]
+    if kept == nil then
+        kept = work_out_item_id(id) or false
+        KNOWN.ids[id] = kept
+    end
+    return kept or nil
+end
+
+work_out_item_id = function(id)
     id = id:gsub("^%s+", ""):gsub("%s+$", "")
     if id == "" then return nil end
     -- Runtime: get_current_weapon_item_id often returns GO names (Handgun_G17), not ItemDataID.
@@ -225,6 +253,15 @@ end
 local function weapon_type_for_item_id(item_id)
     item_id = normalize_item_id(item_id)
     if not item_id then return nil end
+    local kept = KNOWN.types[item_id]
+    if kept == nil then
+        kept = work_out_weapon_type(item_id) or false
+        KNOWN.types[item_id] = kept
+    end
+    return kept or nil
+end
+
+work_out_weapon_type = function(item_id)
     -- Excluded ids before Axe/Knife pattern (DummyAxe contains "Axe").
     if HOLSTER_EXCLUDED_IDS[item_id] then return "UTIL" end
     local mapped = RE7_WEAPONS[item_id]
@@ -917,9 +954,34 @@ local function get_player_transform()
     return safe_call(re8vr.player, "get_Transform")
 end
 
+-- Ghost VR: what is on the player is the same for a whole frame of the game, but was looked up again for every holster and
+-- every question about the weapon in hand (over 20 full searches a frame, most of them for a gun the player hasn't got).
+-- One frame's answers are kept, for this player only (tests/refw/frame_test.lua).
+local FRAME = { n = 0, player = nil, at = -1, found = {}, joints = {}, transforms = nil }
+re.on_pre_application_entry("UpdateHID", function() FRAME.n = FRAME.n + 1 end)
+FRAME.fresh = function()
+    if FRAME.at ~= FRAME.n or FRAME.player ~= re8vr.player then
+        FRAME.at, FRAME.player = FRAME.n, re8vr.player
+        FRAME.found, FRAME.joints, FRAME.transforms = {}, {}, nil
+    end
+    return FRAME
+end
+
+local look_for_player_component
+
 local function find_player_component(type_name)
     local player = re8vr.player
     if not player or not managed_object_alive(player) then return nil, "no_player" end
+    local found = FRAME.fresh().found
+    local kept = found[type_name]
+    if not kept or (kept[1] and not managed_object_alive(kept[1])) then
+        kept = { look_for_player_component(player, type_name) }
+        found[type_name] = kept
+    end
+    return kept[1], kept[2]
+end
+
+look_for_player_component = function(player, type_name)
 
     local ok_gc, comp = pcall(function()
         return GameObject.get_component(player, type_name)
@@ -952,6 +1014,9 @@ local function refresh_components(force)
         return false
     end
     if not force and (now - COMPONENTS.last_scan) < 1.0 then
+        -- Ghost VR: asked over 15 times a frame; whether the five are still there is looked at once in it
+        if FRAME.components == FRAME.n then return COMPONENTS.weapon_change ~= nil end
+        FRAME.components = FRAME.n
         if COMPONENTS.weapon_change and not managed_object_alive(COMPONENTS.weapon_change) then
             COMPONENTS.weapon_change = nil
         end
@@ -1011,7 +1076,7 @@ local function get_active_weapon_object()
     local equip_manager = COMPONENTS.equip_manager
     if equip_manager then
         local em_w = safe_call(equip_manager, "get_equipWeaponRight")
-        if em_w and managed_object_alive(em_w) and weapon_component_usable(em_w) then
+        if em_w and weapon_component_usable(em_w) then -- (alive is the first thing that asks)
             if WeaponIDEnum and WeaponIDEnum.Hand ~= nil then
                 local wid = safe_call(em_w, "get_weaponID")
                 if wid ~= nil and wid == WeaponIDEnum.Hand then
@@ -5806,6 +5871,8 @@ HJ.get_left_hand_world_pose = function()
 end
 
 HJ.collect_transforms = function()
+    local frame = FRAME.fresh()
+    if frame.transforms then return frame.transforms end -- read only, everywhere
     refresh_components(true)
     local out = {}
     local seen = {}
@@ -5833,10 +5900,20 @@ HJ.collect_transforms = function()
             end
         end
     end
+    if #out > 0 then frame.transforms = out end
     return out
 end
 
 HJ.find_joint = function(names)
+    local key = table.concat(names or {}, "|")
+    local kept = FRAME.fresh().joints[key]
+    if kept then return kept[1], kept[2], kept[3] end
+    local j, name, src = HJ.look_for_joint(names)
+    if j then FRAME.fresh().joints[key] = { j, name, src } end
+    return j, name, src
+end
+
+HJ.look_for_joint = function(names)
     local transforms = HJ.collect_transforms()
     for _, entry in ipairs(transforms) do
         for _, name in ipairs(names or {}) do
@@ -6354,7 +6431,7 @@ HJ.probe_visual_for_slot = function(slot_key)
     end
     if (now - (holster_transforms._vis_t or 0)) > 0.15 then
         local data = nil
-        pcall(function() data = json.load_file(CFG_PATH) end)
+        pcall(function() data = (json.ps5_peek or json.load_file)(CFG_PATH) end) -- Ghost VR: only read, so shared
         holster_transforms._vis = (type(data) == "table") and data or {}
         holster_transforms._vis_t = now
     end

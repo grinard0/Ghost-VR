@@ -1295,27 +1295,37 @@ local function cast_ray(start_pos, end_pos, layer)
 	return ray_result
 end
 
+-- Ghost VR: two of these start in every frame. A new query was made and set up for each (0.2 ms); there is one per layer
+-- now, and only its ray changes. The next cast of a layer starts once its last one is finished, as before.
+local queries = {}
+
 local function cast_ray_async(ray_result, start_pos, end_pos, layer)
     if layer == nil then
         layer = CollisionLayer.Bullet
     end
 
     local via_physics_system = sdk.get_native_singleton("via.physics.System")
-	local ray_query = sdk.create_instance("via.physics.CastRayQuery")
+    local ray_query = queries[layer]
     local ray_result = ray_result or sdk.create_instance("via.physics.CastRayResult")
 
-    ray_query:call("setRay(via.vec3, via.vec3)", start_pos, end_pos)
-	ray_query:call("clearOptions")
-	ray_query:call("enableAllHits")
-	ray_query:call("enableNearSort")
-	--ray_query:call("enableFrontFacingTriangleHits")
-	--ray_query:call("disableBackFacingTriangleHits")
-    local filter_info = ray_query:call("get_FilterInfo")
-	filter_info:call("set_Group", 0)
-	filter_info:call("set_MaskBits", 0xFFFFFFFF & ~1) -- everything except the player.
+    if ray_query == nil then
+        ray_query = sdk.create_instance("via.physics.CastRayQuery")
+        ray_query:call("clearOptions")
+        ray_query:call("enableAllHits")
+        ray_query:call("enableNearSort")
+        --ray_query:call("enableFrontFacingTriangleHits")
+        --ray_query:call("disableBackFacingTriangleHits")
+        local filter_info = ray_query:call("get_FilterInfo")
+        filter_info:call("set_Group", 0)
+        filter_info:call("set_MaskBits", 0xFFFFFFFF & ~1) -- everything except the player.
 
-    filter_info:call("set_Layer", layer)
-    ray_query:call("set_FilterInfo", filter_info)
+        filter_info:call("set_Layer", layer)
+        ray_query:call("set_FilterInfo", filter_info)
+        ray_query:add_ref()
+        queries[layer] = ray_query
+    end
+
+    ray_query:call("setRay(via.vec3, via.vec3)", start_pos, end_pos)
     cast_ray_async_method:call(via_physics_system, ray_query, ray_result)
 
 	return ray_result

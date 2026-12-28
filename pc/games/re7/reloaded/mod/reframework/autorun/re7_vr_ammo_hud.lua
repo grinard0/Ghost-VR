@@ -134,15 +134,19 @@ local function log_info(msg)
     end
 end
 
-local function managed_alive(obj)
-    if obj == nil then return false end
-    local ok, alive = pcall(function()
-        if obj.get_address then
-            return obj:get_address() ~= 0
-        end
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local managed_alive
+do
+    local function there(obj)
+        local get = obj.get_address
+        if get then return get(obj) ~= 0 end
         return true
-    end)
-    return ok and alive == true
+    end
+    function managed_alive(obj)
+        if obj == nil then return false end
+        local ok, alive = pcall(there, obj)
+        return ok and alive == true
+    end
 end
 
 local function obj_addr(obj)
@@ -182,13 +186,15 @@ local function is_blocking_menu()
     return false
 end
 
-local function safe_call(obj, method, ...)
-    if not managed_alive(obj) then return nil end
-    local ok, res = pcall(function(...)
-        return obj:call(method, ...)
-    end, ...)
-    if ok then return res end
-    return nil
+local safe_call
+do
+    local function do_call(obj, method, ...) return obj:call(method, ...) end
+    function safe_call(obj, method, ...)
+        if not managed_alive(obj) then return nil end
+        local ok, res = pcall(do_call, obj, method, ...)
+        if ok then return res end
+        return nil
+    end
 end
 
 local function read_str(v)

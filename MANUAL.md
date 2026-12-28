@@ -495,7 +495,9 @@ install the game.
 
 > **Picture settings for RE Engine games.** REFramework games get TAA on and film grain, chromatic aberration and depth of field off. In the lenses, those flat-screen camera effects read as noise and blur. Everything else is what you set in the game's own menu: shadows, textures, ray tracing, FidelityFX.
 
-> **Picture size for RE Engine games.** They start at 2000x2040 per eye, which is what RE7 has the memory for. If a game runs out of memory anyway, the next start is smaller. For a sharper picture in a game that runs well, set **Picture size** on its page. If RE7 is slow, lower ray tracing, shadows and textures in its own menu first.
+> **Picture size for RE Engine games.** They start at 2000x2040 per eye, which is what RE7 has the memory for. If a game runs out of memory anyway, the next start is smaller. For a sharper picture in a game that runs well, set **Picture size** on its page. RE7 runs at 60 with its own graphics settings as they are. Ghost VR switches **Turbo** on for it once (**Frame rate** on its page), which it needs for that. The first time the game draws a new place it can dip for a few seconds. If it stays slow, lower ray tracing, shadows and textures in its own menu first.
+
+> **RE7's menus with the Sense controllers.** Cross picks and **Square on the left controller** goes back.
 
 ### Playing UEVR games
 
@@ -1682,7 +1684,7 @@ PC games run in **prospero-win**, a port of Wine to the PS5. Ghost VR builds on 
 | **A tile per game** | ShadowMount+ installs each PC game as its own app on Home. Every tile shares one shell, and since 0.9.10 one copy of Wine too, instead of 414 MB each |
 | **A Steam emulator** | Games start without the Steam client, which can't run beside a game here. Ghost VR also knows each game's Steam launch options for over 1,100 VR games |
 | **Fixes in Wine** | Like Google Earth VR's crash in Wine's internet code, and many in the shell: file limits, memory, sound on the TV, controller input |
-| **The newest prospero-win** | The runtime is built from the newest prospero-win and Playden's runtime kit (Playden's kit 0.28 since 1.0.5; Resident Evil games stay on an older one until REFramework runs on it, and Quest games on theirs until the new one is checked with them), with Wine, DXVK and vkd3d-proton from the kit. A newer one reaches your games by itself: the app downloads it in the background and moves each game over |
+| **The newest prospero-win** | The runtime is built from the newest prospero-win and Playden's runtime kit (Quest games stay on an older one until the new one is checked with them), with Wine, DXVK and vkd3d-proton from the kit. A newer one reaches your games by itself: the app downloads it in the background and moves each game over |
 
 ### PS5XR
 
@@ -1691,6 +1693,19 @@ SteamVR, see below) as it would on Windows, and PS5XR answers with PS VR2's own 
 controllers, frames and the TV mirror. A bridge carries OpenXR from the Windows side of Wine to the
 PS5 side.
 
+
+### Sixty frames, shown at 120
+
+Ghost VR runs PS VR2 at 120 Hz in every PC and Quest game. Hardly any of them can draw that many pictures on a PS5,
+so the goal is **60 a second**, each one shown twice. The second time it's turned to where your head is by then, so
+looking around stays at 120. Many of PS VR2's own games do it that way. A PC game that's fast enough can still go higher.
+
+A game that can't hold 60 is shown at a steady 40 instead of jumping between the two. **Performance view** on the
+game's page shows which one you're getting.
+
+The console gives a game its full graphics clock (2230 MHz) while it starts and takes it down to 1800 MHz once the game
+is in the headset. Ghost VR asks for the full one again, so a PC game has a fifth more to draw with. Your graphics
+settings and the picture size stay as you set them.
 
 ### SteamVR games: OpenComposite
 

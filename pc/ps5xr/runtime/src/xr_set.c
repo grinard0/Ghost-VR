@@ -127,10 +127,16 @@ void set_stop(void)
     S.early = false; /* (an instance that ended without a session) */
 }
 
+/* Before the output starts everything is as it comes. Never by way of S.f.v: xrCreateInstance has the player's settings
+ * in there already (set_early), and a game that reads its controllers before its picture starts wiped them for the
+ * whole run (RESIDENT EVIL 7's Turbo, 12-28). */
 const float *set_values(void)
 {
-    if (!S.started)
-        vrset_defaults(S.f.v);
+    static float plain[VRSET_N];
+    if (!S.started) {
+        vrset_defaults(plain);
+        return plain;
+    }
     return S.trying ? S.tried : S.f.v;
 }
 

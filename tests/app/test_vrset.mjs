@@ -128,6 +128,21 @@ const round = key => { let x = m.vrRow(key).def; const seen = [x]; for (let i = 
 expect('Cross goes through every choice and comes round', m.VRSET.every(r => round(r.key)));
 expect('L1 is R1 undone', m.VRSET.every(r => r.choices.every(([x]) => m.vrStep(r.key, m.vrStep(r.key, x, 1), -1) === x)));
 expect('a value of the player\'s own steps to the nearest choice', m.vrStep('sharpen', 0.6) === 0.5 && m.vrWords('sharpen', 0.6) === '0.6');
+{ // Resident Evil 7 gets Turbo once; off again by the player stays off; what else is set stays; no other game is touched
+  const at = t => `/data/ghostvr/games/${t}`, record = {key: 'steam:418370', exe: 're7.exe', files: [1]};
+  files.set(`${at('FAKE79005')}/game.json`, JSON.stringify(record));
+  files.set(`${at('FAKE79005')}/vr.ini`, 'sharpen = 0.5\n');
+  files.set(`${at('FAKE79006')}/game.json`, JSON.stringify({key: 'steam:883710'}));
+  const first = m.turboOnce('FAKE79005'), now = JSON.parse(files.get(`${at('FAKE79005')}/game.json`));
+  expect('RE7: Turbo on once, its other settings and its record as they were', first && files.get(`${at('FAKE79005')}/vr.ini`) === 'sharpen = 0.5\nturbo = 1\n' && same(now, {...record, turbo_once: 1}));
+  const re7 = {side: 2, dir: at('FAKE79005')};
+  m.setVrValues(re7, {...m.vrValues(re7), turbo: 0});
+  expect('turned off, it stays off', !m.turboOnce('FAKE79005') && files.get(`${at('FAKE79005')}/vr.ini`) === 'sharpen = 0.5\n');
+  files.set(`${at('FAKE79007')}/game.json`, JSON.stringify(record));
+  files.set(`${at('FAKE79007')}/vr.ini`, 'turbo = 1\n');
+  expect('on already: only noted', !m.turboOnce('FAKE79007') && files.get(`${at('FAKE79007')}/vr.ini`) === 'turbo = 1\n' && JSON.parse(files.get(`${at('FAKE79007')}/game.json`)).turbo_once === 1);
+  expect('another game, and a tile that is not finished: nothing', !m.turboOnce('FAKE79006') && !files.has(`${at('FAKE79006')}/vr.ini`) && !m.turboOnce('FAKE79099') && !files.has(`${at('FAKE79099')}/game.json`));
+}
 expect('the preview keeps them in memory', m.setVrValues(pc, {...m.vrDefaults(), sharpen: 1}, false).sharpen === 1 && m.vrValues(pc, false).sharpen === 1 && !files.has(`${pc.dir}/vr.ini`));
 console.log(failed ? `test_vrset: ${failed} FAILED` : 'test_vrset: all ok');
 process.exit(failed ? 1 : 0);

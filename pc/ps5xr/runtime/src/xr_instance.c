@@ -2,6 +2,8 @@
  * PS5XR - the loader's entry points, the instance, the system, paths, events,
  * time and the function table.
  */
+#include "xr_clock.h"
+#include "xr_gpustart.h"
 #include "xr_internal.h"
 #include "xr_frames.h"
 #include "xr_set.h"
@@ -569,6 +571,8 @@ static XrResult XRAPI_CALL x_DestroyInstance(XrInstance instance)
     last_gone = inst;
     render_probe_stop();
     debug_stop();
+    gpustart_stop();
+    clock_stop();
     set_stop();
     XRLOG("instance destroyed");
     if (host.shutdown_on_destroy) {
@@ -782,46 +786,25 @@ static void output_path(char *out, size_t n)
     snprintf(out, n, "%.*s/ps5xr-output.txt", slash ? (int)(slash - host_config_path) : 1, slash ? host_config_path : ".");
 }
 
-/* One line per app in ps5xr-output.txt: "name<TAB>scale" and, once refresh_learn has a verdict, "<TAB>hz". */
-static float output_read_both(const char *app, int *hz)
+/* One line per app in ps5xr-output.txt: "name<TAB>scale". Up to 1.4.17 a refresh could stand behind it: a game that
+ * didn't hold 120 went to 90 Hz at its next start. Every game runs at 120 now (refresh_mode): it is read past. */
+static float output_read(const char *app)
 {
     char path[300], line[512];
     output_path(path, sizeof path);
-    if (hz)
-        *hz = 0;
     FILE *f = fopen(path, "r");
     if (!f)
         return 0.0f;
     float scale = 0.0f;
-    int h = 0;
     const size_t len = strlen(app);
     while (fgets(line, sizeof line, f))
-        if (!strncmp(line, app, len) && line[len] == '\t' && sscanf(line + len + 1, "%f\t%d", &scale, &h) >= 1)
+        if (!strncmp(line, app, len) && line[len] == '\t' && sscanf(line + len + 1, "%f", &scale) == 1)
             break;
     fclose(f);
-    if (hz)
-        *hz = h == 90 || h == 120 ? h : 0;
     return scale;
 }
 
-static float output_read(const char *app) { return output_read_both(app, NULL); }
-
-int refresh_for(const char *app)
-{
-    int hz = 0;
-    output_read_both(app, &hz);
-    return hz;
-}
-
-static void output_write_both(const char *app, float scale, int hz);
 static void output_write(const char *app, float scale)
-{
-    int hz = 0;
-    output_read_both(app, &hz);
-    output_write_both(app, scale, hz);
-}
-
-static void output_write_both(const char *app, float scale, int hz)
 {
     char path[300], line[512], *keep = NULL;
     size_t keep_len = 0;
@@ -846,10 +829,7 @@ static void output_write_both(const char *app, float scale, int hz)
     if (f) {
         if (keep_len)
             fwrite(keep, 1, keep_len, f);
-        if (hz)
-            fprintf(f, "%s\t%.2f\t%d\n", app, (double)scale, hz);
-        else
-            fprintf(f, "%s\t%.2f\n", app, (double)scale);
+        fprintf(f, "%s\t%.2f\n", app, (double)scale);
         fclose(f);
     }
     free(keep);
@@ -910,47 +890,16 @@ void output_learn(const char *app, float scale, double app_ms, double comp_ms, d
           app, (double)next, (double)scale, app_ms, comp_ms, frame_ms, refresh_ms, now, best);
 }
 
-/* The headset's refresh for a game's next launch, from this one's means (out_cost's frames): its own time a frame
- * (the pacer's busy estimate and peak), how many of its frames were locked on two refreshes or more, and its GPU time
- * with ours at the next launch's output scale (ours goes with the scale's square). 0 = keep what it ran at.
- * At 120 Hz a game that can't make 8.3 ms is shown on two refreshes, 60 frames a second with Hmd2 filling the
- * others, and that judders as the player moves: I Am Cat (429, "screen stutters when moving"): "pace: locked (game
- * 9.8 ms a frame, peak 10.5)", GPU 7.7 ms + ours 4.0-7.6, locked on 2 for the whole run; at 1.0x output ours is
- * about 1.4 ms, and 90 Hz gives it 11.1 ms a frame, every frame its own. So: locked most of a 120 Hz launch, and
- * both its frame (mean + 0.3 ms within 95% of a 90 Hz refresh, peak within one) and the GPU work (within 95%)
- * fit 90 Hz -> 90. At 90 Hz, a game that fits 120 (peak + 0.3 ms and the GPU work within 95% of 8.3 ms) goes back,
- * and one that was locked at 90 anyway (45 frames a second) goes back to 120's 60. */
-int refresh_next(float hz, double busy_ms, double peak_ms, double locked, double app_gpu_ms, double comp_gpu_ms,
-                 float scale, float next_scale)
+/* How the headset runs, from ps5xr.ini's or the tile's refresh (PW_PS5XR_REFRESH). Always its 120 Hz mode: a game that
+ * can't fill every refresh is shown on each second one, 60 frames a second, and Hmd2 reprojects the rest, as Resident
+ * Evil Village and Gran Turismo 7 do it (user, 12-28: every VR game at 120, reprojected). "120" lets a game go faster
+ * than 60 where it can. Anything less, a Quest game's 72 and 90 too, is told 60 and paced on it. 90 Hz is for tests. */
+int refresh_mode(const char *asked)
 {
-    if (busy_ms <= 0.0 || scale <= 0.0f)
-        return 0;
-    const double r = (double)next_scale / (double)scale, gpu = app_gpu_ms + comp_gpu_ms * r * r;
-    const double p120 = 1001.0 / 120.0, p90 = 1001.0 / 90.0;
-    const int fits120 = peak_ms + 0.3 <= 0.95 * p120 && gpu <= 0.95 * p120;
-    if (hz > 100.0f) {
-        /* one that fits 120 at the next output scale (The Lab stepping down from 1.7x) stays */
-        if (locked < 0.5 || fits120)
-            return 0;
-        return busy_ms + 0.3 <= 0.95 * p90 && peak_ms <= p90 && gpu <= 0.95 * p90 ? 90 : 0;
-    }
-    if (locked >= 0.5)
-        return 120;
-    return fits120 ? 120 : 0;
-}
-
-void refresh_learn(const char *app, float hz, double busy_ms, double peak_ms, double locked, double app_gpu_ms,
-                   double comp_gpu_ms, float scale, float next_scale)
-{
-    const int next = refresh_next(hz, busy_ms, peak_ms, locked, app_gpu_ms, comp_gpu_ms, scale, next_scale);
-    int had = 0;
-    const float stored = output_read_both(app, &had);
-    if (next && next != had)
-        output_write_both(app, stored > 0.0f ? stored : next_scale, next);
-    XRLOG("refresh for \"%s\": %s (this one %.0f Hz: game %.1f ms a frame, peak %.1f, %.0f%% locked on 2+ refreshes; "
-          "GPU %.1f + ours %.1f ms at %.2fx, %.2fx next)", app,
-          next == 90 ? "90 Hz next launch" : next == 120 ? "120 Hz next launch" : "as it is", (double)hz, busy_ms,
-          peak_ms, locked * 100.0, app_gpu_ms, comp_gpu_ms, (double)scale, (double)next_scale);
+    const int hz = asked && *asked ? atoi(asked) : 120;
+    if (hz == 90 && cfg_float("test_90hz", 0.0f) != 0.0f)
+        return PSVR2_MODE_90;
+    return hz == 120 && strcmp(asked ? asked : "", "120half") ? PSVR2_MODE_120 : PSVR2_MODE_120_HALF;
 }
 
 /* -- render size ---------------------------------------------------------------- */

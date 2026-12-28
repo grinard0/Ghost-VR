@@ -50,13 +50,14 @@ const re7nightly = makeEntry({k: 'steam:418370', n: 'Resident Evil 7 Biohazard',
   {dir: '/mnt/usb1/RE7', exe: 're7.exe', method: 'refw', tile: 'FAKE79000', version: 'nightly-01143'});
 expect('RE7 on the nightly keeps its add-on', has(entryIni(re7nightly), 'kit = re7-reloaded'));
 expect('REFramework: movies override (class)', ini7.includes('mfreadwrite=n'));
+const newest = 'kit020'; // the stand-in for runtimes.json above
 // Requiem has no per-game data: everything it needs comes from the class
 const re9 = entryIni(entry({k: 'steam:3764200', n: 'Resident Evil Requiem', i: {steam: 3764200}}, 'refw', 're9.exe'));
-expect('Requiem: class only', re9.includes('dinput8=n,b;mfreadwrite=n') && has(re9, 'runtime = pw020') &&
+expect('Requiem: class only', re9.includes('dinput8=n,b;mfreadwrite=n') && has(re9, `runtime = ${newest}`) &&
   has(re9, 're2_fw_config.txt VR_ForceAntiAliasing=false') && has(re9, 'profile = fake79003'));
 expect('Requiem: the size cap comes from the class too', has(re9, 'PW_PS5XR_RENDER_CAP=1'));
 expect('RE7 DLC prefix', has(ini7, 'dlc_prefix = re_dlc_stm_'));
-expect('REFramework stays on pw020 (kit020: TLS on the driver thread)', has(ini7, 'runtime = pw020'));
+expect('REFramework games are on the newest runtime (12-28)', has(ini7, `runtime = ${newest}`));
 
 const hla = entry({k: 'steam:546560', n: 'Half-Life: Alyx', i: {steam: 546560}}, 'openvr', 'game/bin/win64/hlvr.exe');
 const iniH = entryIni(hla);

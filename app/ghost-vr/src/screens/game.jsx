@@ -32,7 +32,7 @@ import {familyOf, gameByKey, isConsoleGame, statusOf} from '../catalog/index.js'
 import {TYPES, WHY, typeOf} from '../theme.js';
 import {installInfo, installedVersion, usesEac} from '../data/console.js';
 import {uevrPack, uevrSetupBehind, uevrSetupLines} from '../data/uevr.js';
-import {enqueue, cancel, getJobs, subscribeJobs} from '../data/jobs.js';
+import {enqueue, cancel, failedTry, getJobs, subscribeJobs} from '../data/jobs.js';
 import {helperProgram} from '../data/detect.js';
 import {isFavourite, note, prefs, setPref, toggleFavourite, isSwapped, toggleSwapped, sentReports, rememberReport, forgetReport} from '../data/state.js';
 import {handsOn, setHands, staleLine, writeGameProfiles} from '../data/tgovr.js';
@@ -647,7 +647,7 @@ export function GameScreen({params, hide, covered}) {
   useEffect(() => { note(`game page ${params.key}`); }, [params.key]);
 
   const job = jobs.find(j => j.key === game?.k && (j.state === 'queued' || j.state === 'running')) || null;
-  const failed = jobs.filter(j => j.key === game?.k && j.state === 'failed').pop() || null;
+  const failed = failedTry(game?.k, jobs);
   // How its last run ended, when that wasn't a normal quit (the tile itself only shows CE-108255-1).
   const ended = useMemo(() => (game && game.t !== 'psvr' && !job ? (() => { try { return lastRun(game); } catch { return null; } })() : null), [game, job]);
 

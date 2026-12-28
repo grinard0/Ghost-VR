@@ -495,13 +495,16 @@ pcall(function() drop_physics = require("re7_vr_drop_physics") end)
 local grab_poser = nil
 pcall(function() grab_poser = require("re7_vr_hand_poser") end)
 
-local function grab_safe_call(obj, method, ...)
-    if not obj then return nil end
-    local ok, val = pcall(function(...)
-        return obj:call(method, ...)
-    end, ...)
-    if ok then return val end
-    return nil
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local grab_safe_call
+do
+    local function do_call(obj, method, ...) return obj:call(method, ...) end
+    function grab_safe_call(obj, method, ...)
+        if not obj then return nil end
+        local ok, val = pcall(do_call, obj, method, ...)
+        if ok then return val end
+        return nil
+    end
 end
 
 local function grab_get_player_tf_for_poser()
@@ -575,13 +578,16 @@ end
 -- Shared helpers
 ------------------------------------------------------------
 
-local function safe_call(obj, method_name, ...)
-    if not obj then return nil end
-    local ok, a, b, c = pcall(function(...)
-        return obj:call(method_name, ...)
-    end, ...)
-    if not ok then return nil end
-    return a, b, c
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local safe_call
+do
+    local function do_call(obj, method_name, ...) return obj:call(method_name, ...) end
+    function safe_call(obj, method_name, ...)
+        if not obj then return nil end
+        local ok, a, b, c = pcall(do_call, obj, method_name, ...)
+        if not ok then return nil end
+        return a, b, c
+    end
 end
 
 local function is_vec3(v)
@@ -661,17 +667,23 @@ local function get_vrmod()
     return rawget(_G, "vrmod")
 end
 
-local function managed_alive(obj)
-    if not obj then return false end
-    local ok, valid = pcall(function()
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local managed_alive
+do
+    local function valid_of(obj)
         if obj.get_Valid then return obj:get_Valid() end
         if obj.call then return obj:call("get_Valid") end
         return true
-    end)
-    if ok and valid == false then return false end
-    local ok2, addr = pcall(function() return obj:get_address() end)
-    if ok2 and (addr == nil or addr == 0) then return false end
-    return true
+    end
+    local function address_of(obj) return obj:get_address() end
+    function managed_alive(obj)
+        if not obj then return false end
+        local ok, valid = pcall(valid_of, obj)
+        if ok and valid == false then return false end
+        local ok2, addr = pcall(address_of, obj)
+        if ok2 and (addr == nil or addr == 0) then return false end
+        return true
+    end
 end
 
 local function ctrl_idx(side)
@@ -1213,13 +1225,19 @@ local body_hand_cache = {
     right = { joint = nil, name = "", last_t = 0.0 },
 }
 
-local function joint_alive_grab(j)
-    if not j then return false end
-    local ok = false
-    pcall(function()
-        if j.get_address then ok = (j:get_address() or 0) ~= 0 else ok = true end
-    end)
-    return ok
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local joint_alive_grab
+do
+    local function there(j)
+        local get = j.get_address
+        if get then return (get(j) or 0) ~= 0 end
+        return true
+    end
+    function joint_alive_grab(j)
+        if not j then return false end
+        local ok, is = pcall(there, j)
+        return ok and is
+    end
 end
 
 local function find_joint_by_names_on_tf(tf, names)

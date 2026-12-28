@@ -645,16 +645,24 @@ local function read_wwise_trigger_id(args)
     return id & 0xFFFFFFFF
 end
 
-local function managed_alive(obj)
-    if not obj then return false end
-    if sdk.is_valid_obj then
-        local okv, valid = pcall(function() return sdk.is_valid_obj(obj) end)
-        if okv and valid == false then return false end
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local managed_alive
+do
+    local function there(obj)
+        local addr = obj:get_address()
+        if addr == nil or addr == 0 then return false end
+        return obj:get_type_definition() ~= nil
     end
-    local ok, addr = pcall(function() return obj:get_address() end)
-    if not ok or addr == nil or addr == 0 then return false end
-    local ok2, td = pcall(function() return obj:get_type_definition() end)
-    return ok2 and td ~= nil
+    local function valid_and_there(obj)
+        if sdk.is_valid_obj and sdk.is_valid_obj(obj) == false then return false end
+        return there(obj)
+    end
+    function managed_alive(obj)
+        if not obj then return false end
+        local ok, alive = pcall(valid_and_there, obj)
+        if not ok then ok, alive = pcall(there, obj) end -- is_valid_obj itself failed: the rest decides
+        return ok and alive
+    end
 end
 
 local function read_system_string(s)
@@ -709,10 +717,23 @@ local function mr_in_gameplay()
     return true
 end
 
+-- Ghost VR: kept for one frame of the game and this player: three parts of the player were searched for a gun again at
+-- every question about it (tests/refw/frame_test.lua).
+MR.frame_n = 0
+re.on_pre_application_entry("UpdateHID", function() MR.frame_n = MR.frame_n + 1 end)
+
 local function find_player_component(type_name)
     local player = get_player_go()
     if not player then return nil end
-    local comp = nil
+    local kept = MR.frame_parts
+    if not kept or kept.at ~= MR.frame_n or kept.player ~= player then
+        kept = { at = MR.frame_n, player = player }
+        MR.frame_parts = kept
+    end
+    local comp = kept[type_name]
+    if comp == false then return nil end
+    if comp ~= nil and managed_alive(comp) then return comp end
+    comp = nil
     pcall(function()
         local td = sdk.find_type_definition(type_name)
         if not td then return end
@@ -720,7 +741,11 @@ local function find_player_component(type_name)
         if not rt then return end
         comp = player:call("getComponent(System.Type)", rt)
     end)
-    if managed_alive(comp) then return comp end
+    if managed_alive(comp) then
+        kept[type_name] = comp
+        return comp
+    end
+    kept[type_name] = false
     return nil
 end
 

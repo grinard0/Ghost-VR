@@ -57,6 +57,12 @@ export const subscribeJobs = listener => { listeners.add(listener); return () =>
 export const jobFor = key => jobs.find(job => job.key === key && job.state !== 'done' && job.state !== 'failed') || null;
 
 const live = job => job.state === 'queued' || job.state === 'running';
+/** The game's last try, when it stopped: null once a later one went through (the page kept "Last try stopped" after RESIDENT
+ * EVIL 7 had been added at the second try, 12-28). */
+export const failedTry = (key, list = jobs) => {
+  const last = list.filter(job => job.key === key && !live(job)).at(-1);
+  return last?.state === 'failed' ? last : null;
+};
 const forMod = job => job.source.startsWith('nexusmod');
 /** A Nexus mod's job: the waiting or running one, else the last that ended, or null. */
 export const modJob = (key, id, list = jobs) => {

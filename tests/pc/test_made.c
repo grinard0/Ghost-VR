@@ -4,7 +4,7 @@
  *   test_made files <w> <h>    for judging recordings: reads lines "olderL newerL olderR newerR m t outL outR" (raw RGBA8
  *                              pictures of w/2 x h/2, one an eye) from stdin and writes what it makes; prints the GPU time
  *   test_made scenes <w> <h> [tenbit]   made pictures against the exact answer; a cut is seen
- *   test_made live <dir> <hz> [turbo|turns]  a whole session with a game of its own, every refresh looked at; dir: its vr.ini's
+ *   test_made live <dir> <hz> [turbo|turns|heldup]  a whole session with a game of its own, every refresh looked at; dir: its vr.ini's
  *   test_made bench <w> <h>    the GPU's time for a pair, the older picture already taken in (as while playing)
  *   test_made short <dir> -     Frame generation 2x on a console without room for its buffers (707): the log says which
  *                              memory was short, the performance view says "off: memory", the game plays on without them
@@ -628,12 +628,13 @@ static void live_turns(const char *dir, double H)
 
 static int live(const char *dir, const char *hz, const char *what)
 {
-    const bool turbo_run = !strcmp(what, "turbo"), turns_run = !strcmp(what, "turns");
+    const bool held_run = !strcmp(what, "heldup"), turbo_run = !strcmp(what, "turbo"), turns_run = !strcmp(what, "turns");
     setvbuf(stdout, NULL, _IOLBF, 0);
     setenv("PW_PS5XR_VR_DIR", dir, 1);
     setenv("PW_PS5XR_REFRESH", hz, 1);
+    setenv("PW_PS5XR_TEST_90HZ", "1", 1); /* no player's headset runs at 90 any more (refresh_mode) */
     setenv("PW_PS5XR_WARP", "0", 1);
-    settings(dir, turns_run ? "eyes = 1\n" : turbo_run ? "turbo = 1\nframes = 2\n" : "frames = 1\n"); /* what has to be there from the start on */
+    settings(dir, turns_run ? "eyes = 1\n" : held_run ? "turbo = 1\n" : turbo_run ? "turbo = 1\nframes = 2\n" : "frames = 1\n"); /* what has to be there from the start on */
     g_null.paced = 1;
     exact_timers();
     vk_init();
@@ -692,10 +693,32 @@ static int live(const char *dir, const char *hz, const char *what)
                change_c[i].name, p.real, p.off * 1000, p.worst * 100, p.lead / P);
         CHECK(good, "%s: %.0f a second, %.2f thousandths off, %.1f refreshes ahead", change_c[i].name, p.real, p.off * 1000, p.lead / P);
     }
+    /* The headset's thread held up once (a loading screen takes every core). Hmd2 then puts its times further apart, and the
+     * thread waited for each of them to come near: from then on 6 refreshes a picture, two of the game's three shown and a
+     * head pose 60 ms old, for the rest of the run (RESIDENT EVIL 7, 12-28: 40 frames a second, 20 shown). */
+    if (held_run) {
+        settings(dir, "turbo = 1\n");
+        g_null.spaced = 1;
+        load_us = 0.3 * P, load_first = false;
+        for (int late = 0; late < 2; late++) {
+            played p;
+            bool good = false;
+            for (int tries = 0; tries < 4 && !good; tries++) {
+                play(&sc, 1.5, 0.1, (unsigned)(2.2 * P));
+                g_null.stall_us = late ? 60000 : 0;
+                p = play(&sc, 0.8, 1, (unsigned)(2.2 * P));
+                good = p.real > H / 3 * 0.93 && fabs(p.real + p.again - H) < H * 0.05 && p.lead < 6 * P;
+            }
+            printf("  %-28s real %.0f, again %.0f a second; a frame starts %.1f refreshes ahead\n",
+                   late ? "3 refreshes, held up once" : "3 refreshes a frame", p.real, p.again, p.lead / P);
+            CHECK(good, "held up %d times: %.0f of the game's and %.0f again a second, %.1f refreshes ahead", late, p.real, p.again, p.lead / P);
+        }
+        g_null.spaced = 0;
+    }
     const kase *c = turbo_run ? turbo_c : made_c;
     if (turns_run)
         live_turns(dir, H);
-    const size_t count = turns_run ? 0 : turbo_run ? sizeof turbo_c / sizeof *turbo_c : H > 100 ? sizeof made_c / sizeof *made_c : 2;
+    const size_t count = turns_run || held_run ? 0 : turbo_run ? sizeof turbo_c / sizeof *turbo_c : H > 100 ? sizeof made_c / sizeof *made_c : 2;
     for (size_t i = 0; i < count; i++) {
         const bool off = !strstr(c[i].set, "frames = ") || strstr(c[i].set, "frames = 0");
         load_us = c[i].gpu * P, load_first = c[i].first;
@@ -720,7 +743,7 @@ static int live(const char *dir, const char *hz, const char *what)
     load_us = 0, load_first = false;
     frames_count a, b;
     frames_counts(&b);
-    if (!turns_run) { /* a turn in steps: nothing is made across it */
+    if (!turns_run && !held_run) { /* a turn in steps: nothing is made across it */
         settings(dir, "frames = 2\n");
         play(&sc, 1.5, 0.2, (unsigned)(1.1 * P));
         frames_counts(&a);

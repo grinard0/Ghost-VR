@@ -46,7 +46,7 @@ Steam online downloads Valve's Steam client from Valve on the player's console (
 | Letters of the menu in the headset, made from [Inter](https://github.com/rsms/inter), Copyright 2016 The Inter Project Authors | `core/vrmenu_font.h` | OFL-1.1 |
 | DRIVECLUB's cameras, seat, horizon lock, trigger rules and tyre forces, after the VR mode of [DriveClub Recomp](https://github.com/OverkillLabs3/driveclub-recomp) by OverkillLabs3 and contributors (VR: igorexa225), commit 68ed163, with the community's patches for the game in it (kalaposfos, Kravickas, HeyOkay, illusion and others) | `ps4/agent/dc128*`, `ps4/payload/driveclub.c` | GPL-2.0-or-later |
 | A racing wheel's forces over USB (`wheel_usb.c`), after `wheel_usb.inc` of [VIVR](https://github.com/thenayr/vivr) by thenayr, commit 7c79aeb | `ps4/payload/` | GPL-3.0-or-later |
-| The higher clocks of PS4 games (`core/clocks.h`, `clocks.c`) and what DRIVECLUB needs as on a PS4 Pro, after [NeoEnabler](https://github.com/gasb07/NeoEnabler) v0.8.0 by gasb07 and TheaCriminal, changed 2026-12-28 | `core/`, `ps4/payload/`, `ps4/agent/` | GPL-3.0-only |
+| The higher clocks of PS4 games (`core/clocks.h`, `clocks.c`), the graphics clock of PC games (`xr_clock.c`) and what DRIVECLUB needs as on a PS4 Pro, after [NeoEnabler](https://github.com/gasb07/NeoEnabler) v0.8.0 by gasb07 and TheaCriminal, changed 2026-12-28 | `core/`, `ps4/payload/`, `ps4/agent/`, `pc/ps5xr/runtime/src/` | GPL-3.0-only |
 | SQLite 3.46.1 | `ps4/payload/sqlite/` | public domain |
 
 No Sony software is included. The PS VR2 libraries and the reprojection shader are built on your
@@ -78,12 +78,12 @@ and the rest of what the kit ships).
 | wineopenxr (this repo, `pc/wineopenxr/`), after Proton's design; `include/dxvk-interop.h` and `include/vkd3d-proton-interop.h` copied from [Proton](https://github.com/ValveSoftware/Proton) commit e91ca2b | GPL-3.0-or-later; LGPL-2.1-or-later (the two headers) |
 | Picture settings, eye smoothing, sensors and the menu's letters in `wineopenxr.prx`: the same pieces as in TGOVR above (CAS, FSR 1's EASU, FXAA 3.11, `core/gaze.h`, `core/vrmenu_font.h`) | MIT; FXAA's own notice; GPL-3.0; OFL-1.1 |
 | `amd_fidelityfx_upscaler_dx12.dll`, Ghost VR's own upscaler under the name games load (this repo, `pc/upscale/`, in `data/kit/upscale.zip`), with the interface headers of AMD's [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) in `pc/upscale/ffx/`, Copyright (C) 2026 Advanced Micro Devices, Inc. | GPL-3.0-or-later; MIT (the headers) |
-| Wine modules rebuilt with Ghost VR's patches (`wineserver.prx`, `ntdll.dll`, `winebus.prx`, `wineps5.prx`; in `data/kit/runtime-fix.zip`): prospero-win d9c00be's own Wine 490f6d5 build plus the patches in `pc/wineserver/`, `pc/wine-kit/`, `pc/winebus/` and `pc/wineps5/` | LGPL-2.1-or-later |
+| Wine modules rebuilt with Ghost VR's patches (`wineserver.prx`, `ntdll.prx`, `ntdll.dll`, `winebus.prx`, `wineps5.prx`; in `data/kit/runtime-fix.zip`): prospero-win d9c00be's own Wine 490f6d5 build plus the patches in `pc/wineserver/`, `pc/wine-kit/`, `pc/winebus/` and `pc/wineps5/`. `ntdll.prx` and `wineserver.prx` for kit 0.48 are built by `pc/ntdll/build.sh` | LGPL-2.1-or-later |
 | `winedmo.dll` (this repo, `pc/winedmo/`, in `data/kit/runtime-fix.zip`): Wine 490f6d5's `dlls/winedmo` with Ghost VR's changes (it decodes as it demuxes), statically linked with [FFmpeg](https://ffmpeg.org) 7.1.1 built without its GPL parts (`pc/winedmo/ffmpeg-configure.sh`) | LGPL-2.1-or-later |
 | `mfsrcsnk.dll`, `mfmp4srcsnk.dll`, `mfasfsrcsnk.dll` (this repo, `pc/winedmo/srcsnk/`, in `data/kit/runtime-fix.zip`): Wine 490f6d5's `dlls/mfsrcsnk`, `dlls/mfmp4srcsnk` and `dlls/mfasfsrcsnk` with one change of Ghost VR's (a read names the stream that waits) | LGPL-2.1-or-later |
 | OpenXR loader 1.1.65 (The Khronos Group), `openxr_loader.dll` | Apache-2.0 |
 | OpenXR headers (The Khronos Group), `pc/ps5xr/third_party/openxr/include` | Apache-2.0 |
-| RE7 VR Reloaded 1.0.3 (`pc/games/re7/reloaded`), the Resident Evil 7 add-on, carried as in RE7-PSVR2 | as its author released it, no licence stated |
+| RE7 VR Reloaded 1.0.3 (`pc/games/re7/reloaded`), the Resident Evil 7 add-on, with its scripts changed by Ghost VR to cost the game less time | as its author released it, no licence stated |
 
 AI upscaling downloads the rest on the player's console, from their makers' own releases, and Ghost VR ships none of it:
 [OptiScaler](https://github.com/optiscaler/OptiScaler) 0.9.5 (GPL-3.0), with AMD's FSR 3.1 in its package, and

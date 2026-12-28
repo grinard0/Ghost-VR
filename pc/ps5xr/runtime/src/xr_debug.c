@@ -23,6 +23,10 @@
  *   mode 90|120|60                headset refresh (60 = 120 Hz with half-rate frames)
  *   quit                          end the session the way the system would
  */
+#include "xr_frames.h"
+#include "xr_clock.h"
+#include "xr_gpustart.h"
+#include "xr_prof.h"
 #include "xr_internal.h"
 #include "standin.h" /* core/ */
 
@@ -376,6 +380,47 @@ static void handle(int fd, char *line)
         } else {
             sendf(fd, argc >= 3 ? "ERR stand-in off\n" : "ERR head <yaw> <pitch> [roll] [ms] | head off\n");
         }
+    } else if (!strcmp(c, "gpustart")) { /* gpustart [0..4]: xr_gpustart.h's modes, and what it counted */
+        gpustart_count n;
+        if (argc >= 2)
+            gpustart_mode(atoi(argv[1]));
+        gpustart_counts(&n);
+        sendf(fd, "ok mode %d asked %llu made %llu in %.1f ms worst %.1f ms, after xrEndFrame %.1f ms\n", n.mode, (unsigned long long)n.asked,
+              (unsigned long long)n.made, n.in_us / 1000.0, n.worst_us / 1000.0, frames_cost_us() / 1000.0);
+    } else if (!strcmp(c, "clock")) { /* clock [0|1]: the graphics' clock asked for (xr_clock.h) */
+        clock_state k;
+        if (argc > 1)
+            clock_set(atoi(argv[1]) != 0);
+        clock_get(&k);
+        sendf(fd, "ok %s graphics %u MHz (were %u) slowest core %u, asked again %u\n", k.on ? "on" : "off", k.gpu, k.was, k.core, k.again);
+    } else if (!strcmp(c, "pace")) { /* pace [auto|<fps>]: the last frames' cost, what would be late at each lock; holds one */
+        pthread_mutex_lock(&dlock);
+        ps5xr_session *s = g_sess;
+        if (!s) {
+            pthread_mutex_unlock(&dlock);
+            sendf(fd, "ERR no session\n");
+            return;
+        }
+        if (argc > 1)
+            s->lock_fps = !strcmp(argv[1], "auto") ? -1.0f : (float)atof(argv[1]);
+        const double P = s->refresh_us > 0.0 ? s->refresh_us : 8341.7;
+        const uint32_t n = s->busy_n, have = n < CADENCE_FRAMES ? n : CADENCE_FRAMES;
+        sendf(fd, "ok lock %d late %u miss %.2f gpu %.1f ms; of %u late at 2: %u at 3: %u, fits %d\nus", s->lock_n, s->lock_late,
+              s->lock_miss, frames_cost_us() / 1000.0, have, cadence_late(s->busy_last, n, P, 2), cadence_late(s->busy_last, n, P, 3),
+              cadence_fit(s->busy_last, n, frames_cost_us() * 1.1, P, 4));
+        for (uint32_t i = 0; i < have; i++)
+            sendf(fd, " %.0f", (double)s->busy_last[(n - have + i) % CADENCE_FRAMES]);
+        sendf(fd, "\n");
+        pthread_mutex_unlock(&dlock);
+    } else if (!strcmp(c, "prof")) { /* prof <wait|end> <hz> <ms>: "OK <samples> <bytes each>\n", then the samples */
+        size_t n = 0;
+        const char *why = "";
+        prof_sample *at = prof_run(argc > 1 && !strcmp(argv[1], "end") ? PROF_END : PROF_WAIT, argc > 2 ? (unsigned)atoi(argv[2]) : 500,
+                                   argc > 3 ? (unsigned)atoi(argv[3]) : 4000, &n, &why);
+        if (!at) { sendf(fd, "ERR %s\n", why); return; }
+        sendf(fd, "OK %zu %zu\n", n, sizeof *at);
+        send_all(fd, at, n * sizeof *at);
+        free(at);
     } else if (!strcmp(c, "quit")) {
         psvr2_request_exit();
         sendf(fd, "ok\n");

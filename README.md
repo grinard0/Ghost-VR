@@ -200,7 +200,7 @@ built for the PS5 with the patches in `remote/patches/wivrn-client/`. Its video 
 
 DRIVECLUB's VR follows the VR mode of [DriveClub Recomp](https://github.com/OverkillLabs3/driveclub-recomp) by OverkillLabs3 and its
 contributors (GPL-2.0-or-later). A wheel's forces over USB come from [VIVR](https://github.com/thenayr/vivr) by thenayr (GPL-3.0),
-and the higher clocks of PS4 games from [NeoEnabler](https://github.com/gasb07/NeoEnabler) by gasb07 (GPL-3.0).
+and the higher clocks of PS4 and PC games from [NeoEnabler](https://github.com/gasb07/NeoEnabler) by gasb07 (GPL-3.0).
 
 Eye tracking inside PS4 games, the smoothing that follows your eyes and the way Unreal's PS VR games get to 90 and 120
 follow [SummerLessonVR2](https://github.com/mtp-24/SummerLessonVR2) by mtp (GPL-3.0). Sharpening and upscaling are AMD's FidelityFX

@@ -33,6 +33,9 @@ typedef struct {
     uint32_t pad;        /* the DualSense psvr2_pad reports: its buttons; pad_on = it is there */
     int pad_on;
     int paced;           /* psvr2_begin_frame keeps the mode's beat, as psvr2.c's does: a frame a refresh, its display 14 ms on */
+    int spaced;          /* paced, and the display time told goes by how long the frame before took to come, as Hmd2's own
+                          * does (RESIDENT EVIL 7, 12-28: 15.5 ms ahead with a frame every 8.3 ms, 61 with one every 50) */
+    unsigned stall_us;   /* the next psvr2_begin_frame is held up this long, once */
     void (*shown)(int buf, uint64_t display_us, int again); /* each refresh's picture (paced) */
 } null_hmd;
 

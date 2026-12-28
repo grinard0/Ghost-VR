@@ -50,3 +50,53 @@ re.on_frame(function()
     end
     logged = true
 end)
+
+-- RESIDENT EVIL 7 asks for a server at its start ("Connecting to the network. Please wait") and sends Capcom's RE.NET its
+-- results when a chapter's data loads. Ghost VR plays offline, so both failed, and the second one's "Network connection
+-- has been lost" stood in the middle of the picture, where no Sense button closes it (Discord 12-27, seen on the
+-- console 12-28). The game never asks now, no web request of its goes out, and the engine keeps its message to itself.
+-- This game only: others have online play, and their messages are for the player.
+if reframework:get_game_name() ~= "re7" then return end
+local blocked, silent = {}, nil
+
+local function never(type_name, names, result)
+    local t = sdk.find_type_definition(type_name)
+    if t == nil then return end
+    for _, method in ipairs(t:get_methods()) do
+        local name = method:get_name()
+        if names[name] then
+            sdk.hook(method, function()
+                if not blocked[name] then log.info("[ps5vr] offline: " .. type_name .. "." .. name .. " left out") end
+                blocked[name] = (blocked[name] or 0) + 1
+                return sdk.PreHookResult.SKIP_ORIGINAL
+            end, function(ret)
+                if result ~= nil then return sdk.to_ptr(result) end
+                return ret
+            end)
+        end
+    end
+end
+never("app.GameManager", { requestReNetSendResult = true, requestReNetGetNowOnSale = true, CH8requestReNetSendResult = true })
+never("via.network.HttpClient", { request = true }, 0)
+
+local core = sdk.find_type_definition("via.network.Core")
+local get_silent = core and core:get_method("get_DisuseShowError")
+local set_silent = core and core:get_method("set_DisuseShowError")
+local function hush() -- the engine starts its network after the scripts, and that puts the message back on
+    if get_silent == nil or set_silent == nil then return end
+    pcall(function()
+        if not get_silent:call(nil) then
+            set_silent:call(nil, true)
+            if not silent then log.info("[ps5vr] offline: no network messages") end
+            silent = true
+        end
+    end)
+end
+hush()
+local next_hush = 0
+re.on_frame(function()
+    local now = os.clock()
+    if now < next_hush then return end
+    next_hush = now + 0.5
+    hush()
+end)

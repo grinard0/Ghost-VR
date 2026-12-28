@@ -15,7 +15,7 @@ import {coverOf, loadHero} from '../art.js';
 import {typeOf} from '../theme.js';
 import {DATA_DIR, note, prefs} from './state.js';
 import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, VENTURE, VENTURE_EXE,
-  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, REFW_CAP} from './entry.js';
+  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, OLD_QUEST_RATE, REFW_CAP} from './entry.js';
 import {tool} from './engine.js';
 import {extendedGame, helperProgram, scanFolder} from './detect.js';
 import {gameBySteam, gameByKey} from '../catalog/index.js';
@@ -27,7 +27,7 @@ import {handOffset, handTurn, withHandOffset, withHandTurn} from './handangle.js
 import {pictureWidth, withPictureWidth} from './picturewidth.js';
 import {refreshTextures, withPlayersTextures} from './textures.js';
 import {upscalingOf} from './upscalerstate.js';
-import {eyesInTurns} from './vrset.js';
+import {eyesInTurns, turboOnce} from './vrset.js';
 import {devicesIn} from './unityvr.js';
 import {syncEyes} from './eyes.js';
 import {syncFirstPerson} from './firstperson.js';
@@ -263,6 +263,20 @@ export function openRuntimes() {
   return done;
 }
 
+/** The mods' downloads (install.js), writable for the app again when they aren't: Ghost VR ran as another user before a
+ * firmware update, or an older one made the folder 0755, and only a payload may open another user's folder. RESIDENT EVIL 7
+ * on 14.23 (12-28): "fs.mkdir /data/ghostvr/mods/REFramework-nightly/...: Permission denied", and no mod could be added. */
+export async function openMods() {
+  const mods = `${DATA_DIR}/mods`;
+  const shut = path => { const mode = FileSystem.stat(path)?.mode; return mode !== undefined && (mode & 0o777) !== 0o777; };
+  if (!FileSystem.exists(mods)) return 0;
+  const inside = names(mods).map(name => `${mods}/${name}`).filter(path => FileSystem.stat(path)?.isDirectory !== false);
+  if (![mods, ...inside].some(shut)) return 0;
+  const {opened = 0} = await tool('open', {path: mods});
+  if (opened) note(`mods folder opened: ${opened}`);
+  return opened;
+}
+
 /** The folders the app makes that a game's tile writes in, opened to every user; the ones it opened. Ghost VR made
  * them 0755 before PS5 React made new folders 0777 (shared_files.hpp), and on 14.23 nobody is root for the others:
  * a tile that isn't the app's user couldn't write its logs, shader cache, prefix or marks there, and gv-tool
@@ -343,7 +357,7 @@ function mergeInto(from, to) {
 // reinstall: PS5XR (kit runtime-fix.zip, engine/build_kit.sh) over each runtime and each tile's own copy of
 // it, and our OpenComposite over the copy install.js put in each OpenVR game's folder. FIX names the level;
 // a folder's mark says which it has.
-const FIX = '1.4.17-1';
+const FIX = '1.5.2-3';
 const FIX_ZIP = '/app0/data/kit/runtime-fix.zip';
 // The fix zip's ntdll/<size>/ntdll.prx replaces a runtime's ntdll.prx of exactly that many bytes (the one
 // a release shipped), so a build it wasn't made from is never touched (pc/vrtitle/patch_ntdll_unregister.py).
@@ -585,6 +599,14 @@ export async function patchDlls(folder) {
 export function unixFixFor(stage, folder, name) {
   const size = FileSystem.stat(`${folder}/${NTDLL}/${name}.prx`)?.size;
   return size && FileSystem.exists(`${stage}/${name}/${size}/${name}.prx`) ? `${stage}/${name}/${size}` : null;
+}
+
+/** The add-ons (RESIDENT EVIL 7's VR Reloaded) the fix has newer files for, of those a runtime has: each folder of the
+ * fix's addons/ and where it goes. A tile's start brings the game's own copy up to the runtime's (the shell's
+ * tile_addon_setup), so a script that got faster doesn't cost players the runtime again. */
+export function addonFixesFor(stage, folder) {
+  return names(`${stage}/addons`).filter(name => FileSystem.exists(`${folder}/pcvr/addons/${name}/rules`))
+    .map(name => [`${stage}/addons/${name}`, `${folder}/pcvr/addons/${name}`]);
 }
 
 /** Runtimes and tiles without this level's PS5XR; games without its OpenComposite (OpenVR), settings
@@ -907,10 +929,17 @@ function addClassEnv(titles, method, line) {
   return done;
 }
 
-/** Quest tiles made before QUEST_RATE get it, unless theirs names a rate of its own. */
+/** Quest tiles made before QUEST_RATE get it, and the ones with the rate Ghost VR gave them before it; a tile with a rate
+ * of its own keeps that. */
 export function refreshQuestRate(titles = gameTitles()) {
   const done = addClassEnv(titles, 'quest', QUEST_RATE);
-  if (done.length) note(`quest rate 90 Hz: ${done.join(', ')}`);
+  for (const title of titles) {
+    const path = `${GAMES}/${title}/entry.ini`, text = textOf(path);
+    if (/^method[ \t]*=[ \t]*(\S*)[ \t]*$/m.exec(text)?.[1] !== 'quest' || !text.split('\n').includes(OLD_QUEST_RATE)) continue;
+    FileSystem.writeFile(path, text.split('\n').map(line => line === OLD_QUEST_RATE ? QUEST_RATE : line).join('\n'), {sync: true});
+    done.push(title);
+  }
+  if (done.length) note(`quest games at 60, shown at 120: ${done.join(', ')}`);
   return done;
 }
 
@@ -1715,6 +1744,11 @@ async function bringUpToFix() {
     note(`shared folders: ${error?.message || error}`);
   }
   try {
+    await openMods();
+  } catch (error) {
+    note(`mods folder: ${error?.message || error}`);
+  }
+  try {
     pruneStages();
   } catch (error) {
     note(`cache: ${error?.message || error}`);
@@ -1746,7 +1780,7 @@ async function bringUpToFix() {
     note(`backgrounds: ${error?.message || error}`);
   }
   for (const [what, step] of [['profiles.lst', () => listTilesInIndex()], ['winedebug', () => refreshWinedebug()], ['turns', () => refreshTurns()], ['dxvk', () => refreshDxvk()], ['textures', () => refreshTextures(gameTitles())],
-    ['overrides', () => refreshOverrides()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['RE Engine size', () => refreshRefwCap()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(title => syncGraphics(title))], ['first person', () => gameTitles().forEach(syncFirstPerson)],
+    ['overrides', () => refreshOverrides()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['RE Engine size', () => refreshRefwCap()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['turbo', () => gameTitles().forEach(title => turboOnce(title))], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(title => syncGraphics(title))], ['first person', () => gameTitles().forEach(syncFirstPerson)],
     ['steam online', () => sweepOnline(gameTitles())], ['quest storage', questStorage]]) {
     try {
       step();
@@ -1786,11 +1820,13 @@ async function bringUpToFix() {
         await tool('copy', {from: `${stage}/win`, to: `${folder}/win`});
         // the prefix update the shell lays at every start: 32-bit wineopenxr.dll in syswow64 (515)
         if (FileSystem.exists(`${stage}/pcvr`) && FileSystem.exists(`${folder}/pcvr`)) await tool('copy', {from: `${stage}/pcvr`, to: `${folder}/pcvr`});
+        const addons = addonFixesFor(stage, folder);
+        for (const [from, to] of addons) await tool('copy', {from, to});
         for (const [, from] of modules) await tool('copy', {from, to: `${folder}/${NTDLL}`});
         for (const [arch, , from] of pe) await tool('copy', {from, to: `${folder}/${PE_DIR}/${arch}`});
         const own = await patchDlls(folder);
         FileSystem.writeFile(`${folder}/win/${FIX_MARK}`, FIX, {sync: true});
-        return [nameOf(folder), ...modules.map(([name]) => name),
+        return [nameOf(folder), ...modules.map(([name]) => name), ...addons.map(([from]) => nameOf(from)),
           ...new Set([...pe, ...own].map(([arch, name]) => `${arch === 'i386-windows' ? '32-bit ' : ''}${name}`))].join(' ');
       });
     }
@@ -1990,6 +2026,7 @@ async function buildTile(game, record, title, progress) {
     await register(title);
   }
   FileSystem.writeFile(`${home}/game.json`, `${JSON.stringify({...record, tile: title})}\n`, {sync: true});
+  turboOnce(title);
   progress(1);
 }
 

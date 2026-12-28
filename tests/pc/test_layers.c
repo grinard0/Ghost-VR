@@ -28,8 +28,6 @@ void eye_size(uint32_t *w, uint32_t *h); /* xr_instance.c */
 
 static int failures;
 /* xr_instance.c: next launch's output scale from this one's costs */
-int refresh_next(float hz, double busy_ms, double peak_ms, double locked, double app_gpu_ms, double comp_gpu_ms,
-                 float scale, float next_scale); /* xr_instance.c */
 float output_next(float scale, double app_ms, double comp_ms, double frame_ms, double refresh_ms, int *holds,
                   int *could);
 #define CHECK(c, ...)                                                                                                \
@@ -1250,24 +1248,101 @@ int main(void)
         }
     }
 
-    /* The headset's refresh next launch (refresh_next). I Am Cat 429 ("screen stutters when moving"): "pace: locked
-     * (game 9.8 ms a frame, peak 10.5)", on 2 refreshes the whole run, GPU 7.7 + ours ~5.5 at 1.7x (1.0x next). */
+    /* The refreshes a frame gets (cadence_fit), at 120 Hz. */
     {
-        struct { const char *name; float hz; double busy, peak, locked, app, comp; float scale, next; int want; } c[] = {
-            {"I Am Cat 429 at 120, locked: 90 Hz", 120, 9.8, 10.5, 1.0, 7.7, 5.5, 1.7f, 1.0f, 90},
-            {"The Lab at 120, fits 120 at 1.0x: stays", 120, 6.0, 7.0, 1.0, 7.4, 1.5, 1.7f, 1.0f, 0},
-            {"Earth at 120, GPU over 90's: stays at 60", 120, 9.0, 10.0, 1.0, 10.5, 2.0, 1.7f, 2.0f, 0},
-            {"RE7 at 40: stays", 120, 18.0, 21.0, 1.0, 18.0, 2.0, 1.7f, 1.7f, 0},
-            {"a game holding 120: stays", 120, 5.0, 6.0, 0.05, 5.0, 1.5, 1.7f, 1.7f, 0},
-            {"peak over a 90 Hz refresh: stays", 120, 9.8, 11.5, 1.0, 7.7, 2.0, 1.0f, 1.0f, 0},
-            {"at 90, locked at 45: back to 120's 60", 90, 12.0, 14.0, 0.9, 9.0, 2.0, 1.0f, 1.0f, 120},
-            {"at 90, fits 120 now: back to 120", 90, 5.0, 6.5, 0.0, 6.0, 1.4, 1.0f, 1.0f, 120},
-            {"at 90, holds 90 only: stays", 90, 9.8, 10.5, 0.0, 7.7, 1.9, 1.0f, 1.0f, 0},
+        const double P = 8342;
+        struct { const char *name; double us, spread; int long_ones; double long_us, gpu; int most, want; } c[] = {
+            {"RE7's menu: 15 ms, a hitch in 30 behind it: 60", 15000, 900, 4, 60000, 3000, 4, 2},
+            {"a steady 15 ms: 60", 15000, 300, 0, 0, 3000, 4, 2},
+            {"19 ms: 40", 19000, 900, 0, 0, 3000, 4, 3},
+            {"one frame in 8 at 20 ms, made up for in the others: 60", 14000, 500, 16, 20000, 3000, 4, 2},
+            {"one frame in 8 at 28 ms, each a refresh late: 40", 14000, 500, 16, 28000, 3000, 4, 3},
+            {"RE7's swamp: 15.2 ms, every tenth over: 60", 15100, 700, 13, 17500, 3000, 4, 2},
+            {"16.4 ms, nothing to spare: 40", 16400, 100, 0, 0, 3000, 4, 3},
+            {"5 ms: every refresh", 5000, 500, 6, 30000, 2000, 4, 1},
+            {"15 ms, the GPU 18: 40", 15000, 300, 0, 0, 18000, 4, 3},
+            {"40 ms: none fits", 40000, 900, 0, 0, 3000, 4, 4},
         };
         for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
-            const int got = refresh_next(c[i].hz, c[i].busy, c[i].peak, c[i].locked, c[i].app, c[i].comp, c[i].scale,
-                                         c[i].next);
-            printf("%-40s %s (next %d)\n", c[i].name, got == c[i].want ? "ok" : "FAIL", got);
+            float us[CADENCE_FRAMES];
+            for (int k = 0; k < CADENCE_FRAMES; k++)
+                us[k] = (float)(c[i].us + c[i].spread * sin(k * 2.4));
+            for (int k = 0; k < c[i].long_ones; k++)
+                us[k * 7 % CADENCE_FRAMES] = (float)c[i].long_us;
+            const int got = cadence_fit(us, 1000, c[i].gpu, P, c[i].most);
+            printf("cadence, %s: %s (%d)\n", c[i].name, got == c[i].want ? "ok" : "FAIL", got);
+            failures += got != c[i].want;
+        }
+    }
+
+    /* cadence_late: the ring is read oldest first, a frame may use half a refresh, what it is over is made up for. */
+    {
+        const double P = 8000;
+        float us[CADENCE_FRAMES];
+        for (int k = 0; k < CADENCE_FRAMES; k++)
+            us[k] = 16000;
+        const uint32_t none = cadence_late(us, 1000, P, 2);
+        us[10] = 19900;
+        const uint32_t spare = cadence_late(us, 1000, P, 2); /* 3.9 ms over, never made up for, never late */
+        us[11] = 16200;
+        const uint32_t both = cadence_late(us, 1000, P, 2);
+        us[10] = 16200, us[11] = 19900; /* the other way round: the same sum, late at the second as well */
+        const uint32_t turned = cadence_late(us, 128 + 11, P, 2); /* the ring starts at 11: the 19.9 is the oldest, the 16.2 the newest */
+        us[10] = us[11] = 60000;
+        const uint32_t hitches = cadence_late(us, 1000, P, 2), few = cadence_late(us, 11, P, 2), empty = cadence_late(us, 0, P, 2);
+        const bool ok = none == 0 && spare == 0 && both == 1 && turned == 1 && hitches == 2 && few == 1 && empty == 0;
+        /* a lock lives through 50 late frames in a row and one frame in 8, and ends within two seconds or so when half are late */
+        double share = 0.0, eighth = 0.0;
+        int run = 0, half = 0;
+        for (; run < 100 && share <= 0.15; run++)
+            share = cadence_miss(share, true, false);
+        for (int k = 0; k < 2000; k++)
+            eighth = cadence_miss(eighth, k % 8 == 0, false);
+        for (share = 0.0; half < 1000 && share <= 0.15; half++)
+            share = cadence_miss(share, half & 1, false);
+        /* RE7 in a place it draws for the first time: 19 ms a frame for a second and a half is lived through, for good it's 40 within 3 s */
+        float heavy[CADENCE_FRAMES];
+        for (int k = 0; k < CADENCE_FRAMES; k++)
+            heavy[k] = 19000;
+        const uint32_t of = cadence_late(heavy, 1000, P + 342, 2); /* of 128 */
+        int slow = 0;
+        double late_of = 0.0;
+        for (share = 0.0; slow < 1000 && share <= 0.15; slow++) {
+            late_of += of / 128.0;
+            share = cadence_miss(share, late_of >= 1.0, false);
+            late_of -= late_of >= 1.0;
+        }
+        const bool miss = run > 50 && run < 60 && eighth < 0.15 && half < 130 && slow > 80 && slow < 158;
+        printf("cadence_miss at 19 ms: %u of 128 late, ends after %d frames\n", of, slow);
+        printf("cadence_miss: %s (%d in a row, 1 in 8: %.2f, half of them: %d frames)\n", miss ? "ok" : "FAIL", run, eighth, half);
+        failures += !miss;
+        /* with made pictures: four late frames in a row end it, and frames that only fit on average don't get the rate */
+        int fast = 0;
+        for (share = 0.0; fast < 100 && share <= 0.15; fast++)
+            share = cadence_miss(share, true, true);
+        const bool mades = fast == 4 && cadence_fit_made(17500, 3000, 8342) == 3 && cadence_fit_made(15000, 3000, 8342) == 2 &&
+                           cadence_fit_made(1700, 2400, 8333) == 1 && cadence_fit_made(9000, 18000, 8342) == 3;
+        printf("cadence with made pictures: %s (%d in a row)\n", mades ? "ok" : "FAIL", fast);
+        failures += !mades;
+        /* the faster rate is tried again after 4 s, 8, 16 ... 64, and after 4 again once it lasted */
+        uint64_t hold = 0, sum = 0;
+        for (int k = 0; k < 8; k++)
+            hold = cadence_hold(hold, false), sum += hold;
+        const bool held = hold == 64000000 && sum == (4 + 8 + 16 + 32 + 64 * 4) * 1000000ull && cadence_hold(hold, true) == 4000000;
+        printf("cadence_hold: %s\n", held ? "ok" : "FAIL");
+        failures += !held;
+        printf("cadence_late: %s (%u %u %u %u %u %u %u)\n", ok ? "ok" : "FAIL", none, spare, both, turned, hitches, few, empty);
+        failures += !ok;
+    }
+
+    /* The headset runs at 120 Hz whatever a tile, a game or an older Ghost VR asked for (refresh_mode). */
+    {
+        const struct { const char *asked; int want; } c[] = {{"120", PSVR2_MODE_120}, {"", PSVR2_MODE_120},
+            {NULL, PSVR2_MODE_120}, {"60", PSVR2_MODE_120_HALF}, {"120half", PSVR2_MODE_120_HALF},
+            {"90", PSVR2_MODE_120_HALF}, {"72", PSVR2_MODE_120_HALF}, {"nonsense", PSVR2_MODE_120_HALF}};
+        for (size_t i = 0; i < sizeof c / sizeof c[0]; i++) {
+            const int got = refresh_mode(c[i].asked);
+            printf("refresh \"%s\": %s\n", c[i].asked ? c[i].asked : "(none)", got == c[i].want ? "ok" : "FAIL");
             failures += got != c[i].want;
         }
     }

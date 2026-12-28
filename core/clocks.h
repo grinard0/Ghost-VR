@@ -3,13 +3,16 @@
  * A PS4 game is run with the graphics at 1800 MHz and seven of the eight cores at 2560 MHz; the console's driver takes
  * 2200 MHz and each core's fastest state from a program that asks (as for its own games). After NeoEnabler (gasb07; the
  * cores by TheaCriminal; github.com/gasb07/NeoEnabler 5d6d155, src/gpu_control.h and cpu_control.h), whose limits these
- * are: never above 2200 MHz, and asked again only so many times. Temperature and power stay the console's to manage.
+ * are: never above 2200 MHz for a PS4 game, and asked again only so many times. Temperature and power stay the console's to manage.
  * SPDX-License-Identifier: GPL-3.0-only */
 #ifndef GV_CLOCKS_H
 #define GV_CLOCKS_H
 #include <string.h>
 
-enum { CLK_CORES = 8, CLK_GPU_MHZ = 2200, CLK_GPU_LOW = 400, CLK_GPU_HIGH = 2380, CLK_STATE_MOST = 63 };
+#ifndef CLK_ASK_MHZ
+#define CLK_ASK_MHZ 2200 /* a PS4 game; PS5XR (xr_clock.c) asks for the 2230 the console gives a PS5 title while it starts */
+#endif
+enum { CLK_CORES = 8, CLK_GPU_MHZ = CLK_ASK_MHZ, CLK_GPU_LOW = 400, CLK_GPU_HIGH = 2380, CLK_STATE_MOST = 63 };
 #define CLK_AGAIN_MOST 10  /* asked again this often in a row: something else wants it that way, so it is left */
 #define CLK_STEADY 10      /* looks (2 s each) without having to: the count begins again */
 

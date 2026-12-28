@@ -77,6 +77,8 @@ else
     # Steam's library list (steamapps\libraryfolders.vdf) naming the folder that holds SteamVR's manifest, in the prefix's
     # Steam folder and, with Steam online, in the Steam host's: games that find SteamVR through it (VR Kanojo w24 636)
     git -C "$root" apply "$here/patches/0022-steam-libraryfolders.patch"
+    # REFramework's games read the clock without a system call: it and its scripts ask all through a frame (RE7, 12-28)
+    git -C "$root" apply "$here/patches/0023-fast-clock.patch"
     # a patch that is in the folder and not above would be missing from the release without a word
     for p in "$here"/patches/*.patch; do
         n=$(basename "$p")

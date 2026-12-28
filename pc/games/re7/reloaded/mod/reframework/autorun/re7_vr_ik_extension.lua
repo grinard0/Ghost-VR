@@ -64,7 +64,6 @@ local runtime = {
     wrapped = false,
     prev_fn = nil,
     our_fn = nil,
-    axis_probe = "",
     best_axis = 1,
     best_mirror = true,
     best_score = -2.0,
@@ -167,12 +166,9 @@ end
 
 local function probe_all(lx, ly, lz, lh_m, rh_m)
     local best_axis, best_mirror, best_score = 1, true, -2.0
-    local parts = {}
     for axis = 1, #PALM_AXIS_DEFS do
         for _, mir in ipairs({ false, true }) do
             local score, ld, rd = score_pair(lx, ly, lz, lh_m, rh_m, axis, mir)
-            local tag = PALM_AXIS_LABELS[axis] .. (mir and " mL" or "")
-            parts[#parts + 1] = string.format("%s:%.2f/%.2f", tag, ld, rd)
             if ld > 0 and rd > 0 and score > best_score then
                 best_score = score
                 best_axis = axis
@@ -192,7 +188,6 @@ local function probe_all(lx, ly, lz, lh_m, rh_m)
             end
         end
     end
-    runtime.axis_probe = table.concat(parts, " ")
     runtime.best_axis = best_axis
     runtime.best_mirror = best_mirror
     runtime.best_score = best_score
@@ -203,7 +198,6 @@ local function evaluate()
     runtime.palms_forward = false
     runtime.left_palm_dot = 0.0
     runtime.right_palm_dot = 0.0
-    runtime.axis_probe = ""
 
     local hmd_m, lh_m, rh_m = get_hand_mats()
     if not hmd_m then
@@ -217,8 +211,6 @@ local function evaluate()
         return false, false
     end
 
-    probe_all(lx, ly, lz, lh_m, rh_m)
-
     local _, ld, rd = score_pair(lx, ly, lz, lh_m, rh_m, CFG.palm_axis, CFG.mirror_left)
     runtime.left_palm_dot = ld
     runtime.right_palm_dot = rd
@@ -230,6 +222,7 @@ local function evaluate()
     end
 
     if CFG.require_best_match ~= false then
+        probe_all(lx, ly, lz, lh_m, rh_m) -- Ghost VR: only when both palms do face forward (it was asked twice every frame)
         local axis_ok = sanitize_axis(runtime.best_axis) == sanitize_axis(CFG.palm_axis)
         local mir_ok = (runtime.best_mirror == true) == (CFG.mirror_left == true)
         if not axis_ok or not mir_ok then
@@ -329,12 +322,13 @@ end)
 -- Hand IK free-path override
 --------------------------------------------------
 
-local function alive(o)
-    if o == nil then return false end
-    local ok = pcall(function()
-        if o.get_address then o:get_address() end
-    end)
-    return ok
+local alive
+do
+    local function touch(o) if o.get_address then o:get_address() end end
+    function alive(o)
+        if o == nil then return false end
+        return (pcall(touch, o))
+    end
 end
 
 local function left_hand_below_waist()

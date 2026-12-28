@@ -217,6 +217,22 @@ static int spare(bool hard) /* a free buffer, the one longest out of sight */
 }
 
 /* -- the headset's thread ------------------------------------------------------------------------------------------ */
+/* The refresh a frame begun now is for. Hmd2 spaces the times it tells by how long the frame before took to come. That is
+ * right for a game that hands in its own, but this thread has something for every refresh, and it waits for a picture as
+ * long as its refresh is still ahead: one hold-up (a loading screen takes every core) put the next time a refresh or more
+ * further off, the thread waited for that, and so on, 6 refreshes a picture for the rest of the run. RESIDENT EVIL 7
+ * (12-28) made 40 frames a second, 20 were shown, with a head pose 60 ms old. So a time further ahead than a refresh and
+ * what the way to the headset takes isn't believed: the beat goes on. Under F.mu. */
+static uint64_t refresh_of(uint64_t display, uint64_t now)
+{
+    const double P = F.refresh_us;
+    if (!F.tick_us || (double)display <= (double)now + 2.5 * P)
+        return display;
+    const double soonest = (double)now + (double)F.latency + SPARE_US + 0.75 * P;
+    const double n = ceil((soonest - (double)F.tick_us) / P);
+    return F.tick_us + (uint64_t)((n < 1 ? 1 : n) * P + 0.5);
+}
+
 static void *refreshes(void *arg)
 {
     (void)arg;
@@ -231,11 +247,16 @@ static void *refreshes(void *arg)
         }
         pthread_mutex_lock(&F.mu);
         F.ticks++;
-        F.tick_us = display;
-        const uint64_t last = display - F.latency - SPARE_US;
+        const uint64_t now = psvr2_now_us();
+        const uint64_t at = refresh_of(display, now);
+        F.tick_us = at;
+        /* never longer than a refresh: Hmd2 tells the next time by how long this one took */
+        uint64_t last = at - F.latency - SPARE_US;
+        if (last > now + (uint64_t)F.refresh_us)
+            last = now + (uint64_t)F.refresh_us;
         shot it;
         int got;
-        while ((got = pick(display, F.quit || psvr2_now_us() >= last, &it)) < 0) {
+        while ((got = pick(at, F.quit || psvr2_now_us() >= last, &it)) < 0) {
             pthread_mutex_unlock(&F.mu);
             sceKernelUsleep(STEP_US);
             pthread_mutex_lock(&F.mu);
@@ -243,7 +264,7 @@ static void *refreshes(void *arg)
         if (got) {
             if (F.showing >= 0) {
                 F.held[F.showing] &= (uint8_t)~SHOWN;
-                F.free_at[F.showing] = display;
+                F.free_at[F.showing] = at;
             }
             F.showing = it.buf;
             F.held[it.buf] |= SHOWN;

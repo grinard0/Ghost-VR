@@ -77,23 +77,34 @@ function H.chris_skip_ignore_depth()
     return n:find("pl1000", 1, true) ~= nil
 end
 
-function H.safe_call(obj, m, ...)
-    if not obj then return nil end
-    local ok, a, b, c = pcall(function(...) return obj:call(m, ...) end, ...)
-    if not ok then return nil end
-    return a, b, c
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+do
+    local function do_call(obj, m, ...) return obj:call(m, ...) end
+    function H.safe_call(obj, m, ...)
+        if not obj then return nil end
+        local ok, a, b, c = pcall(do_call, obj, m, ...)
+        if not ok then return nil end
+        return a, b, c
+    end
 end
 
-function H.managed_alive(obj)
-    if not obj then return false end
-    if sdk.is_valid_obj then
-        local okv, valid = pcall(function() return sdk.is_valid_obj(obj) end)
-        if okv and valid == false then return false end
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+do
+    local function there(obj)
+        local addr = obj:get_address()
+        if addr == nil or addr == 0 then return false end
+        return obj:get_type_definition() ~= nil
     end
-    local ok, addr = pcall(function() return obj:get_address() end)
-    if not ok or addr == nil or addr == 0 then return false end
-    local ok2, td = pcall(function() return obj:get_type_definition() end)
-    return ok2 and td ~= nil
+    local function valid_and_there(obj)
+        if sdk.is_valid_obj and sdk.is_valid_obj(obj) == false then return false end
+        return there(obj)
+    end
+    function H.managed_alive(obj)
+        if not obj then return false end
+        local ok, alive = pcall(valid_and_there, obj)
+        if not ok then ok, alive = pcall(there, obj) end -- is_valid_obj itself failed: the rest decides
+        return ok and alive
+    end
 end
 
 function H.weapon_usable(weapon)
@@ -203,6 +214,15 @@ function H.profile_key()
         end
     end)
     return key
+end
+
+-- Ghost VR: what is kept from the shared settings is a copy.
+function H.own_copy(t)
+    local own = {}
+    if type(t) == "table" then
+        for k, v in pairs(t) do own[k] = type(v) == "table" and H.own_copy(v) or v end
+    end
+    return own
 end
 
 function H.visual_blob(data, new_key, old_key)
@@ -1363,7 +1383,7 @@ function HIP.poll()
     st.last_poll_t = now
     local item_id = nil
     local data = nil
-    pcall(function() data = json.load_file(CFG_PATH) end)
+    pcall(function() data = (json.ps5_peek or json.load_file)(CFG_PATH) end) -- Ghost VR: only read here, so shared
     if type(data) == "table" and type(data.profiles) == "table" then
         H.apply_visual_offsets(HIP.cfg, H.visual_blob(data, HIP.json_new, HIP.json_old))
         local P = data.profiles[H.profile_key()]
@@ -1658,7 +1678,7 @@ function KNIFE.poll()
     st.last_poll_t = now
     local item_id = nil
     local data = nil
-    pcall(function() data = json.load_file(CFG_PATH) end)
+    pcall(function() data = (json.ps5_peek or json.load_file)(CFG_PATH) end) -- Ghost VR: only read here, so shared
     if type(data) == "table" and type(data.profiles) == "table" then
         H.apply_visual_offsets(KNIFE.cfg, H.visual_blob(data, KNIFE.json_new, KNIFE.json_old))
         local P = data.profiles[H.profile_key()]
@@ -2300,8 +2320,8 @@ function MED.apply_hold_visual(visual)
                 if type(ik) == "string" and type(ie) == "table" then
                     MED.cfg.rhp.by_item[ik] = {
                         apply_enabled = ie.apply_enabled ~= false,
-                        pose = type(ie.pose) == "table" and ie.pose or {},
-                        emv = type(ie.emv) == "table" and ie.emv or {},
+                        pose = H.own_copy(ie.pose),
+                        emv = H.own_copy(ie.emv),
                     }
                 end
             end
@@ -2328,7 +2348,7 @@ function MED.poll()
     local item_id = nil
     local last_med = ""
     local data = nil
-    pcall(function() data = json.load_file(CFG_PATH) end)
+    pcall(function() data = (json.ps5_peek or json.load_file)(CFG_PATH) end) -- Ghost VR: only read here, so shared
     if type(data) == "table" and type(data.profiles) == "table" then
         local visual = H.visual_blob(data, MED.json_new, MED.json_old)
         H.apply_visual_offsets(MED.cfg, visual)
@@ -3431,9 +3451,10 @@ local function install_glasses_scope()
     local OUT_ALL = 31
     local OUT_READY = false
 
+    local function address_of(obj) return obj:get_address() end
     local function alive(obj)
         if obj == nil then return false end
-        local ok, addr = pcall(function() return obj:get_address() end)
+        local ok, addr = pcall(address_of, obj)
         return ok and addr ~= nil and addr ~= 0
     end
 
@@ -3591,7 +3612,9 @@ local function install_glasses_scope()
 
     local function bind_append()
         local now = os.clock()
-        if alive(LIVE.append) and (now - (LIVE.t or 0)) < BIND_TTL then
+        -- Ghost VR: a player without the glasses had the whole scene searched for them in every frame; "not there" is kept
+        -- as long as "there it is"
+        if (now - (LIVE.t or 0)) < BIND_TTL and (LIVE.append == nil and LIVE.missing or alive(LIVE.append)) then
             return LIVE.append
         end
         local append = find_append_inventory()
@@ -3599,6 +3622,7 @@ local function install_glasses_scope()
             append = find_append_scene()
         end
         LIVE.append = alive(append) and append or nil
+        LIVE.missing = LIVE.append == nil
         LIVE.t = now
         return LIVE.append
     end

@@ -3928,12 +3928,13 @@ function M.init(deps)
             return rawget(_G, "vrmod")
         end
 
+        local function there(obj)
+            if obj.get_address then return obj:get_address() ~= 0 end
+            return true
+        end
         local function alive(obj)
             if obj == nil then return false end
-            local ok, a = pcall(function()
-                if obj.get_address then return obj:get_address() ~= 0 end
-                return true
-            end)
+            local ok, a = pcall(there, obj)
             return ok and a == true
         end
 

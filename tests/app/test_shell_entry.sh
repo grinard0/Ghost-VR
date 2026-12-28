@@ -19,6 +19,7 @@ git -C "$tree" apply "$repo/pc/vrtitle/patches/0001-prospero-win-vr-title.patch"
 [[ ! -f $tree/native/pw_helper_child.c ]] || git -C "$tree" apply "$repo/pc/vrtitle/patches/0011-steam-net.patch"
 # threads that take turns for a game that froze with every core busy (Fallout 4 VR 688): its profile part
 git -C "$tree" apply --include=native/wine64_main.c "$repo/pc/vrtitle/patches/0019-take-turns.patch"
+git -C "$tree" apply "$repo/pc/vrtitle/patches/0023-fast-clock.patch"
 
 # The block, from its opening #ifdef (the one before "One shell eboot serves every game's Home tile")
 # to the #endif before the helper exchange.
@@ -125,15 +126,22 @@ expect 'app id for the emulator'       grep -q '^418370$' "$game/steam_settings/
 expect 'emulator networking off'      grep -q '^disable_networking=1$' "$game/steam_settings/configs.main.ini"
 expect 'DLC listed from the folder'    grep -q '^1234567=' "$game/steam_settings/configs.app.ini"
 
-expect 'threads as the title runs them' "! grep -q '^\[runtime\]' $p/profiles/re7.profile"
+# REFramework's games read the clock without a system call, and nothing else changes for the threads.
+expect 'an RE Engine tile: the fast clock, no turns' "grep -A2 '^\[runtime\]' $p/profiles/re7.profile | tr '\n' ' ' | grep -qx '\[runtime\] fast_clock = true  '"
+expect 'prospero-win takes that'       "$work/check $p/profiles/re7.profile | grep -q 'turns=0 clock=1'"
 # A game that froze with every core busy has turns.txt beside its entry: its threads take turns, and prospero-win takes it.
 : > "$root/games/FAKE79000/turns.txt"
 "$work/harness" FAKE79000 "$work/none" > "$work/re7t.log"
-expect 'turns.txt: threads take turns' "grep -A1 '^\[runtime\]' $p/profiles/re7.profile | grep -q '^thread_scheduling = true$'"
-expect 'prospero-win takes that'       "$work/check $p/profiles/re7.profile | grep -q 'turns=1'"
+expect 'turns.txt: threads take turns' "grep -A2 '^\[runtime\]' $p/profiles/re7.profile | tr '\n' ' ' | grep -qx '\[runtime\] thread_scheduling = true fast_clock = true '"
+expect 'prospero-win takes both'       "$work/check $p/profiles/re7.profile | grep -q 'turns=1 clock=1'"
+# any other game: no [runtime] section at all
+cp "$root/games/FAKE79000/entry.ini" "$work/entry.keep"
 rm "$root/games/FAKE79000/turns.txt"
+sed -i.bak 's/^method = refw$/method = openxr/' "$root/games/FAKE79000/entry.ini"
 "$work/harness" FAKE79000 "$work/none" > "$work/re7t.log"
-expect 'without it: as before'         "! grep -q '^\[runtime\]' $p/profiles/re7.profile && $work/check $p/profiles/re7.profile | grep -q 'turns=0'"
+expect 'another kind of game: as before' "! grep -q '^\[runtime\]' $p/profiles/re7.profile && $work/check $p/profiles/re7.profile | grep -q 'turns=0 clock=0'"
+cp "$work/entry.keep" "$root/games/FAKE79000/entry.ini"
+"$work/harness" FAKE79000 "$work/none" > "$work/re7t.log"
 
 # A first launch has no REFramework config yet: the setting makes the file.
 rm "$game/re2_fw_config.txt"

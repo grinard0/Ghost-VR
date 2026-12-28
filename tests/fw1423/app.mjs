@@ -56,6 +56,14 @@ try {
     await tiles.syncUevrProfile(title, record, null);
     tiles.uevrDpadOnce(title, record);
     report({tile: title});
+  } else if (what === 'mods') { // the app's start, then a mod's download folder as install.js makes it
+    const {FileSystem: fs} = await import('@ps5-react/core');
+    tiles.openSharedFolders?.();
+    let first = null;
+    try { fs.mkdir(arg, {recursive: true}); } catch (error) { first = String(error?.message || error); }
+    const opened = await tiles.openMods?.();
+    fs.mkdir(arg, {recursive: true});
+    report({first, opened, again: await tiles.openMods?.()});
   } else if (what === 'remove') {
     await tiles.removeTile(arg);
     report({removed: arg});

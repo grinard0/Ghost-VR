@@ -46,7 +46,7 @@ const code = readFileSync(join(source, 'jobs.js'), 'utf8')
   .replace("'./drives.js'", `'${url('drives.mjs')}'`)
   .replace("'./modfeed.js'", `'data:text/javascript,export const gameWantsNexus = game => Boolean(game.nexus)'`).replace("'./nexus.js'", `'data:text/javascript,export const nexusState = () => null'`).replace("'./upscaling.js'", `'data:text/javascript,export const forgetUpscalers = tile => { (globalThis.__forgot ||= []).push(tile); }, removeUpscaler = async () => {}, installUpscaler = async (job, game) => globalThis.__upscaler?.(job, game)'`).replace("'./nexusmods.js'", `'data:text/javascript,export const holdMods = () => {}, releaseMods = () => {}, removeNexusMods = () => {}, removeNexusMod = async () => {}, installNexusMod = (job, game) => globalThis.__nexusmod?.(job, game)'`);
 writeFileSync(join(stubs, 'jobs.mjs'), code);
-const {STEP_LABEL, clearFinished, enqueue, getJobs, subscribeJobs, modJob} = await import(url('jobs.mjs'));
+const {STEP_LABEL, clearFinished, enqueue, getJobs, subscribeJobs, modJob, failedTry} = await import(url('jobs.mjs'));
 
 let failed = 0;
 const expect = (name, ok) => { if (!ok) failed += 1; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); };
@@ -100,6 +100,12 @@ for (const [id, file] of [[1, 1], [2, 1], [1, 1], [1, 2]]) enqueue(flat, 'nexusm
 expect('several Nexus mods of one game wait their turn, the same one only once', getJobs().length === 3 && getJobs()[0].name === 'mod 1 · Game' && modJob('steam:1', 2).state === 'queued');
 await new Promise(resolve => { setTimeout(resolve, 60); });
 expect('each is run, and one that fails doesn’t stop the rest', JSON.stringify(nexus) === JSON.stringify(['mod 1/1', 'mod 2/1', 'mod 1/2']) && getJobs().map(job => job.state).join() === 'done,failed,done' && modJob('steam:1', 2).error === 'no' && !modJob('steam:1', 3), getJobs().map(job => job.state));
+
+// "Last try stopped" on a game's page: the last try's, gone once a later one went through (RESIDENT EVIL 7, 12-28)
+const tries = (...states) => states.map((state, id) => ({id, key: 'steam:418370', state, error: state === 'failed' ? `why ${id}` : null}));
+expect('a try that stopped is told, the newest one', failedTry('steam:418370', tries('failed', 'failed'))?.error === 'why 1');
+expect('not once the next one went through', failedTry('steam:418370', tries('failed', 'done')) === null);
+expect('nor for another game; one under way doesn’t hide it', failedTry('steam:1', tries('failed')) === null && failedTry('steam:418370', tries('done', 'failed', 'running'))?.error === 'why 1');
 
 rmSync(temp, {recursive: true, force: true});
 console.log(failed ? `jobs: ${failed} failed` : 'jobs: all passed');

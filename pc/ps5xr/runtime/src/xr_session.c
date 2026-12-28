@@ -8,6 +8,9 @@
 #include "xr_buttons.h"
 #include "xr_comfort.h"
 #include "xr_frames.h"
+#include "xr_clock.h"
+#include "xr_gpustart.h"
+#include "xr_prof.h"
 #include "comfort.h"
 
 #include <math.h>
@@ -508,6 +511,8 @@ static XrResult XRAPI_CALL x_CreateSession(XrInstance instance, const XrSessionC
         return XR_ERROR_GRAPHICS_DEVICE_INVALID;
     if (!psvr2_ready() && psvr2_init_output() != 0)
         return XR_ERROR_RUNTIME_FAILURE;
+    gpustart_install(); /* the game has its Vulkan device now */
+    clock_start();
     ps5xr_session *s = calloc(1, sizeof *s);
     if (!s)
         return XR_ERROR_OUT_OF_MEMORY;
@@ -538,16 +543,7 @@ static XrResult XRAPI_CALL x_CreateSession(XrInstance instance, const XrSessionC
     s->grip_offset[0] = cfg_float("grip_x", 0.0f);
     s->grip_offset[1] = cfg_float("grip_y", 0.0f);
     s->grip_offset[2] = cfg_float("grip_z", 0.0f);
-    /* a game's own PW_PS5XR_REFRESH wins, then what its launches taught (refresh_learn), then ps5xr.ini */
-    const int learned = getenv("PW_PS5XR_REFRESH") ? 0 : refresh_for(inst->app_name);
-    char learned_s[8];
-    snprintf(learned_s, sizeof learned_s, "%d", learned);
-    const char *refresh = learned ? learned_s : cfg_str("refresh", "90");
-    if (learned)
-        XRLOG("refresh: %d Hz for \"%s\", as its last launch found it holds best (ps5xr-output.txt)", learned,
-              inst->app_name);
-    s->mode = !strcmp(refresh, "120") ? PSVR2_MODE_120 : !strcmp(refresh, "60") || !strcmp(refresh, "120half")
-                                                          ? PSVR2_MODE_120_HALF : PSVR2_MODE_90;
+    s->mode = refresh_mode(cfg_str("refresh", "120")); /* the tile's PW_PS5XR_REFRESH, else ps5xr.ini's */
     /* lock = auto|off|<fps>: frames paced on whole headset refreshes (see sess_cadence) */
     const char *lock = cfg_str("lock", "auto");
     s->lock_fps = !strcmp(lock, "off") ? 0.0f : !strcmp(lock, "auto") ? -1.0f : cfg_float("lock", -1.0f);
@@ -584,12 +580,6 @@ static XrResult XRAPI_CALL x_DestroySession(XrSession session)
         const double n = (double)s->out_cost.n;
         output_learn(s->inst->app_name, s->out_scale, s->out_cost.app_ms / n, s->out_cost.comp_ms / n,
                      s->out_cost.frame_ms / n, 1000.0 / psvr2_refresh_hz());
-    }
-    if (s->out_cost.n >= 300 && !getenv("PW_PS5XR_REFRESH")) {
-        const double n = (double)s->out_cost.n;
-        refresh_learn(s->inst->app_name, psvr2_refresh_hz(), s->hz_cost.busy_ms / n, s->hz_cost.peak_ms / n,
-                      (double)s->hz_cost.locked / n, s->out_cost.app_ms / n, s->out_cost.comp_ms / n, s->out_scale,
-                      output_scale_for(s->inst->app_name));
     }
     if (s->out_cost.n >= 300)
         render_learn_speed(s->inst->app_name, s->out_cost.app_ms / (double)s->out_cost.n,
@@ -1185,6 +1175,79 @@ static XrResult XRAPI_CALL x_LocateViews(XrSession session, const XrViewLocateIn
 static struct { XrTime t; uint64_t frame; uint64_t us; } frame_map[8];
 static uint32_t frame_map_next;
 
+/* How many of the last frames (us, a ring that n frames went into) would have missed their refresh with k of them each,
+ * played through as sess_cadence paces them: a frame has half a refresh to spare, one that ran over starts the next that
+ * much later, and the time left over in the frames after it makes up for it. Past the half refresh it is shown a refresh
+ * later. */
+uint32_t cadence_late(const float *us, uint32_t n, double refresh_us, int k)
+{
+    const uint32_t have = n < CADENCE_FRAMES ? n : CADENCE_FRAMES;
+    double behind = 0.0;
+    uint32_t late = 0;
+    for (uint32_t i = 0; i < have; i++) {
+        behind += us[(n - have + i) % CADENCE_FRAMES] - k * refresh_us;
+        if (behind > refresh_us * 0.5) {
+            late++;
+            behind -= ceil(behind / refresh_us - 0.5) * refresh_us;
+        }
+        if (behind < 0.0)
+            behind = 0.0;
+    }
+    return late;
+}
+
+/* The share of late frames, over about the last five seconds: one second of nothing but late ones is 15 of 100, and so are
+ * two seconds at 19 ms a frame on two refreshes. A place RESIDENT EVIL 7 draws for the first time costs it that much for a
+ * second or two, and a share over the last quarter of a second put it on 40 each time (12-28). With made pictures in between
+ * (`made`) four late frames in a row are enough: a frame of the game's that comes late leaves none to make them from. */
+double cadence_miss(double share, bool late, bool made)
+{
+    const double one = made ? 0.05 : 0.003;
+    return share * (1.0 - one) + (late ? one : 0.0);
+}
+
+/* How long a rate that didn't last isn't tried again, us: twice as long each time (`last`: the time before's), up to about a
+ * minute; one that lasted half a minute starts over. It began at ten seconds, which RE7 spent at 40 after every new place. */
+uint64_t cadence_hold(uint64_t last, bool lasted)
+{
+    return lasted || !last ? 4000000u : last < 64000000u ? last * 2u : last;
+}
+
+/* The fewest refreshes the game keeps up with, `most` when it does with none: a little to spare on average, and at most 6 of
+ * 100 frames shown late (more than 15 of 100 end the lock: lock_miss). It was the mean and two deviations, which held RESIDENT
+ * EVIL 7's menu at 40 for a few hitches, then the share of frames that fit by themselves, which held its swamp at 40: 15 ms
+ * a frame with every tenth one over, all of them on time at 60 (12-28). gpu_us: what the GPU needs a frame, when known. */
+int cadence_fit(const float *us, uint32_t n, double gpu_us, double refresh_us, int most)
+{
+    const uint32_t have = n < CADENCE_FRAMES ? n : CADENCE_FRAMES;
+    float sorted[CADENCE_FRAMES];
+    double mean = 0.0;
+    uint32_t in = 0;
+    /* what it needs a frame, the longest twentieth left out: a loading screen's hitches say nothing about the rest */
+    for (uint32_t i = 0; i < have; i++) {
+        uint32_t at = i;
+        for (; at > 0 && sorted[at - 1] > us[i]; at--)
+            sorted[at] = sorted[at - 1];
+        sorted[at] = us[i];
+    }
+    for (; in < have - have / 20u; in++)
+        mean += sorted[in];
+    mean = in ? mean / in : 0.0;
+    int k = 1;
+    for (; k < most; k++)
+        if (gpu_us <= k * refresh_us - 300.0 && mean <= k * refresh_us * 0.97 && cadence_late(us, n, refresh_us, k) * 100u <= have * 6u)
+            break;
+    return k;
+}
+
+/* The same with made pictures in between: nearly every frame (peak_us: the mean and two deviations) has to fit by itself, or a
+ * refresh goes without its picture (12-28: by cadence_fit, 60 of the game's got 35 made ones a second, where 40 got 71). */
+int cadence_fit_made(double peak_us, double gpu_us, double refresh_us)
+{
+    const int k = (int)ceil(((gpu_us > peak_us ? gpu_us : peak_us) + 300.0) / refresh_us);
+    return k < 1 ? 1 : k;
+}
+
 /* Cadence lock, as Astro Bot runs on PS VR2: the game renders 60 frames a
  * second and Hmd2 shows each on two 120 Hz refreshes, reprojecting the head
  * pose for the second. A PC game that can't hold 60 here (RE7: 35 to 60) puts
@@ -1193,8 +1256,8 @@ static uint32_t frame_map_next;
  * after the last (120 Hz: n = 2 is 60 fps, 3 is 40), timed on the headset's
  * own vblanks to be ready half a refresh before its display, and Hmd2
  * reprojects the refreshes in between. lock = auto takes the fastest n that
- * nearly all of the game's frames fit (locking after it has fitted for 1 s,
- * going faster after 2 s), and runs free for 5 s when more than 15% of
+ * the game keeps up with (cadence_fit; locking after it has for 1 s,
+ * going faster after 2 s), and takes a slower one, or runs free for 5 s when there is none, when more than 15% of
  * frames miss; a game slower than 40 fps runs free. lock = <fps> holds one
  * rate. Off in the half-rate mode (Hmd2 paces that itself) and for a game
  * that keeps up with the refresh. */
@@ -1234,18 +1297,20 @@ static void sess_cadence(ps5xr_session *s, uint64_t latency)
         s->lock_free_until = now + 5000000;
         want = s->lock_n + 1;
     } else if (s->lock_n > 1 && s->lock_miss > 0.15) {
-        /* the game can't hold it: run free, and stay free a while */
+        /* the game can't hold it: the next slower rate if it keeps up with that, else it runs free, and stays free a while */
         XRLOG("pace: %.0f%% of frames missed their refresh", s->lock_miss * 100.0);
         s->lock_free_until = now + 5000000;
-        want = 1;
-        s->lock_pending = 1;
+        want = cadence_fit(s->busy_last, s->busy_n, frames_on() ? frames_cost_us() * 1.1 : 0.0, P, n_max + 1);
+        want = want <= s->lock_n ? s->lock_n + 1 : want;
+        if (want > n_max)
+            want = 1;
+        s->lock_pending = want;
     } else {
         /* refreshes nearly all of the game's frames fit; a lock only ends on misses */
         const double gpu = frames_on() ? frames_cost_us() * 1.1 : 0.0;
-        int fit = (int)ceil(((gpu > s->busy_peak_us ? gpu : s->busy_peak_us) + 300.0) / P);
-        fit = fit < 1 ? 1 : fit;
+        const int fit = made ? cadence_fit_made(s->busy_peak_us, gpu, P) : cadence_fit(s->busy_last, s->busy_n, gpu, P, n_max + 1);
         if (s->lock_n > 1)
-            want = fit < s->lock_n && !(frames_on() && now < s->lock_free_until) ? fit : s->lock_n;
+            want = fit < s->lock_n && now >= s->lock_free_until ? fit : s->lock_n;
         else
             want = fit <= n_max && now >= s->lock_free_until ? fit : 1;
         /* a new cadence has to hold first: 1 s to lock, 2 s to go faster */
@@ -1265,15 +1330,24 @@ static void sess_cadence(ps5xr_session *s, uint64_t latency)
               want > 1 ? "locked" : "unlocked", s->busy_est_us / 1000.0, s->busy_peak_us / 1000.0, P / 1000.0);
         if (want > 1)
             XRLOG("pace: each frame on %d refreshes, %.1f fps", want, 1e6 / (P * want));
-        /* turbo: how much the GPU has to do is only seen at the faster rate. One that didn't last isn't tried again
-         * for a while, each time twice as long. */
-        if (want < s->lock_n) {
-            s->lock_faster_at = now;
-        } else if (s->lock_faster_at && now - s->lock_faster_at < 8000000 && frames_on()) {
-            s->lock_hold = s->lock_hold ? (s->lock_hold < 80000000 ? s->lock_hold * 2 : s->lock_hold) : 10000000;
-            if (s->lock_free_until < now + s->lock_hold)
+        /* Some of the work is only seen at the faster rate (turbo: the GPU's). One that didn't last isn't tried again for a
+         * while, each time twice as long; one that lasted half a minute starts over with that. */
+        if (made) { /* only one that ended within 8 s */
+            if (want < s->lock_n) {
+                s->lock_faster_at = now;
+            } else if (s->lock_faster_at && now - s->lock_faster_at < 8000000 && frames_on()) {
+                s->lock_hold = s->lock_hold ? (s->lock_hold < 80000000 ? s->lock_hold * 2 : s->lock_hold) : 10000000;
+                if (s->lock_free_until < now + s->lock_hold)
+                    s->lock_free_until = now + s->lock_hold;
+                s->lock_faster_at = 0;
+            }
+        } else if (want == 1 || (s->lock_n > 1 && want > s->lock_n)) {
+            const bool lasted = s->lock_faster_at && now - s->lock_faster_at > 30000000;
+            s->lock_hold = cadence_hold(s->lock_hold, lasted);
+            if (want > 1 && s->lock_free_until < now + s->lock_hold)
                 s->lock_free_until = now + s->lock_hold;
-            s->lock_faster_at = 0;
+        } else {
+            s->lock_faster_at = now;
         }
         s->lock_n = want;
         s->lock_display_us = 0;
@@ -1296,7 +1370,7 @@ static void sess_cadence(ps5xr_session *s, uint64_t latency)
             s->lock_late++;
     }
     if (s->lock_display_us)
-        s->lock_miss = s->lock_miss * 0.95 + (late ? 0.05 : 0.0);
+        s->lock_miss = cadence_miss(s->lock_miss, late, made);
     s->lock_display_us = (uint64_t)target;
     const double start = target - lead;
     if (start > (double)now) {
@@ -1389,6 +1463,7 @@ static XrResult x_WaitFrame_body(XrSession session, const XrFrameWaitInfo *wait,
 static XrResult XRAPI_CALL x_WaitFrame(XrSession session, const XrFrameWaitInfo *wait, XrFrameState *fs)
 {
     render_probe_call(PROBE_CALL_WAIT, 0, 0);
+    prof_here(PROF_WAIT);
     const XrResult rc = x_WaitFrame_body(session, wait, fs);
     render_probe_call(PROBE_CALL_WAIT, 1, rc);
     return rc;
@@ -1463,6 +1538,8 @@ static XrResult x_EndFrame_body(XrSession session, const XrFrameEndInfo *info)
         s->busy_var = s->busy_var * 0.95 + d * d * 0.05;
         /* nearly all frames are under this: the mean plus two deviations */
         s->busy_peak_us = s->busy_est_us + 2.0 * sqrt(s->busy_var);
+        s->busy_last[s->busy_n++ % CADENCE_FRAMES] = (float)busy;
+        gpustart_cost(busy, 2.0 * 0.98 * 1001000.0 / (double)psvr2_refresh_hz()); /* 60 at the headset's 120 */
     }
     s->busy_cur_us = 0;
     s->tm_end_out = t_out;
@@ -1512,6 +1589,7 @@ static XrResult x_EndFrame_body(XrSession session, const XrFrameEndInfo *info)
 static XrResult XRAPI_CALL x_EndFrame(XrSession session, const XrFrameEndInfo *info)
 {
     render_probe_call(PROBE_CALL_END, 0, 0);
+    prof_here(PROF_END);
     const XrResult rc = x_EndFrame_body(session, info);
     render_probe_call(PROBE_CALL_END, 1, rc);
     return rc;
@@ -1599,9 +1677,6 @@ static XrResult end_frame(ps5xr_session *s, const XrFrameEndInfo *info)
         s->out_cost.comp_ms += s->perf.comp_gpu_ms;
         s->out_cost.frame_ms += (double)(now_us - s->out_cost.last) / 1000.0;
         s->out_cost.n++;
-        s->hz_cost.busy_ms += s->busy_est_us / 1000.0;
-        s->hz_cost.peak_ms += s->busy_peak_us / 1000.0;
-        s->hz_cost.locked += s->lock_n > 1;
         /* the speed learner while the game runs (at 600 counted frames, then every 3000), not only at a clean
          * xrDestroySession: players close a game from the system, which never ends its session, so Moss II (441:
          * 33-41 fps, 29 ms a frame at 3400x3468) launched at the same size every time and nothing was learned */
@@ -1619,11 +1694,11 @@ static XrResult XRAPI_CALL x_EnumerateDisplayRefreshRatesFB(XrSession session, u
 {
     if (!sess_get(session))
         return XR_ERROR_HANDLE_INVALID;
-    static const float all[3] = {60.0f, 90.0f, 120.0f};
-    *count = 3;
+    static const float all[2] = {60.0f, 120.0f}; /* refresh_mode: the headset runs at 120 either way */
+    *count = 2;
     if (!cap)
         return XR_SUCCESS;
-    if (cap < 3)
+    if (cap < 2)
         return XR_ERROR_SIZE_INSUFFICIENT;
     memcpy(rates, all, sizeof all);
     return XR_SUCCESS;
@@ -1644,11 +1719,11 @@ static XrResult XRAPI_CALL x_RequestDisplayRefreshRateFB(XrSession session, floa
     if (!s)
         return XR_ERROR_HANDLE_INVALID;
     int mode;
-    if (rate == 0.0f || (rate > 85 && rate < 95))
-        mode = PSVR2_MODE_90;
+    if (rate == 0.0f) /* the runtime's own choice: what it is */
+        mode = s->mode;
     else if (rate > 115 && rate < 125)
         mode = PSVR2_MODE_120;
-    else if (rate > 55 && rate < 65)
+    else if (rate > 55 && rate < 95) /* 72, 80 and 90 aren't offered, and a game that asks all the same gets 60 */
         mode = PSVR2_MODE_120_HALF;
     else
         return XR_ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB;
@@ -1662,10 +1737,13 @@ static XrResult XRAPI_CALL x_RequestDisplayRefreshRateFB(XrSession session, floa
         return XR_SUCCESS;
     }
     s->mode = mode;
-    XRLOG("session: refresh %.0f asked for: the headset starts at it", (double)(rate == 0.0f ? 90.0f : rate));
+    float to = 0;
+    x_GetDisplayRefreshRateFB(session, &to);
+    XRLOG("session: refresh %.0f asked for: the game runs on %.0f, the headset at %.0f", (double)rate, (double)to,
+          mode == PSVR2_MODE_90 ? 90.0 : 120.0);
     XrEventDataDisplayRefreshRateChangedFB e = {XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB};
     e.fromDisplayRefreshRate = from;
-    e.toDisplayRefreshRate = rate == 0.0f ? 90.0f : rate;
+    e.toDisplayRefreshRate = to;
     inst_push_event(s->inst, &e, sizeof e);
     return XR_SUCCESS;
 }

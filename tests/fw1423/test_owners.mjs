@@ -173,5 +173,22 @@ for (const scenario of [
   expect(`${scenario.name}: and starts again`, second.refused?.length === 0, `${(second.refused || [second.error]).join('\n')}\n${refusals(root)}`);
 }
 
+// The mods' downloads folder from before a firmware update: another user's, 0755 (this console, 12-28: RESIDENT EVIL 7's
+// REFramework couldn't be downloaded, "fs.mkdir ...: Permission denied"). The app can't open it, gv-tool can.
+{
+  const root = join(WORK, 'mods', 'console-root'), at = path => `${root}${path}`;
+  seed(root, {});
+  for (const path of ['/data/ghostvr/mods', '/data/ghostvr/mods/REFramework-nightly', '/data/ghostvr/mods/REFramework-nightly/nightly-01470']) {
+    mkdirSync(at(path), {recursive: true});
+    chmodSync(at(path), 0o755);
+    execFileSync('/usr/bin/xattr', ['-w', 'gv.owner', 'old', at(path)]);
+  }
+  const folder = '/data/ghostvr/mods/REFramework-nightly/nightly-01481';
+  const run = as('app', root, ['app.mjs', 'mods', folder], {});
+  expect('another user\'s mods folder refuses the app at first', /[Pp]ermission|EACCES/.test(run.first || ''), JSON.stringify(run));
+  expect('gv-tool opens it and what is in it, and the download goes in', !run.error && run.opened === 3 && existsSync(at(folder)), `${run.error}\n${tail(run)}\n${refusals(root)}`);
+  expect('and it is left alone once it is open', run.again === 0, String(run.again));
+}
+
 console.log(failed ? `fw1423 owners: ${failed} FAILED` : 'fw1423 owners: PASS');
 process.exit(failed ? 1 : 0);

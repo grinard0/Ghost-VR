@@ -7,6 +7,7 @@
 #include "psvr2.h"
 #include "psvr2_null.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,6 +143,23 @@ int psvr2_begin_frame(uint64_t frame, uint64_t *display_us)
     if (g_null.paced) {
         static uint64_t refresh;
         const double P = beat_us();
+        if (g_null.stall_us) {
+            usleep(g_null.stall_us);
+            g_null.stall_us = 0;
+        }
+        if (g_null.spaced) {
+            static uint64_t began;
+            if (psvr2_now_us() < began + (uint64_t)P - 300)
+                usleep((unsigned)(began + (uint64_t)P - 300 - psvr2_now_us()));
+            const uint64_t t = psvr2_now_us();
+            double took = began ? floor((double)(t - began) / P + 0.5) : 1;
+            took = took < 1 ? 1 : took > 6 ? 6 : took;
+            began = t;
+            const uint64_t soonest = (uint64_t)((double)(t - t0_us + 11300) / P) + 1 + (uint64_t)(took - 1);
+            refresh = refresh + 1 > soonest ? refresh + 1 : soonest;
+            *display_us = display_now = t0_us + (uint64_t)((double)refresh * P);
+            return 0;
+        }
         const uint64_t soonest = (uint64_t)((double)(psvr2_now_us() - t0_us + 6000) / P) + 1;
         refresh = refresh + 1 > soonest ? refresh + 1 : soonest;
         const uint64_t at = t0_us + (uint64_t)((double)refresh * P), now = psvr2_now_us();

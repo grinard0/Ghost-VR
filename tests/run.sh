@@ -6,6 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/ghostvr-tests
 mkdir -p "$out"
+. tests/compiler.sh
 fail=0
 for t in tests/test_*.c; do
     bin=$out/$(basename "$t" .c)
@@ -742,6 +743,50 @@ if [ -f "$mgw_inc/dxgiformat.h" ] && [ -f "$vk/include/vulkan/vulkan_core.h" ]; 
 else
     echo "formats: skipped (no mingw dxgiformat.h or Vulkan headers)"
 fi
+# PS5XR takes the GPU's start off the thread that draws (xr_gpustart.c): the driver's suspend point held a RESIDENT EVIL 7
+# frame up for 16 ms; and a look at the controllers before the picture starts leaves the player's VR settings on (xr_set.c)
+for san in address,undefined thread; do
+    cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=$san -DGPUSTART_TEST -DPS5XR_HOSTED=1 -Ipc/ps5xr/runtime/src -Icore \
+        -Ipc/ps5xr/third_party/openxr/include -I"${RADV_INCLUDE:-pc/refs/Vulkan-Headers/include}" -o "$out/test_gpustart" \
+        tests/pc/test_gpustart.c pc/ps5xr/runtime/src/xr_gpustart.c && "$out/test_gpustart" || fail=1
+done
+# and asks for the graphics clock a title starts with (xr_clock.c), against a stand-in for its driver
+for san in address,undefined thread; do
+    cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=$san -DCLOCK_TEST -DPS5XR_HOSTED=1 -Ipc/ps5xr/runtime/src -Icore \
+        -Ipc/ps5xr/third_party/openxr/include -I"${RADV_INCLUDE:-pc/refs/Vulkan-Headers/include}" -o "$out/test_clock" \
+        tests/pc/test_clock.c && "$out/test_clock" || fail=1
+done
+# the debug port's `prof`: a game's thread is seen where it really is (xr_prof.c)
+cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Ipc/ps5xr/runtime/src -o "$out/test_prof" \
+    tests/pc/test_prof.c pc/ps5xr/runtime/src/xr_prof.c && "$out/test_prof" || fail=1
+mkdir -p "$out/vr-early" && find "$out/vr-early" -type f -delete &&
+    cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DPS5XR_HOSTED=1 -Ipc/ps5xr/runtime/src -Icore \
+        -Ipc/ps5xr/third_party/openxr/include -I"${RADV_INCLUDE:-pc/refs/Vulkan-Headers/include}" -o "$out/test_set_early" \
+        tests/pc/test_set_early.c pc/ps5xr/runtime/src/xr_set.c && "$out/test_set_early" "$out/vr-early" || fail=1
+# Wine's waits look at a shared event before they sleep (pc/wine-kit/patches/1905) and then sleep on its own cell (1906), the
+# headers out of the patches: no signal lost or taken twice, the server's word and the caller's timeout kept, nobody forgotten
+sync=pc/prospero-win-src/wine/patches/0885-server-ps5-shared-sync-word.patch
+if [ -f "$sync" ]; then
+    rm -rf "$out/sync" && mkdir -p "$out/sync"
+    python3 - "$out/sync" "$sync" pc/wine-kit/patches/1905-*.patch pc/wine-kit/patches/1906-*.patch <<'PY' || fail=1
+import re, subprocess, sys
+for patch in sys.argv[2:]:
+    for part in re.split(r'^(?=diff --git )', open(patch).read(), flags=re.M):
+        m = re.search(r'^\+\+\+ b/include/wine/(ps5_sync_\w+\.h)$', part, re.M)
+        if m:
+            part = part[part.index('\n--- ') + 1:]
+            part = re.sub(r'^(---|\+\+\+) (/dev/null|[ab]/include/wine/(.*))$', lambda k: f'{k[1]} {k[2] if k[2] == "/dev/null" else k[3]}', part, flags=re.M)
+            subprocess.run(['patch', '-s', '-p0', '-d', sys.argv[1]], input=part, text=True, check=True)
+PY
+    for san in address,undefined thread; do
+        for t in spin sleep; do
+            cc -std=gnu11 -O2 -g -Wall -Wextra -Werror -fsanitize=$san -I"$out/sync" -o "$out/test_sync_$t" "tests/pc/test_sync_$t.c" &&
+                "$out/test_sync_$t" || fail=1
+        done
+    done
+else
+    echo "sync spin and sleep: skipped (no pc/prospero-win-src)"
+fi
 # PS5XR tells the tracker's relocalising from the head's samples and places LOCAL again (Ghost Town 387, SC5 366)
 cc -std=gnu11 -O1 -Wall -Wextra -Werror -Ipc/ps5xr/runtime/src -o "$out/test_relocalise" tests/pc/test_relocalise.c -lm &&
     "$out/test_relocalise" || fail=1
@@ -751,7 +796,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/pc_layers" \
-        tests/pc/test_layers.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_layers.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     # XR_PS5XR_reattach_action_sets: OpenComposite's inputs onto the running session, no restart (test_reattach.c)
@@ -759,7 +804,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_reattach" \
-        tests/pc/test_reattach.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_reattach.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_reattach" 2>"$out/test_reattach.log" || { tail -5 "$out/test_reattach.log"; fail=1; }
@@ -768,7 +813,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_hand_pose" \
-        tests/pc/test_hand_pose.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_hand_pose.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_hand_pose" 2>"$out/test_hand_pose.log" || { tail -5 "$out/test_hand_pose.log"; fail=1; }
@@ -777,7 +822,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_window_view" \
-        tests/pc/test_window_view.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_window_view.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_window_view" 2>"$out/test_window_view.log" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
@@ -786,7 +831,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_pad_tell" \
-        tests/pc/test_pad_tell.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_pad_tell.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_pad_tell" 2>"$out/test_pad_tell.log" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || { tail -5 "$out/test_pad_tell.log"; fail=1; }
@@ -795,7 +840,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_view_width" \
-        tests/pc/test_view_width.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_view_width.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_view_width" 2>"$out/test_view_width.log" || { tail -5 "$out/test_view_width.log"; fail=1; }
@@ -804,7 +849,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_mem_learn" \
-        tests/pc/test_mem_learn.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_mem_learn.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_mem_learn" 2>"$out/test_mem_learn.log" || { tail -5 "$out/test_mem_learn.log"; fail=1; }
@@ -813,7 +858,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror \
         -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_dmem_holders" \
-        tests/pc/test_dmem_holders.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        tests/pc/test_dmem_holders.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_dmem_holders" || fail=1
@@ -827,10 +872,10 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     rm -f "$out/test_made"
     cc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
         -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_made" \
-        tests/pc/test_made.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c $rt/xr_vulkan.c \
+        tests/pc/test_made.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c $rt/xr_vulkan.c \
         $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c \
         $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 | grep -v 'ld: warning' || true
-    mkdir -p "$out/made120" "$out/made90" "$out/turbo90" "$out/eyes120" "$out/eyes90"
+    mkdir -p "$out/made120" "$out/made90" "$out/turbo90" "$out/held120" "$out/eyes120" "$out/eyes90"
     made() { PW_PS5XR_OUTPUT_SCALE=0.5 "$out/test_made" "$@" >"$out/test_made.txt" 2>"$out/test_made.log" &&
         tail -1 "$out/test_made.txt" || { grep FAIL "$out/test_made.txt"; tail -5 "$out/test_made.log"; fail=1; }; }
     made scenes 1000 1024
@@ -839,6 +884,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     made live "$out/made90" 90
     made live "$out/eyes120" 120 turns # a game that draws one eye at a time: both eyes at one moment at every refresh
     made live "$out/eyes90" 90 turns
+    made live "$out/held120" 120 heldup # a loading screen holds the headset's thread up once: every refresh is still answered after it
     made live "$out/turbo90" 90 turbo # xrEndFrame doesn't wait for the GPU: a game that took turns with it gets its full rate
     # Frame generation asked for with no room for its buffers (707, "fg 2x doing nothing"): the log says which memory, the
     # performance view "off: memory", the game plays on
@@ -849,7 +895,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     rm -f "$out/test_quads"
     cc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
         -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_quads" \
-        tests/pc/test_quads.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c $rt/xr_vulkan.c \
+        tests/pc/test_quads.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c $rt/xr_vulkan.c \
         $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c \
         -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 | grep -v 'ld: warning' || true
     rm -rf "$out/quads" && mkdir -p "$out/quads"
@@ -881,7 +927,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     rm -f "$out/pc_picture"
     cc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror -DPS5XR_HOSTED=1 -I$rt \
         -Itests/pc -Icore -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/pc_picture" \
-        tests/pc/test_picture.c ps4/gpu/filter.c ps4/gpu/compose.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c \
+        tests/pc/test_picture.c ps4/gpu/filter.c ps4/gpu/compose.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c \
         $rt/xr_input.c $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan \
         -Wl,-rpath,"$vk/lib" 2>&1 | grep -v 'ld: warning' || true
     rm -rf "$out/vr" && mkdir -p "$out/vr/a" "$out/vr/b" "$out/vr/c"
@@ -907,7 +953,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     reload_image() { # $1 the debug server's source, $2 the image
         cc -std=gnu11 -O1 -g -w -dynamiclib -DPS5XR_HOSTED=1 -DPSVR2_NULL_DEBUG_SERVER -I$rt -Itests/pc -Icore \
             -Iremote/backend -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -install_name @rpath/wineopenxr.so \
-            -o "$2" $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c \
+            -o "$2" $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c \
             $rt/xr_tv.c "$1" tests/pc/psvr2_null.c tests/pc/reload_bridge.c remote/tests/mac_runtime/bridge_sim.c \
             core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 | grep -v 'ld: warning' || true
     }
@@ -973,6 +1019,14 @@ if command -v lua >/dev/null; then
         { grep -E '^FAIL|lua:' "$out/refw-settings.txt" | head -20; fail=1; }
 else
     echo "settings script: skipped (no lua)"
+fi
+# RE7 VR Reloaded's scripts made cheaper on the console, with the same answers: hooks and hands (reloaded), the small helpers
+# (helpers), what is looked up once a frame (frame)
+if command -v lua >/dev/null; then
+    for t in reloaded helpers frame; do
+        lua "tests/refw/${t}_test.lua" >"$out/refw-$t.txt" 2>&1 && tail -1 "$out/refw-$t.txt" ||
+            { grep -E '^FAIL|lua:' "$out/refw-$t.txt" | head -20; fail=1; }
+    done
 fi
 # Our REFramework plugin (pc/refw/gvr_window.c, REFramework's menu in the headset, w27) under Wine with Wine's D3D12
 if [ -x "$oc_wine/bin/wine" ]; then

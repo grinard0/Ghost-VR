@@ -12,6 +12,7 @@
  * Hmd2's linear T# points at. After the copy's fence, psvr2_submit hands the
  * buffer to Hmd2's reprojection with the pose it was rendered with.
  */
+#include "xr_gpustart.h"
 #include "xr_internal.h"
 
 #include <math.h>
@@ -2210,6 +2211,14 @@ static void shrink_job(const ps5xr_session *s, int e, const XrSwapchainSubImage 
 }
 
 /* Every layer job, recorded after the projection copy into out_buf[buf]. */
+/* This pass writes all of eye e, whatever was there. */
+static bool covers_eye(ps5xr_session *s, const pass_job *j, uint32_t e)
+{
+    return j->sc && !j->inset && !j->blind && (j->pc.mode[1] & LP_ALIGNED) && j->pc.out_dim[2] == e * s->eye_w &&
+           !j->pc.rect[0] && !j->pc.rect[1] && j->pc.rect[2] == s->eye_w && j->pc.rect[3] == s->eye_h &&
+           (j->filtered ? s->fl_view : sc_view(s, j->sc, (uint32_t)j->sc->last_released)) != VK_NULL_HANDLE;
+}
+
 static void record_layer_jobs(ps5xr_session *s, VkCommandBuffer cb, int buf, const pass_job *jobs, uint32_t count,
                               VkPipeline pipeline, VkPipeline inset)
 {
@@ -2733,7 +2742,10 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
                       VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     }
-    if (!copy_base)
+    /* An aligned first layer writes every pixel of both eyes itself (layer.comp): nothing to clear under it, and 94 MB of
+     * zeroes a frame cost the GPU as much as a good part of the pass. */
+    const bool whole = njobs >= 2 && covers_eye(s, &jobs[0], 0) && covers_eye(s, &jobs[1], 1);
+    if (!copy_base && !whole)
         s->vk.CmdFillBuffer(cb, s->out_buf[buf], 0, VK_WHOLE_SIZE, 0);
     /* the picture check (xr_internal.h): due every picture_check seconds */
     const uint64_t pic_now = psvr2_now_us();
@@ -2778,6 +2790,7 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
         XRLOG("compositor: submit -> %d", r);
         return r == VK_ERROR_DEVICE_LOST ? XR_ERROR_SESSION_LOST : XR_ERROR_RUNTIME_FAILURE;
     }
+    gpustart_frame();
     s->ts_begun = false;
     if (set[VRSET_TURBO] != 0.0f && frames_on() && !pic_due) {
         /* the game goes on with its next frame while the GPU finishes this one; its picture is shown when it has

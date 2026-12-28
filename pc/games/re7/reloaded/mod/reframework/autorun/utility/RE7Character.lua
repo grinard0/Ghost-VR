@@ -81,10 +81,21 @@ function CHAR.is_known_profile_key(key)
     return false
 end
 
+-- Ghost VR: the same few names are asked for all the time; each is worked out once.
+local known_names = {}
 function CHAR.normalize_profile_name(raw)
     if raw == nil then
         return CHAR.get_default_profile_key()
     end
+    local kept = known_names[raw]
+    if kept == nil then
+        kept = CHAR.work_out_profile_name(raw)
+        if type(raw) == "string" then known_names[raw] = kept end
+    end
+    return kept
+end
+
+function CHAR.work_out_profile_name(raw)
     local name = tostring(raw):lower()
     if ALIAS_TO_PROFILE[name] then
         return ALIAS_TO_PROFILE[name]
@@ -114,8 +125,20 @@ function CHAR.display_name(key)
     return CHAR.DISPLAY_NAME[key] or key
 end
 
+-- Ghost VR: a player's name is asked for 14 times a frame; it is read once in it.
+local named, named_at, named_as = nil, -1, ""
+local look_for_name
 local function player_go_name(player)
     if player == nil then return "" end
+    local frame = rawget(_G, "__ps5_frame")
+    if frame == nil then return look_for_name(player) end
+    if frame ~= named_at or not rawequal(player, named) then
+        named, named_at, named_as = player, frame, look_for_name(player)
+    end
+    return named_as
+end
+
+look_for_name = function(player)
     local go_name = ""
     pcall(function() go_name = player:call("get_Name") or "" end)
     if go_name ~= "" then return go_name end

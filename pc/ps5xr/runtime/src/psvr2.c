@@ -207,6 +207,32 @@ static int loaded_module(const char *file)
     return -1;
 }
 
+/* A loaded module's handle and parts, for xr_gpustart.c; how many parts, or -1 when it isn't loaded. */
+int psvr2_module_data(const char *file, int *handle, uintptr_t addr[4], uint32_t size[4], int prot[4])
+{
+    module_info_t mi;
+    int h = loaded_module(file);
+    if (h < 0 && !strncmp(file, "libSce", 6)) { /* the system's aren't listed (14.23: 17, all the title's): by its path, as pad_module does */
+        char path[128];
+        int res = 0;
+        snprintf(path, sizeof path, "/%s/common/lib/%s", sceKernelGetFsSandboxRandomWord(), file);
+        h = sceKernelLoadStartModule(path, 0, NULL, 0, NULL, &res);
+    }
+    memset(&mi, 0, sizeof mi);
+    mi.size = sizeof mi;
+    if (h < 0 || sceKernelGetModuleInfo(h, &mi) != 0)
+        return -1;
+    mi.name[sizeof mi.name - 1] = 0;
+    const char *slash = strrchr(mi.name, '/');
+    if (strcmp(slash ? slash + 1 : mi.name, file) != 0)
+        return -1;
+    *handle = h;
+    const int n = mi.nseg < 4 ? (int)mi.nseg : 4;
+    for (int i = 0; i < n; i++)
+        addr[i] = mi.seg[i].addr, size[i] = mi.seg[i].size, prot[i] = mi.seg[i].prot;
+    return n;
+}
+
 static int load_sysmodule(uint32_t id, const char *name)
 {
     int rc = sceSysmoduleLoadModule(id);

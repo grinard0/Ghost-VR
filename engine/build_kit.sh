@@ -94,8 +94,9 @@ for runtime in kit012 pw020 kit028; do
 done
 # Wine's Unix modules we change, laid only over the builds each one's replaces.txt lists by size (tiles.js
 # unixFixFor): winebus with the PS5's special controllers (pc/winebus/build_unix.sh), wineserver that lets go
-# of mapped files and wineps5 with the microphone (pc/wine-kit/build.sh, on Linux).
-for module in winebus wineserver wineps5; do
+# of mapped files and wineps5 with the microphone (pc/wine-kit/build.sh, on Linux), and ntdll whose waits look at their
+# event for a moment before they sleep (pc/ntdll/build.sh: RESIDENT EVIL 7, 12-28).
+for module in winebus wineserver wineps5 ntdll; do
   [[ -f pc/$module/out/$module.prx ]] || { echo "no pc/$module/out/$module.prx" >&2; exit 1; }
   while read -r size _; do
     [[ $size =~ ^[0-9]+$ ]] || continue
@@ -103,6 +104,15 @@ for module in winebus wineserver wineps5; do
     cp "pc/$module/out/$module.prx" "$fix/$module/$size/"
   done < "pc/$module/replaces.txt"
 done
+# kit048's own server, from the same source as its ntdll (pc/ntdll/build.sh): both have to know that a thread sleeps on
+# the event's own cell, or a wake-up between processes is slower than before (patches/1906)
+mkdir -p "$fix/wineserver/785307"
+cp pc/ntdll/out/wineserver.prx "$fix/wineserver/785307/"
+# RESIDENT EVIL 7's VR Reloaded as it is in this tree: the runtime on the release has the scripts of the day it was made
+# (tiles.js addonFixesFor lays these over a runtime that has the add-on)
+mkdir -p "$fix/addons/re7-reloaded/mod/reframework"
+cp -R pc/games/re7/reloaded/files "$fix/addons/re7-reloaded/"
+cp -R pc/games/re7/reloaded/mod/reframework/autorun "$fix/addons/re7-reloaded/mod/reframework/"
 # Wine's Windows modules we change (pc/wine-kit/build.sh out/<arch>), each under the size of the kit file it
 # replaces (tiles.js peFixFor): GVR_PE_FIX holds that pe/<arch>/<name>/<size>/ tree
 [[ -d ${GVR_PE_FIX:-pc/wine-kit/out/pe} ]] && cp -R "${GVR_PE_FIX:-pc/wine-kit/out/pe}" "$fix/pe"
@@ -123,7 +133,7 @@ for runtime in pc/dl/playden-kit-*-runtime; do
   [[ -f $to/winegstreamer.dll ]] && continue
   mkdir -p "$to" && python3 pc/wine-kit/patch_d3d_manager.py "$dll" "$to/winegstreamer.dll" >/dev/null
 done
-( cd "$fix" && zip -qr9X "$OLDPWD/$kit/runtime-fix.zip" win pcvr ntdll capture winebus wineserver wineps5 $([[ -d pe ]] && echo pe) )
+( cd "$fix" && zip -qr9X "$OLDPWD/$kit/runtime-fix.zip" win pcvr addons ntdll capture winebus wineserver wineps5 $([[ -d pe ]] && echo pe) )
 rm -rf "$fix"
 [[ -f engine/out/gv-tool.elf ]] && cp engine/out/gv-tool.elf "$kit/"
 # G3: Ghost VR's Steam host (engine/steam-host, Playden's with C:\ghostvr paths), copied beside Valve's client by the

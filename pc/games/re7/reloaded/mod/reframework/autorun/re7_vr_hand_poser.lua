@@ -468,13 +468,19 @@ local function find_lr_joint_pair(left_bone)
     return nil
 end
 
-local function joint_ptr_alive(j)
-    if not j then return false end
-    local ok = false
-    pcall(function()
-        if j.get_address then ok = (j:get_address() or 0) ~= 0 else ok = true end
-    end)
-    return ok
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local joint_ptr_alive
+do
+    local function there(j)
+        local get = j.get_address
+        if get then return (get(j) or 0) ~= 0 end
+        return true
+    end
+    function joint_ptr_alive(j)
+        if not j then return false end
+        local ok, is = pcall(there, j)
+        return ok and is
+    end
 end
 
 local rh_apply_cache = {

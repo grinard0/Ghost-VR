@@ -28,11 +28,14 @@ export const REFW_SETTINGS = ['re2_fw_config.txt VR_ForceAntiAliasing=false', 'r
 /** Class settings added since a tile was made: put in its [settings] once, unless it names that key. */
 export const SETTINGS_ADDED = {refw: ['re2_fw_config.txt FirstPerson_Enabled=true']};
 
-// Quest games run at the 90 Hz a Quest 3 gives them, not at PS VR2's 120. Venture told them 120, and a game that steps its
-// world once a refresh had a third more to compute than on a Quest: The Thrill of the Fight 2 (616) simulated 120 steps a
-// second, fell behind them in a match and ran at 2 fps ("Game stalled: 1.076s ... ticks: 129") at 6 ms of graphics a frame.
-// PS5XR starts the headset at this rate and Venture tells the game PS5XR's (asked for later, the headset already runs).
-export const QUEST_RATE = 'PW_PS5XR_REFRESH=90';
+// Quest games run at 60 and the headset shows them at its 120, reprojected, as every game here (user, 12-28). Venture told
+// them 120 once, and a game that steps its world once a refresh had more to compute than on a Quest: The Thrill of the
+// Fight 2 (616) simulated 120 steps a second, fell behind them in a match and ran at 2 fps ("Game stalled: 1.076s ...
+// ticks: 129") at 6 ms of graphics a frame. Up to 1.4.17 they got a Quest 3's 90, with the headset at 90 Hz too.
+// PS5XR starts with this rate and Venture tells the game PS5XR's (asked for later, the headset already runs).
+export const QUEST_RATE = 'PW_PS5XR_REFRESH=60';
+/** What Ghost VR itself put there before: replaced, where any other rate is the tile's own. */
+export const OLD_QUEST_RATE = 'PW_PS5XR_REFRESH=90';
 
 // RE Engine games start at PS VR2's own 2000x2040 per eye, not at the 3400x3468 every other PC game is tried at first.
 // RE7 drew 40 fps there, 32 at 2360x2407, and had no memory at 2440x2489 (research/06 7c), and no RE Engine report ever
@@ -64,14 +67,13 @@ const COMMON_ENV = ['MESA_VK_WSI_HEADLESS_SWAPCHAIN=true', DXVK_ENV];
 // The PC runtime every method is on: runtimes.json's `current` (engine/release.py writes it from
 // pc/upstream.json's kit, the newest prospero-win build Playden ships). Tiles made on an older one move
 // to it as the app starts (tiles.js moveRuntimes).
-// REFramework games stay on pw020 (prospero-win v0.2.0's Wine): on kit020 RE2 ended 2 s in, REFramework's
-// dinput8.dll reading its thread-local data on Wine's in-process gamepad driver thread, which has none
-// (console 11-08: "page fault on read access to 0000000000000018" at dinput8+0x21dd6, thread installing
-// winexinput.sys; the same tile on pw020 with the new shell ran at 34 fps handed). pc/upstream.json `keep`
-// carries pw020's release parts on; tools/upstream's routine tries REFramework on every new kit.
+// REFramework games had stayed on pw020 (prospero-win v0.2.0's Wine) since RE2 ended 2 s in on kit020 (console 11-08):
+// REFramework's dinput8.dll read its thread-local data on Wine's hosted gamepad driver thread, which had none. kit048's
+// Wine gives those threads theirs (prospero-win 1066), and RE7 ran on it on the console (12-28), so they are on the newest
+// one like every other PC game: 225 patches later, with the shared event words the game's job threads wake up through.
 // Quest games (Venture) stay on kit012: Venture is only verified there and needs its address layout
 // (a 384 GiB guest arena below 1 TiB, the Quest session 11-08).
-export const RUNTIME = {refw: 'pw020', quest: 'kit012', default: RELEASE.current || 'kit012'};
+export const RUNTIME = {quest: 'kit012', default: RELEASE.current || 'kit012'};
 
 // G3, Steam online (research/13-steam-host-g3.md): Valve's own Steam client, signed in as the player, runs beside the
 // game in a second process of the game's title on the same Wine server, as Playden's Steam features = Online

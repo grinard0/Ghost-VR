@@ -1183,11 +1183,10 @@ function MESH._cfg(key, fallback)
     return v
 end
 
+function MESH._ask_valid(obj) return obj:call("get_Valid") end
 function MESH._managed_alive(obj)
     if obj == nil then return false end
-    local ok, valid = pcall(function()
-        return obj:call("get_Valid")
-    end)
+    local ok, valid = pcall(MESH._ask_valid, obj)
     if ok and valid ~= nil then return valid == true end
     return true
 end

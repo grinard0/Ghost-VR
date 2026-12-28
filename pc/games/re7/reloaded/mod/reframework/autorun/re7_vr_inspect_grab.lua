@@ -117,17 +117,23 @@ local function get_vrmod()
     return rawget(_G, "vrmod")
 end
 
-local function managed_alive(obj)
-    if not obj then return false end
-    local ok, valid = pcall(function()
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local managed_alive
+do
+    local function valid_of(obj)
         if obj.get_Valid then return obj:get_Valid() end
         if obj.call then return obj:call("get_Valid") end
         return true
-    end)
-    if ok and valid == false then return false end
-    local ok2, addr = pcall(function() return obj:get_address() end)
-    if ok2 and (addr == nil or addr == 0) then return false end
-    return true
+    end
+    local function address_of(obj) return obj:get_address() end
+    function managed_alive(obj)
+        if not obj then return false end
+        local ok, valid = pcall(valid_of, obj)
+        if ok and valid == false then return false end
+        local ok2, addr = pcall(address_of, obj)
+        if ok2 and (addr == nil or addr == 0) then return false end
+        return true
+    end
 end
 
 local function is_vec3(v)
@@ -896,13 +902,16 @@ do
     local ig_poser = nil
     pcall(function() ig_poser = require("re7_vr_hand_poser") end)
 
-    local function ig_safe_call(obj, method, ...)
-        if not obj then return nil end
-        local ok, val = pcall(function(...)
-            return obj:call(method, ...)
-        end, ...)
-        if ok then return val end
-        return nil
+    -- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+    local ig_safe_call
+    do
+        local function do_call(obj, method, ...) return obj:call(method, ...) end
+        function ig_safe_call(obj, method, ...)
+            if not obj then return nil end
+            local ok, val = pcall(do_call, obj, method, ...)
+            if ok then return val end
+            return nil
+        end
     end
 
     local function ig_collect_tfs_for_poser()

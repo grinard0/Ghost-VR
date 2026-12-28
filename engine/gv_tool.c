@@ -655,6 +655,34 @@ static int do_unbind(void) {
   return 0;
 }
 
+// open: a folder of Ghost VR's and the folders in it (three down) open to everyone, whoever made them. The app opens its
+// own; /data/ghostvr/mods from a firmware or an app that ran as another user stayed 0755, and a mod's download ended with
+// "fs.mkdir /data/ghostvr/mods/REFramework-nightly/...: Permission denied" (RESIDENT EVIL 7 on 14.23, 12-28).
+static unsigned open_down(const char *folder, int depth) {
+  struct stat st;
+  if (lstat(folder, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+  unsigned n = (st.st_mode & 0777) != 0777 && open_up(folder);
+  DIR *dir = depth ? opendir(folder) : NULL;
+  for (struct dirent *e; dir && (e = readdir(dir));) {
+    char path[PATH_MAX];
+    if (e->d_name[0] == '.' || snprintf(path, sizeof path, "%s/%s", folder, e->d_name) >= (int)sizeof path) continue;
+    n += open_down(path, depth - 1);
+  }
+  if (dir) closedir(dir);
+  return n;
+}
+
+static int do_open(void) {
+  const char *path = arg("path");
+  const char *own = strstr(path, "/data/ghostvr/");
+#ifdef GV_CONSOLE
+  if (own != path) own = NULL;
+#endif
+  if (!own || strstr(path, "..")) return fail("open: only a folder of Ghost VR's");
+  say("ok {\"opened\":%u}", open_down(path, 3));
+  return 0;
+}
+
 // The Lapy helper's title rule takes the list only when it and its folder belong to root and nobody
 // else can write them, and the file is whole and has one name.
 static int do_allow(void) {
@@ -2251,7 +2279,7 @@ int main(void) {
     key_count++;
   }
   static const struct { const char *name; int (*run)(void); } verbs[] = {
-    {"art", do_art}, {"copy", do_copy}, {"allow", do_allow}, {"remove", do_remove}, {"rmtree", do_rmtree}, {"launch", do_launch},
+    {"art", do_art}, {"copy", do_copy}, {"open", do_open}, {"allow", do_allow}, {"remove", do_remove}, {"rmtree", do_rmtree}, {"launch", do_launch},
     {"api", do_api}, {"exports", do_exports}, {"clips", do_clips}, {"shots", do_shots}, {"shot", do_shot}, {"crashes", do_crashes}, {"titles", do_titles},
     {"apk", do_apk}, {"meta", do_meta}, {"nxm", do_meta}, {"words", do_words}, {"near", do_near}, {"unbind", do_unbind}, {"ownmem", do_ownmem}, {"ownwrite", do_ownwrite}, {"unixcall", do_unixcall}, {"lnk", do_lnk},
     {"modinfo", do_modinfo}, {"modput", do_modput}, {"modout", do_modout},

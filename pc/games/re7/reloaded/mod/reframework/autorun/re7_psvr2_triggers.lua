@@ -42,9 +42,10 @@ local function field(object, name)
     if ok then return result end
     return nil
 end
+local function address_of(object) return object:get_address() end
 local function alive(object)
     if object == nil then return false end
-    local ok, addr = pcall(function() return object:get_address() end)
+    local ok, addr = pcall(address_of, object)
     return ok and addr ~= nil and addr ~= 0
 end
 local function deny(reason) M.reason = reason; return 0 end

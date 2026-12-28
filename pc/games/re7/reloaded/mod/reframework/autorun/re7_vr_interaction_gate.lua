@@ -24,15 +24,19 @@ local GATE = {
     cine_hold_s = 0.12,
 }
 
-local function managed_alive(obj)
-    if obj == nil then return false end
-    local ok, alive = pcall(function()
-        if obj.get_address then
-            return obj:get_address() ~= 0
-        end
+-- Ghost VR: asked hundreds of times a frame, so nothing is made per call (same answers, tests/refw/helpers_test.lua)
+local managed_alive
+do
+    local function there(obj)
+        local get = obj.get_address
+        if get then return get(obj) ~= 0 end
         return true
-    end)
-    return ok and alive == true
+    end
+    function managed_alive(obj)
+        if obj == nil then return false end
+        local ok, alive = pcall(there, obj)
+        return ok and alive == true
+    end
 end
 
 local function re8()

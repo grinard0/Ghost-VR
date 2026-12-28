@@ -57,8 +57,8 @@ writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'u
   .replace("import {directCalls, isOnline, sweepOnline} from './steamonline.js';", 'const directCalls = () => false, isOnline = () => false, sweepOnline = () => [];')
   .replace("import {lastRunEnd, lastRunFacts} from './reports.js';", 'const lastRunEnd = tile => globalThis.__gv.runEnd?.[tile] ?? null, lastRunFacts = () => null;')
   .replace("import {cleanArgs} from './launchfile.js';", "const cleanArgs = text => String(text ?? '').replace(/[\\u0000-\\u001f]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 500);")
-  .replace("import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, VENTURE, VENTURE_EXE,\n  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, REFW_CAP} from './entry.js';",
-    programHomeSrc + addonSrc + "const makeEntry = null, entryIni = null, paramJson = null, withSteamOnline = entry => entry, gameData = key => globalThis.__gv.gamedata?.[key] || {}, OLD_WINEDEBUG = ['err+all,+loaddll', 'err+all,+loaddll,+dialog,+msgbox'], WINEDEBUG = 'err+all,warn+module,+loaddll,+dialog,+msgbox', OVERRIDES_ADDED = ['vulkan-1=b'], SETTINGS_ADDED = {refw: ['re2_fw_config.txt FirstPerson_Enabled=true']}, RUNTIME = {refw: 'pw020', quest: 'kit012', default: 'kit020'}, VENTURE = 'venture-0251', VENTURE_EXE = 'venture-runtime.exe', DXVK_CONF = 'dxvk.allowMemoryOvercommit = True\\ndxgi.maxDeviceMemory = 4096\\n', DXVK_ENV = 'DXVK_CONFIG_FILE=Z:/data/ghostvr/dxvk.conf', OLD_DXVK_ENV = 'DXVK_CONFIG=dxvk.allowMemoryOvercommit=True', QUEST_RATE = 'PW_PS5XR_REFRESH=90', REFW_CAP = 'PW_PS5XR_RENDER_CAP=1';")
+  .replace("import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, VENTURE, VENTURE_EXE,\n  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, OLD_QUEST_RATE, REFW_CAP} from './entry.js';",
+    programHomeSrc + addonSrc + "const makeEntry = null, entryIni = null, paramJson = null, withSteamOnline = entry => entry, gameData = key => globalThis.__gv.gamedata?.[key] || {}, OLD_WINEDEBUG = ['err+all,+loaddll', 'err+all,+loaddll,+dialog,+msgbox'], WINEDEBUG = 'err+all,warn+module,+loaddll,+dialog,+msgbox', OVERRIDES_ADDED = ['vulkan-1=b'], SETTINGS_ADDED = {refw: ['re2_fw_config.txt FirstPerson_Enabled=true']}, RUNTIME = {refw: 'pw020', quest: 'kit012', default: 'kit020'}, VENTURE = 'venture-0251', VENTURE_EXE = 'venture-runtime.exe', DXVK_CONF = 'dxvk.allowMemoryOvercommit = True\\ndxgi.maxDeviceMemory = 4096\\n', DXVK_ENV = 'DXVK_CONFIG_FILE=Z:/data/ghostvr/dxvk.conf', OLD_DXVK_ENV = 'DXVK_CONFIG=dxvk.allowMemoryOvercommit=True', QUEST_RATE = 'PW_PS5XR_REFRESH=60', OLD_QUEST_RATE = 'PW_PS5XR_REFRESH=90', REFW_CAP = 'PW_PS5XR_RENDER_CAP=1';")
   .replace("import {refreshQuestStorage} from './queststorage.js';", 'const refreshQuestStorage = () => [];').replace("import {subscribeMeta} from './meta.js';", 'const subscribeMeta = () => {};')
   .replace("import {needSpace} from './drives.js';", "const needSpace = (path, bytes, what) => globalThis.__gv.needSpace?.(path, bytes, what);")
   .replace("import {tool} from './engine.js';", 'const tool = async (name, args) => { globalThis.__gv.tools.push([name, args]); return globalThis.__gv.onTool?.(name, args); };')
@@ -72,10 +72,10 @@ writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'u
   .replace("import {refreshTextures, withPlayersTextures} from './textures.js';", 'const refreshTextures = () => [], withPlayersTextures = x => x;')
   .replace("'./unityvr.js'", "'./unityvr.mjs'")
   .replace("import {upscalingOf} from './upscalerstate.js';", 'const upscalingOf = () => ({on: false});')
-  .replace("import {eyesInTurns} from './vrset.js';", 'const eyesInTurns = () => false;').replace("import {syncEyes} from './eyes.js';", 'const syncEyes = () => false;').replace("import {syncFirstPerson} from './firstperson.js';", 'const syncFirstPerson = () => false;').replace("import {syncGraphics, unrealLinesOf} from './graphics.js';", 'const syncGraphics = () => false, unrealLinesOf = () => [];')
+  .replace("import {eyesInTurns, turboOnce} from './vrset.js';", 'const eyesInTurns = () => false, turboOnce = title => (globalThis.__gv.turbo ||= []).push(title);').replace("import {syncEyes} from './eyes.js';", 'const syncEyes = () => false;').replace("import {syncFirstPerson} from './firstperson.js';", 'const syncFirstPerson = () => false;').replace("import {syncGraphics, unrealLinesOf} from './graphics.js';", 'const syncGraphics = () => false, unrealLinesOf = () => [];')
   .replace("import RELEASE from './runtimes.json';", 'const RELEASE = {runtimes: {kit020: [], pw020: []}};')
   .replace('async function freeTitle()', 'export async function freeTitle()'));
-const {SHADOWMOUNT_DOWN, UNIX_FIXES, patchDlls, registration, freeTitle, listTilesInIndex, refreshWinedebug, refreshTurns, TURNS, newUnrealCrash, SEH_TRACE, refreshDxvk, refreshOverrides, refreshSound, refreshLaunchArgs, hmdArgFor, setCustomArgs, customArgsOf, refreshProgramHome, refreshExtended, refreshDotnet, DOTNET_CHECK, refreshAddon, uevrLoaderDirs, placeUevrLoaderInPrefix, reclaimTileWine, applyBackdrops, refreshSettings, setPerfView, perfView, nextPerfView, perfOverWords, rumbleStrength, setRumbleStrength, nextRumble, shellBehind, runtimeMoves, switchRuntimes, retiredRuntimes, openRuntimes, ntdllFor, unixFixFor, PE_FIXES, peFixFor, placeCaptureHelper, CAPTURE_DIR, placeOpenVrRuntime, openVr32Left, is32Bit, OPENVR_0911, markOpenVr0911, OPENVR_PATHS_JSON, setOwnGraphics, ownGraphics, writeUevrScripts, uevrDpadOnce, syncUevrProfile, layUevrScripts, withHeadDpad, UEVR_DPAD, uevrFrameLagOnce, withoutFrameLag, UEVR_NO_FRAME_LAG, staleStages, ventureMoves, switchVenture, freshenVenture, retiredVentures, refreshQuestRate, refreshRefwCap, applyRuntimeFix, fixBeforeStart, removeTile, keepPrefix, takeKeptPrefix, savesIn, PREFIX_GAME} = await import(join(temp, 'tiles.mjs'));
+const {SHADOWMOUNT_DOWN, UNIX_FIXES, addonFixesFor, patchDlls, registration, freeTitle, listTilesInIndex, refreshWinedebug, refreshTurns, TURNS, newUnrealCrash, SEH_TRACE, refreshDxvk, refreshOverrides, refreshSound, refreshLaunchArgs, hmdArgFor, setCustomArgs, customArgsOf, refreshProgramHome, refreshExtended, refreshDotnet, DOTNET_CHECK, refreshAddon, uevrLoaderDirs, placeUevrLoaderInPrefix, reclaimTileWine, applyBackdrops, refreshSettings, setPerfView, perfView, nextPerfView, perfOverWords, rumbleStrength, setRumbleStrength, nextRumble, shellBehind, runtimeMoves, switchRuntimes, retiredRuntimes, openRuntimes, ntdllFor, unixFixFor, PE_FIXES, peFixFor, placeCaptureHelper, CAPTURE_DIR, placeOpenVrRuntime, openVr32Left, is32Bit, OPENVR_0911, markOpenVr0911, OPENVR_PATHS_JSON, setOwnGraphics, ownGraphics, writeUevrScripts, uevrDpadOnce, syncUevrProfile, layUevrScripts, withHeadDpad, UEVR_DPAD, uevrFrameLagOnce, withoutFrameLag, UEVR_NO_FRAME_LAG, staleStages, ventureMoves, switchVenture, freshenVenture, retiredVentures, refreshQuestRate, refreshRefwCap, applyRuntimeFix, fixBeforeStart, removeTile, keepPrefix, takeKeptPrefix, savesIn, PREFIX_GAME} = await import(join(temp, 'tiles.mjs'));
 
 let failed = 0;
 const expect = (name, ok) => { if (!ok) failed += 1; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); };
@@ -417,18 +417,22 @@ expect('runtime: a kept runtime no tile uses goes too', retiredRuntimes(['FAKE79
   for (const t of ['FAKE79007', 'FAKE79008']) files.delete(`/data/ghostvr/games/${t}/entry.ini`);
   files.delete('/data/ghostvr/runtime/venture-0251/venture-runtime.exe');
 }
-// The Thrill of the Fight 2 (616): Quest tiles get a Quest 3's 90 Hz once, PC tiles and a tile with a rate of its own don't.
+// Quest tiles run at 60, shown at 120 (user, 12-28): the ones from before The Thrill of the Fight 2's fix (616) get the line,
+// the ones with the 90 it gave them get 60 in its place; PC tiles and a tile with a rate of its own stay.
 {
-  const at = t => `/data/ghostvr/games/${t}/entry.ini`;
+  const at = t => `/data/ghostvr/games/${t}/entry.ini`, all = ['FAKE79007', 'FAKE79008', 'FAKE79009', 'FAKE79000'];
   files.set(at('FAKE79007'), '[game]\nmethod = quest\nruntime = kit012\n\n[env]\nMESA=true\nPW_VR_AUDIO=tv\n\n[settings]\n');
   files.set(at('FAKE79008'), '[game]\nmethod = quest\n\n[env]\nPW_PS5XR_REFRESH=120\n');
-  files.set(at('FAKE79000'), '[game]\nmethod = openxr\n\n[env]\nMESA=true\n');
+  files.set(at('FAKE79009'), '[game]\nmethod = quest\n\n[env]\nPW_PS5XR_REFRESH=90\nVENTURE_RESOLUTION=1488x1592\n');
+  files.set(at('FAKE79000'), '[game]\nmethod = openxr\n\n[env]\nMESA=true\nPW_PS5XR_REFRESH=90\n');
   const pc = files.get(at('FAKE79000')), own = files.get(at('FAKE79008'));
-  expect('quest rate: 90 Hz on a Quest tile, first in its [env]', refreshQuestRate(['FAKE79007', 'FAKE79008', 'FAKE79000']).join() === 'FAKE79007' &&
-    files.get(at('FAKE79007')).includes('[env]\nPW_PS5XR_REFRESH=90\nMESA=true\nPW_VR_AUDIO=tv\n\n[settings]'));
-  expect('quest rate: once, and not over a tile\'s own rate or on a PC game', refreshQuestRate(['FAKE79007', 'FAKE79008', 'FAKE79000']).length === 0 &&
+  expect('quest rate: 60 on a Quest tile, first in its [env]', refreshQuestRate(all).join() === 'FAKE79007,FAKE79009' &&
+    files.get(at('FAKE79007')).includes('[env]\nPW_PS5XR_REFRESH=60\nMESA=true\nPW_VR_AUDIO=tv\n\n[settings]'));
+  expect('quest rate: 60 in the place of the 90 Ghost VR gave it, the rest as it was',
+    files.get(at('FAKE79009')) === '[game]\nmethod = quest\n\n[env]\nPW_PS5XR_REFRESH=60\nVENTURE_RESOLUTION=1488x1592\n');
+  expect('quest rate: once, and not over a tile\'s own rate or on a PC game', refreshQuestRate(all).length === 0 &&
     files.get(at('FAKE79008')) === own && files.get(at('FAKE79000')) === pc);
-  for (const t of ['FAKE79007', 'FAKE79008']) files.delete(at(t));
+  for (const t of ['FAKE79007', 'FAKE79008', 'FAKE79009']) files.delete(at(t));
 }
 // RE7 in Ghost VR (Discord 12-27): RE Engine tiles made before 1.4.17 start at 2000x2040 per eye; one with a cap of its
 // own keeps it, a tile with no [env] gets one, and no other kind of game is touched.
@@ -489,6 +493,16 @@ expect('wineserver: the kit it was built from gets it', unixFixFor(stage, '/data
 expect('wineps5: the kit it was built from gets it', unixFixFor(stage, '/data/ghostvr/runtime/kit028', 'wineps5') === `${stage}/wineps5/4`);
 expect('wineserver: a runtime without that build keeps its own', unixFixFor(stage, '/data/ghostvr/runtime/kit012', 'wineserver') === null);
 expect('winebus: a runtime without one, nothing', unixFixFor(stage, '/data/ghostvr/runtime/pw020', 'winebus') === null);
+// RESIDENT EVIL 7's scripts: over a runtime's own copy of the add-on, and no add-on made where there is none
+files.set(`${stage}/addons/re7-reloaded/mod/reframework/autorun/re7_vr_reload.lua`, 'faster');
+files.set('/data/ghostvr/runtime/kit028/pcvr/addons/re7-reloaded/rules', 'take reframework');
+files.set('/data/homebrew/FAKE79009/pcvr/ps5xr.ini', '');
+dirs.set(`${stage}/addons`, ['re7-reloaded']);
+expect('add-on: a runtime that has it gets the newer files', JSON.stringify(addonFixesFor(stage, '/data/ghostvr/runtime/kit028')) ===
+  JSON.stringify([[`${stage}/addons/re7-reloaded`, '/data/ghostvr/runtime/kit028/pcvr/addons/re7-reloaded']]));
+expect('add-on: a tile and a runtime without it, nothing', !addonFixesFor(stage, '/data/homebrew/FAKE79009').length && !addonFixesFor(stage, '/data/ghostvr/runtime/kit012').length);
+expect('add-on: a fix without add-ons, nothing', !addonFixesFor('/data/ghostvr/cache/none', '/data/ghostvr/runtime/kit028').length);
+files.delete('/data/ghostvr/runtime/kit028/pcvr/addons/re7-reloaded/rules'); files.delete('/data/homebrew/FAKE79009/pcvr/ps5xr.ini'); dirs.delete(`${stage}/addons`);
 // Wine PE modules built for kit028 (ntdll 1900, winedmo on FFmpeg): only over kit028's own files, by their size
 files.set('/data/ghostvr/runtime/kit028/win/wine/lib/wine/x86_64-windows/ntdll.dll', 'u'.repeat(7));
 files.set('/data/ghostvr/runtime/kit028/win/wine/lib/wine/x86_64-windows/winedmo.dll', 'd'.repeat(3));

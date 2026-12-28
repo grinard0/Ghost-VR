@@ -85,6 +85,8 @@ void xq_rot(const float q[4], const float v[3], float o[3]);
 void xq_norm(float q[4]);
 xpose xp_yaw_only(xpose a);
 
+#define CADENCE_FRAMES 128 /* a second or three of a game's frames */
+
 /* -- objects ----------------------------------------------------------------- */
 struct ps5xr_session;
 
@@ -298,7 +300,6 @@ typedef struct ps5xr_session {
     int grid_deg;                /* debug: angle lines every grid_deg degrees (ps5xr.ini grid), -1 = test pattern */
     float out_scale;             /* the output eye's scale this session (output_scale_for) */
     struct { double app_ms, comp_ms, frame_ms; uint64_t n, t0, last; } out_cost; /* for output_learn */
-    struct { double busy_ms, peak_ms; uint64_t locked; } hz_cost; /* for refresh_learn, over out_cost's frames */
     uint32_t tm_reports; /* frame timing lines so far (the memory line goes with every 12th) */
     bool out_started;
     bool quad;                 /* begun with quad views: two wide pictures, then two sharp ones */
@@ -406,6 +407,8 @@ typedef struct ps5xr_session {
     uint64_t tm_wait, tm_app, tm_end, tm_n, tm_t0, tm_wait_ret, tm_nap, tm_end_out;
     double busy_cur_us, busy_est_us; /* the game's time per frame without our waits (EMA) */
     double busy_var, busy_peak_us; /* its variance (EMA) and mean + 2 deviations */
+    float busy_last[CADENCE_FRAMES]; /* us, the last ones (cadence_fit) */
+    uint32_t busy_n;
     /* cadence lock: every frame on the same number of headset refreshes */
     float lock_fps;            /* "lock" setting: 0 off, -1 auto, else frames a second */
     int lock_n;                /* refreshes a frame now; 1 = not locked */
@@ -532,14 +535,15 @@ void eye_size_at(float scale, uint32_t *w, uint32_t *h);
 float output_scale(void);
 float output_scale_for(const char *app);
 void output_learn(const char *app, float scale, double app_ms, double comp_ms, double frame_ms, double refresh_ms);
-/* the headset refresh a game's launches taught (90 or 120; 0 = none yet) and how a launch teaches it (xr_instance.c) */
+/* how the headset runs for a tile's refresh: always at 120 Hz, the game on all of it or on 60 (xr_instance.c) */
 /* the app still ends frames (a loading screen with no picture is not a render failure: xr_instance.c) */
 bool probe_loop_alive(uint64_t now, uint64_t last_end_out);
-int refresh_for(const char *app);
-int refresh_next(float hz, double busy_ms, double peak_ms, double locked, double app_gpu_ms, double comp_gpu_ms,
-                 float scale, float next_scale);
-void refresh_learn(const char *app, float hz, double busy_ms, double peak_ms, double locked, double app_gpu_ms,
-                   double comp_gpu_ms, float scale, float next_scale);
+int refresh_mode(const char *asked);
+double cadence_miss(double share, bool late, bool made);
+int cadence_fit_made(double peak_us, double gpu_us, double refresh_us);
+uint64_t cadence_hold(uint64_t last, bool lasted);
+uint32_t cadence_late(const float *us, uint32_t n, double refresh_us, int k);
+int cadence_fit(const float *us, uint32_t n, double gpu_us, double refresh_us, int most); /* xr_session.c */
 float output_next(float scale, double app_ms, double comp_ms, double frame_ms, double refresh_ms, int *holds,
                   int *could);
 /* xr_instance.c: the output warp's strength, and the size apps are told to render: the largest
