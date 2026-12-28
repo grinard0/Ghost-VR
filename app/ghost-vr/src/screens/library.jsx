@@ -1,215 +1,155 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 theghostonline
-// The library: every game as boxes in a grid, with Playden's sidebar of lists on the left (what's on
-// this console, all, favourites, what works, every game with a mod, then each VR type, VR mods sharing UEVR's). Moving along the
-// sidebar shows that list, and a VR type's list takes its colour; Triangle changes the order; Square adds
-// the focused game to Favourites. The search field searches the list that's picked, live as letters go in,
-// and the sidebar's counts become each list's matches (Discord suggestion 12-12: search and the Library in
-// one place, so a search can be narrowed to a list; this was the Search tab). The touchpad opens it.
+// The Library: what is on this console, and the favourites. Chips pick a kind, the button beside them the order; it can
+// be looked at as covers, wide pictures, a list or through the lens (ui/lens.jsx), and stays as it was left.
 import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {View, Text, FocusScope, ScrollView, VirtualList} from '@ps5-react/core';
-import {COLOR, Icon, Shade, px} from '../ui/kit.jsx';
-import {SearchStrip, STRIP_H} from '../ui/searchstrip.jsx';
+import {View, Text, FocusScope} from '@ps5-react/core';
+import {COLOR, CONTENT_X, Icon, Shade, px, soft} from '../ui/kit.jsx';
+import {Pane} from '../ui/pane.jsx';
+import {PANE_INK} from '../ui/look.js';
+import {StoreBadge, TypeBadge, GlassIcon, STATUS_ICON} from '../ui/badges.jsx';
+import {ChipButton, ChipRow} from '../ui/chips.jsx';
+import {Empty} from '../ui/empty.jsx';
+import {Grid, columnsFor} from '../ui/grid.jsx';
 import {GameCard} from '../ui/card.jsx';
+import {LensView} from '../ui/lens.jsx';
+import {NexusGameCard, plural} from '../ui/nexus.jsx';
 import {ambient, lightFor} from '../ui/backdrop.jsx';
 import {useNav} from '../ui/nav.jsx';
 import {focusKey} from '../ui/focus.jsx';
-import {Hints} from '../../ui.jsx';
-import {GAMES, SORTS, gameByKey, gamesOfList, nameMatcher, worksList} from '../catalog/index.js';
-import {LIST_ORDER, TYPES} from '../theme.js';
-import {installedGames, isInstalled, subscribeInstalled} from '../data/console.js';
-import {getState, subscribe, toggleFavourite} from '../data/state.js';
+import {view} from '../ui/look.js';
+import {HintBar} from '../../ui.jsx';
+import {cue} from '../../sounds.js';
+import {WidePic} from '../ui/widepic.jsx';
+import {gameByKey, inOrder, letterOf, statusOf} from '../catalog/index.js';
+import {hasMods, modsFor} from '../data/community.js';
+import {isInstalled, subscribeInstalled} from '../data/console.js';
+import {yourGames} from '../data/homerows.js';
+import {getState, prefs, setPref, subscribe} from '../data/state.js';
 import {subscribeWorks} from '../data/works.js';
-import {moddedGames} from '../data/community.js';
-import {subscribeFeed} from '../data/modfeed.js';
-import {appEvents, showToast} from '../app/events.js';
+import {TYPES, typeOf} from '../theme.js';
+import {around} from './catalog.jsx';
+import {factsOf} from './home.jsx';
 
-const LEFT = 56, TOP = 100, SIDE_W = 230, GRID_X = LEFT + SIDE_W + 26;
-const LIFT = 10, CARD_W = 128, CARD_H = 192, COL_GAP = 18, ROW_GAP = 22;
-const COLUMNS = Math.floor((1280 - GRID_X - 30 + COL_GAP) / (CARD_W + COL_GAP));
-const GRID_W = COLUMNS * (CARD_W + COL_GAP) - COL_GAP;
-const SEARCH_W = 340, HEAD_H = 44;
-const SORT_ORDER = ['standing', 'name', 'newest'];
-const SORT_LABEL = {standing: 'Best first', name: 'A to Z', newest: 'Newest'};
-
-const LISTS = [
-  {key: 'console', label: 'On this console', color: '#4cc38a'},
-  {key: 'all', label: 'All games'},
-  {key: 'favourites', label: 'Favourites', color: '#f5b82e'},
-  {key: 'works', label: 'Community tested', color: '#4cc38a'},
-  {key: 'mods', label: 'Community mods', color: '#ffcb45'},
-  ...LIST_ORDER.map(type => ({key: type, label: TYPES[type].section, color: TYPES[type].color})),
+const TOP = 76, ROW = 44, GRID_TOP = TOP + ROW + 10, GAP = 16;
+const favourites = () => getState().favourites.map(gameByKey).filter(Boolean);
+const isType = (...types) => game => types.includes(game.t);
+const PARTS = [
+  {key: 'here', label: 'On this PS5', color: '#4cc38a', games: yourGames},
+  {key: 'favourites', label: 'Favourites', color: '#ffcb45', games: favourites},
+  {key: 'psvr', label: 'PS VR', color: TYPES.psvr.color, games: () => yourGames().filter(isType('psvr'))},
+  {key: 'ps5vr', label: 'PS VR2', color: TYPES.ps5vr.color, games: () => yourGames().filter(isType('ps5vr'))},
+  {key: 'pc', label: 'PC', color: TYPES.openvr.color, games: () => yourGames().filter(game => !isType('psvr', 'ps5vr', 'quest')(game))},
+  {key: 'quest', label: 'Quest', color: TYPES.quest.color, games: () => yourGames().filter(isType('quest'))},
+  {key: 'mods', label: 'With mods', color: '#c6e03a', games: () => yourGames().filter(hasMods)},
 ];
+const ORDER = {recent: 'Played last', name: 'A to Z', newest: 'Newest', standing: 'Best first'};
+const VIEWS = [['covers', 'grid', 'Covers'], ['wide', 'wide', 'Wide'], ['list', 'rows', 'List'], ['lens', 'lens', 'Lens']];
 
-function gamesFor(list) {
-  if (list === 'console') return installedGames();
-  if (list === 'all') return GAMES;
-  if (list === 'favourites') return getState().favourites.map(gameByKey).filter(Boolean);
-  if (list === 'works') return worksList();
-  if (list === 'mods') return moddedGames();
-  return gamesOfList(list);
-}
-
-// The touchpad (index.jsx): the open Library's search opens; from another tab, the Library opens first and
-// its search with it.
-let searchAsked = false;
-export function openLibrarySearch() {
-  if (appEvents.emit('library-search')) return;
-  searchAsked = true;
-  if (!focusKey('tab:library')) searchAsked = false;
-}
-
-const SearchField = memo(function SearchField({query, label, onPress, left, down}) {
+const ViewButton = memo(function ViewButton({name, icon, chosen, onPick, onFocus, down}) {
   const [focused, setFocused] = useState(false);
   return (
-    <View focusKey="lib-search" onPress={onPress} nextFocusLeft={left} nextFocusDown={down}
-      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      className="flex-row items-center h-[40px] px-[14px] gap-[10px] rounded-2xl bg-gradient-to-b from-raised/90 to-panel/90 border-2 border-white/10 focused:border-snow focused:bg-raised"
-      style={{width: px(SEARCH_W)}}>
-      <Icon name="search" size={18} color={focused ? COLOR.snow : COLOR.muted} />
-      {query ? <Text numberOfLines={1} className="flex-1 font-semi text-[16px] text-snow">{query}</Text>
-        : <Text numberOfLines={1} className="flex-1 font-mid text-[15px] text-muted">{`Search ${label}`}</Text>}
+    <View focusKey={`lib-view:${name}`} onPress={() => onPick(name)} nextFocusDown={down} onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)}
+      className="w-[42px] h-[36px] items-center justify-center rounded-[10px]">
+      {chosen || focused ? <Pane radius={10} focused={focused} /> : null}
+      <Icon name={icon} size={17} color={chosen || focused ? PANE_INK : COLOR.soft} />
     </View>
   );
 });
 
-const SideItem = memo(function SideItem({item, count, selected, onPick}) {
+/** A game as a line: its picture, name, kind, mods and how it stands. */
+const Line = memo(function Line({game, width, height, focusKey: name, nextFocusUp, onFocus, open, dormant, autoFocus}) {
   const [focused, setFocused] = useState(false);
+  const {color} = typeOf(game), mods = modsFor(game).length;
   return (
-    <View focusKey={`side:${item.key}`} onFocus={() => { setFocused(true); onPick(item.key); }} onBlur={() => setFocused(false)}
-      className={focused ? 'flex-row items-center h-[40px] px-[14px] gap-[10px] rounded-xl bg-raised border-2 border-snow'
-        : selected ? 'flex-row items-center h-[40px] px-[14px] gap-[10px] rounded-xl bg-raised/80 border-2 border-transparent'
-          : 'flex-row items-center h-[40px] px-[14px] gap-[10px] rounded-xl border-2 border-transparent'}>
-      <View className="w-[4px] h-[18px] rounded-full" style={{backgroundColor: item.color || '#5f7dff', opacity: selected || focused ? 1 : 0.5}} />
-      <Text numberOfLines={1} className={selected || focused ? 'flex-1 font-semi text-[15px] text-snow' : 'flex-1 font-semi text-[15px] text-soft'}>{item.label}</Text>
-      <Text className="font-semi text-[13px] text-soft">{String(count)}</Text>
+    <View focusKey={name} autoFocus={autoFocus} nextFocusUp={nextFocusUp} onPress={() => open(game)} onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)}
+      className="flex-row items-center pr-[16px] gap-[14px] rounded-xl border-2"
+      style={{width: px(width), height: px(height), paddingLeft: px(6), ...soft(focused, color)}}>
+      <WidePic game={game} height={height - 16} radius={8} dormant={dormant} />
+      <View className="flex-1 gap-[3px]">
+        <Text numberOfLines={1} className="font-heavy text-[17px] text-snow">{game.n}</Text>
+        <Text numberOfLines={1} className="font-mid text-[13px] text-muted">{[factsOf(game), mods ? plural(mods, 'mod') : ''].filter(Boolean).join('  ·  ')}</Text>
+      </View>
+      <TypeBadge game={game} />
+      <StoreBadge game={game} />
+      <GlassIcon {...STATUS_ICON[statusOf(game)]} />
     </View>
   );
 });
 
-export function LibraryScreen({hide, covered}) {
+export const LibraryScreen = memo(function LibraryScreen({hide, covered}) {
   const nav = useNav();
-  const [list, setList] = useState('all');
-  const [sort, setSort] = useState('standing');
-  const [query, setQuery] = useState('');
-  const [searching, setSearching] = useState(false);
   const [version, setVersion] = useState(0);
-  const focused = useRef(null);
-  // The light of the game you came from, without its art behind the grid.
-  useEffect(() => { if (!covered) lightFor(focused.current || ambient.get().game); }, [covered]);
-  useEffect(() => subscribeInstalled(() => setVersion(v => v + 1)), []);
-  useEffect(() => subscribeWorks(() => setVersion(v => v + 1)), []);
-  useEffect(() => subscribeFeed(() => setVersion(v => v + 1)), []);
-  useEffect(() => subscribe(() => setVersion(v => v + 1)), []);
-
-  const match = useMemo(() => nameMatcher(query), [query]);
-  const counts = useMemo(() => Object.fromEntries(LISTS.map(item => {
-    const games = gamesFor(item.key);
-    return [item.key, match ? games.filter(match).length : games.length];
-  })), [version, match]); // eslint-disable-line react-hooks/exhaustive-deps
-  // With a search, names that start with its first word come first, then the chosen order.
-  const visible = useMemo(() => {
-    const games = gamesFor(list), order = SORTS[sort];
-    return match ? games.filter(match).sort((a, b) => (match.starts(b) - match.starts(a)) || order(a, b)) : [...games].sort(order);
-  }, [list, sort, version, match]); // eslint-disable-line react-hooks/exhaustive-deps
-  const open = useCallback(game => nav.push('game', {key: game.k}), [nav]);
-  // Moving into the games folds the keys away, so the grid has the room; the field keeps the search.
-  const onFocusGame = useCallback(game => { focused.current = game; lightFor(game); setSearching(false); }, []);
-  // A list of one VR type lights the screen in that type's colour; the mixed lists leave it as it is.
-  const pick = useCallback(key => {
-    focused.current = null;   // the sidebar has focus, no game
-    setList(key);
-    if (TYPES[key]) lightFor({k: `type:${key}`, t: key, n: TYPES[key].section});
-  }, []);
-  const openSearch = useCallback(() => {
-    focused.current = null;
-    setSearching(true);
-    setTimeout(() => focusKey('skey-a'), 30);
-  }, []);
-  const closeSearch = useCallback(() => { focusKey('lib-search'); setSearching(false); return true; }, []);
   useEffect(() => {
-    if (searchAsked) { searchAsked = false; openSearch(); }
-    return appEvents.on('library-search', () => { if (!covered) openSearch(); });
-  }, [openSearch, covered]);
-
-  const renderItem = useCallback(({item, index}) => (
-    <GameCard game={item} width={CARD_W} height={CARD_H} focusKey={`lib-${index}`} installed={list !== 'console' && isInstalled(item)} dormant={hide}
-      nextFocusUp={index < COLUMNS ? 'lib-search' : undefined} onFocus={onFocusGame} onPress={() => open(item)} />
-  ), [open, onFocusGame, list, hide]);
-  const onAction = useCallback(action => {
-    if (action === 'triangle') {
-      // The grid is rebuilt in the new order; a box that had focus hands it to the first box.
-      const inGrid = Boolean(focused.current);
-      setSort(s => SORT_ORDER[(SORT_ORDER.indexOf(s) + 1) % SORT_ORDER.length]);
-      if (inGrid) setTimeout(() => focusKey('lib-0'), 30);
-      return true;
-    }
-    if (action === 'square' && focused.current) {
-      const game = focused.current;
-      showToast(toggleFavourite(game.k) ? `${game.n} is in Favourites` : `${game.n} left Favourites`);
-      return true;
-    }
-    return false;
+    const stops = [subscribeInstalled, subscribeWorks, subscribe].map(on => on(() => setVersion(v => v + 1)));
+    return () => stops.forEach(stop => stop());
   }, []);
-  const current = LISTS.find(item => item.key === list);
-  const gridY = TOP + HEAD_H + (searching ? STRIP_H + 16 : 0);
-  const anywhere = match && LISTS.some(item => counts[item.key]);
+  const [part, setPart] = useState('here');
+  const [order, setOrder] = useState(() => (ORDER[prefs.libraryOrder] ? prefs.libraryOrder : 'recent'));
+  const [look, setLook] = useState(() => (VIEWS.some(([key]) => key === prefs.libraryView) ? prefs.libraryView : 'covers'));
+  const options = useMemo(() => PARTS.map(one => ({key: one.key, label: one.label, color: one.color, count: one.games().length})).filter(one => one.count || one.key === 'here' || one.key === 'favourites'),
+    [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const items = useMemo(() => {
+    const games = PARTS.find(one => one.key === part).games();
+    return order === 'recent' ? games : inOrder(games, order);
+  }, [part, order, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focused = useRef(null), place = useRef(null), grid = useRef(null);
+  const light = useCallback(() => { const game = focused.current || ambient.get().game; if (game) lightFor(game, {bright: look === 'lens'}); }, [look]);
+  useEffect(() => { if (!covered) light(); }, [covered, light]);
+  const onFocusItem = useCallback(game => { focused.current = game; place.current = 'grid'; light(); }, [light]);
+  const outside = useCallback(() => { place.current = 'chips'; focused.current = null; }, []);
+  const nextOrder = useCallback(() => {
+    const keys = Object.keys(ORDER), next = keys[(keys.indexOf(order) + 1) % keys.length];
+    cue('filter');
+    setPref('libraryOrder', next);
+    setOrder(next);
+  }, [order]);
+  const pickView = useCallback(name => { cue('on'); setPref('libraryView', name); setLook(name); }, []);
+  const itemsNow = useRef(items);
+  itemsNow.current = items;
+  const open = useCallback(game => nav.push('game', {key: game.k, from: around(itemsNow.current, game)}), [nav]);
+  const onAction = useCallback(action => {
+    if (action !== 'square' || !focused.current) return false;
+    nav.push('options', {key: focused.current.k});
+    return true;
+  }, [nav]);
 
+  const width = view.w - 2 * CONTENT_X;
+  const {columns, itemW} = look === 'covers' ? columnsFor(width, 134, GAP) : look === 'wide' ? columnsFor(width, 240, GAP) : {columns: 2, itemW: Math.floor((width - GAP) / 2)};
+  const itemH = look === 'covers' ? Math.round(itemW * 1.5) : look === 'wide' ? Math.round(itemW * 9 / 16) : 72;
+  const render = useCallback(({item, focusKey: box, nextFocusUp, onFocus, dormant, autoFocus}) => {
+    if (look === 'covers') return <GameCard game={item} width={itemW} height={itemH} installed={part === 'favourites' && isInstalled(item)} focusKey={box} nextFocusUp={nextFocusUp} onFocus={onFocus} open={open} dormant={dormant} autoFocus={autoFocus} />;
+    if (look === 'wide') return <NexusGameCard game={item} width={itemW} height={itemH} label={item.n} focusKey={box} nextFocusUp={nextFocusUp} onFocus={onFocus} onPress={() => open(item)} dormant={dormant} autoFocus={autoFocus} />;
+    return <Line game={item} width={itemW} height={itemH} focusKey={box} nextFocusUp={nextFocusUp} onFocus={onFocus} open={open} dormant={dormant} autoFocus={autoFocus} />;
+  }, [look, itemW, itemH, open, part]);
+  const down = items.length ? 'lib-box-grid' : undefined;
   return (
-    <FocusScope restoreFocus focusKey="screen-library" inert={covered} onAction={onAction}
-      onBack={() => { focusKey('tab:library'); return true; }}>
-      <View className={hide ? 'hidden' : 'absolute inset-0'}>
-        <Shade kind="list" />
-        <View className="absolute w-[230px] gap-[2px]" style={{left: px(LEFT), top: px(TOP)}}>
-          <FocusScope focusKey="library-side" restoreFocus>
-            {LISTS.map((item, index) => (
-              <View key={item.key}>
-                {index === 5 ? <View className="h-[1px] bg-line my-[6px] mx-[10px]" /> : null}
-                <SideItem item={item} count={counts[item.key]} selected={item.key === list} onPick={pick} />
-              </View>
-            ))}
-          </FocusScope>
-        </View>
-        <View className="absolute flex-row items-center gap-[12px] h-[40px]" style={{left: px(GRID_X), top: px(TOP)}}>
-          <Text className="font-heavy text-[22px] text-snow">{current.label}</Text>
-          <Text className="font-semi text-[15px] text-muted">{`${match ? `${visible.length} found` : `${visible.length} games`}  ·  ${SORT_LABEL[sort]}`}</Text>
-        </View>
-        <View className="absolute" style={{left: px(GRID_X + GRID_W - SEARCH_W), top: px(TOP)}}>
-          <SearchField query={query} label={current.label} onPress={openSearch} left={`side:${list}`}
-            down={searching ? 'skey-a' : visible.length ? 'lib-0' : undefined} />
-        </View>
-        {searching ? (
-          <View className="absolute" style={{left: px(GRID_X), top: px(TOP + HEAD_H + 6)}}>
-            <SearchStrip up="lib-search" left={`side:${list}`} onBack={closeSearch}
-              onKey={k => setQuery(q => q + k)} onSpace={() => setQuery(q => (q && !q.endsWith(' ') ? `${q} ` : q))}
-              onDelete={() => setQuery(q => q.slice(0, -1))} onClear={() => setQuery('')} />
+    <FocusScope restoreFocus focusKey="screen-library" inert={covered} onAction={onAction} onBack={() => { focusKey('tab:library'); return true; }}>
+      <View className="absolute inset-0">
+        <Shade kind="grid" />
+        <View className="absolute flex-row items-center gap-[14px]" style={{left: px(CONTENT_X), right: px(CONTENT_X), top: px(TOP), height: px(ROW)}}>
+          <View className="flex-1">
+            <ChipRow options={options} value={part} prefix="lib" onPick={setPart} onEnter={outside} name="lib-chips" nextFocusDown={down}
+              lead={<ChipButton icon="sort" label={ORDER[order]} name="lib-order" onPress={nextOrder} onFocus={outside} nextFocusDown={down} />} />
           </View>
-        ) : null}
-        {visible.length ? (
-          // The grid's own scope: when a new order rebuilds it, focus stays among the boxes instead of
-          // falling onto the sidebar (which would switch the list).
-          <FocusScope focusKey="library-grid">
-            <ScrollView className="absolute bottom-0" style={{top: px(gridY), left: px(GRID_X - LIFT), right: 0}}>
-              <View style={{paddingLeft: px(LIFT), paddingTop: px(LIFT)}}>
-                <VirtualList key={`${list}:${sort}:${query}`} data={visible} keyExtractor={game => game.k} renderItem={renderItem}
-                  numColumns={COLUMNS} itemHeight={CARD_H} rowGap={ROW_GAP} columnGap={COL_GAP} />
-              </View>
-              <View className="h-[200px]" />
-            </ScrollView>
+          <FocusScope focusKey="lib-views">
+            <View className="flex-row gap-[2px] rounded-[10px] bg-raised/65">
+              {VIEWS.map(([key, icon]) => <ViewButton key={key} name={key} icon={icon} chosen={key === look} onPick={pickView} onFocus={outside} down={down} />)}
+            </View>
           </FocusScope>
+        </View>
+        {!items.length ? (
+          <Empty icon={part === 'favourites' ? 'star' : 'library'} top={250} title={part === 'favourites' ? 'No favourites yet' : 'No VR games on this PS5 yet'}
+            line={part === 'favourites' ? 'Square on a game, then Cross' : 'Games you install show up here'} action={{icon: 'globe', label: 'Open the Catalog', onPress: () => nav.enterTab('catalog')}} />
+        ) : look === 'lens' ? (
+          <LensView key={`${part}:${order}`} items={items} prefix="lib-box" start={focused.current?.k} top={GRID_TOP} up={`lib:${part}`} dormant={hide} onFocusItem={onFocusItem} onOpen={open} grid={grid} />
         ) : (
-          <View className="absolute gap-[10px]" style={{left: px(GRID_X), top: px(gridY + 26)}}>
-            <Text className="font-heavy text-[20px] text-snow">{match ? 'No game called that here'
-              : list === 'favourites' ? 'No favourites yet' : 'Nothing here yet'}</Text>
-            <Text className="font-mid text-[15px] text-muted">{match ? (anywhere ? 'The lists on the left show where.' : 'No list has one either.')
-              : list === 'favourites' ? 'Press Square on a game to add it.' : 'Games you install show up here.'}</Text>
-          </View>
+          <Grid items={items} list={`${part}:${order}:${look}`} prefix="lib-box" columns={columns} itemW={itemW} itemH={itemH} gap={GAP} rowGap={look === 'list' ? 10 : 18} left={CONTENT_X}
+            top={GRID_TOP} up={`lib:${part}`} keyOf={keyOf} render={render} letterOf={order === 'name' ? letterOf : undefined} dormant={hide} covered={covered} place={place} onFocusItem={onFocusItem} grid={grid} enter />
         )}
-        <View className="absolute left-0 bottom-0 w-screen h-[80px] bg-gradient-to-t from-ink to-transparent" />
-        <View className="absolute right-[56px] bottom-[18px]">
-          <Hints items={searching ? [['shoulders', 'Tabs']] : [['square', 'Favourite'], ['triangle', 'Order'], ['shoulders', 'Tabs']]} />
-        </View>
+        <HintBar items={[['square', 'Options'], ['triggers', order === 'name' && look !== 'lens' ? 'Next letter' : 'Page'], ['triangle', 'Search']]} />
       </View>
     </FocusScope>
   );
-}
+});
+const keyOf = game => game.k;

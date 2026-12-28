@@ -8,7 +8,11 @@
 // adds it to Favourites.
 import {useCallback, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {View, Text, Image, FocusScope, ScrollView} from '@ps5-react/core';
-import {Button, COLOR, Icon, px, size} from '../ui/kit.jsx';
+import {Button, COLOR, CONTENT_X, Icon, Shade, px, size} from '../ui/kit.jsx';
+import {GameAbout} from '../ui/gameabout.jsx';
+import {goBeside, hasBeside} from '../ui/pageparts.jsx';
+import {useStore} from '../ui/store.js';
+import {view} from '../ui/look.js';
 import {Badges, TypeBadge, EacMark} from '../ui/badges.jsx';
 import {Dialog} from '../ui/dialog.jsx';
 import {JobPanel} from '../ui/jobpanel.jsx';
@@ -19,18 +23,17 @@ import {VrPanel} from '../ui/vrpanel.jsx';
 import {GraphicsPanel} from '../ui/graphicspanel.jsx';
 import {engineOf, graphicsWay, graphicsWithout, graphicsWords} from '../data/graphics.js';
 import {UpscalePanel} from '../ui/upscalepanel.jsx';
-import {ActionIcon, Panel, SettingRow, Stepping} from '../ui/rows.jsx';
+import {ActionIcon, Panel, SettingRow, Stepping, stepRow} from '../ui/rows.jsx';
 import {lightFor} from '../ui/backdrop.jsx';
 import {useNav} from '../ui/nav.jsx';
 import {askText} from './keyboard.jsx';
-import {Hints} from '../../ui.jsx';
+import {HintBar} from '../../ui.jsx';
 import {familyOf, gameByKey, isConsoleGame, statusOf} from '../catalog/index.js';
 import {TYPES, WHY, typeOf} from '../theme.js';
 import {installInfo, installedVersion, usesEac} from '../data/console.js';
 import {uevrPack, uevrSetupBehind, uevrSetupLines} from '../data/uevr.js';
 import {enqueue, cancel, getJobs, subscribeJobs} from '../data/jobs.js';
 import {helperProgram} from '../data/detect.js';
-import {launch} from '../data/launch.js';
 import {isFavourite, note, prefs, setPref, toggleFavourite, isSwapped, toggleSwapped, sentReports, rememberReport, forgetReport} from '../data/state.js';
 import {handsOn, setHands, staleLine, writeGameProfiles} from '../data/tgovr.js';
 import {ASTRO_EXTRAS, ASTRO_ID, ASTRO_OPTIONS, HAND_ANGLE, HAND_TURN, nextTitleSetting, settingLabel, settingWords, titleSetting} from '../data/titlesettings.js';
@@ -64,12 +67,12 @@ import {factsOf} from './home.jsx';
 import {ShowcasePanel} from './showcase.jsx';
 import {NOTE_MIN, SHOTS_MAX, listEvidence, noteEnough, pick, sendEvidence} from '../data/evidence.js';
 import {thumbUrl} from '../data/showcase.js';
-import {launch as launchSound, playLaunch} from '../../sounds.js';
+import {playGame} from '../ui/play.js';
 
 // The size eboot.txt gives, for the report dialog
 const ebootMb = text => `${Math.max(1, Math.round((ebootInfo(text)?.bytes || 0) / 1048576))} MB`;
 
-const LEFT = 56, WIDE = 1280 - 2 * LEFT;
+const LEFT = CONTENT_X;
 const shorter = text => (text.length > 18 ? `${text.slice(0, 17).trimEnd()}…` : text);
 
 // How Ghost VR runs each type, in a sentence or two.
@@ -167,8 +170,8 @@ function EvidenceCard({item, picked, color, onPress, autoFocus}) {
   const W = 176, H = 99;
   return (
     <View focusKey={`evidence-${item.name}`} onPress={onPress} autoFocus={autoFocus}
-      className="rounded-lg overflow-hidden bg-ink border-[3px] focused:border-snow"
-      style={{width: px(W + 6), height: px(H + 6), borderColor: picked ? color : '#2a2740'}}>
+      className="rounded-lg overflow-hidden bg-ink border-[3px] focused:border-pane/70"
+      style={{width: px(W + 6), height: px(H + 6), borderColor: picked ? color : '#ffffff14'}}>
       {url ? <Image source={{uri: url}} resizeMode="cover" onError={() => setBroken(true)} style={{width: px(W), height: px(H)}} />
         : <View className="items-center justify-center" style={{width: px(W), height: px(H)}}>
           <Icon name={item.kind === 'clip' ? 'video' : 'image'} size={30} color={COLOR.muted} /></View>}
@@ -311,7 +314,7 @@ function ReportDialog({game, failed, color, onClose}) {
       <View className="flex-row flex-wrap gap-[8px]">
         {Object.keys(logs).map(name => (
           <View key={name} focusKey={`report-log-${name}`} onPress={() => toggleLog(name)} onFocus={() => setAbout(name)}
-            className={`h-[30px] px-[12px] justify-center rounded-full border-2 focused:border-snow ${left.has(name) ? 'bg-transparent border-white/10' : 'bg-raised border-white/10'}`}>
+            className={`h-[30px] px-[12px] justify-center rounded-lg border-2 border-transparent focused:border-pane/70 ${left.has(name) ? 'bg-raised/30' : 'bg-lifted/80'}`}>
             <Text className={`font-semi text-[13px] ${left.has(name) ? 'text-muted' : 'text-soft'}`}>{left.has(name) ? `${name} (left out)` : name}</Text>
           </View>
         ))}
@@ -329,8 +332,8 @@ function ReportDialog({game, failed, color, onClose}) {
       ) : null}
       {!install ? (
         <View className="gap-[8px]">
-          <Text className="font-heavy text-[13px] tracking-[2px] text-muted">
-            {`SCREENSHOTS AND CLIPS${picked.length ? ` · ${picked.length} PICKED` : ''}`}
+          <Text className="font-mid text-[14px] text-muted">
+            {`Screenshots and clips${picked.length ? ` · ${picked.length} picked` : ''}`}
           </Text>
           {items === null ? (
             <Text className="font-inter text-[14px] text-muted">Looking…</Text>
@@ -399,7 +402,7 @@ function UnreportDialog({id, color, onClose}) {
 function Steps({title, steps, color}) {
   return (
     <View className="flex-1 gap-[10px]">
-      <Text className="font-heavy text-[13px] text-muted tracking-[1.5px]">{title}</Text>
+      <Text className="font-mid text-[14px] text-muted">{title}</Text>
       {steps.map((step, i) => (
         <View key={step} className="flex-row gap-[10px]">
           <View className="w-[22px] h-[22px] rounded-full items-center justify-center" style={{backgroundColor: `${color}2e`}}>
@@ -418,9 +421,8 @@ function Steps({title, steps, color}) {
 function PlayGuide({game, color, how, where}) {
   const guide = guideFor(game);
   return (
-    <View focusable focusKey="guide" className="gap-[16px] p-[22px] rounded-2xl bg-gradient-to-b from-raised/90 to-panel/90 border border-white/10 focused:border-snow w-[740px]">
+    <View focusable focusKey="guide" className="gap-[16px] p-[22px] rounded-2xl bg-raised/65 border-2 border-transparent focused:border-pane/70 w-[740px]">
       <View className="flex-row items-center gap-[10px]">
-        <View className="w-[4px] h-[18px] rounded-full" style={{backgroundColor: color}} />
         <Text className="font-heavy text-[16px] text-snow">Playing it</Text>
       </View>
       {/* a text each: one holds 255 bytes, and all of it is longer (Ace Combat 7's ended mid-word) */}
@@ -429,7 +431,7 @@ function PlayGuide({game, color, how, where}) {
       </View>
       {guide ? (
         <View className="flex-row gap-[24px]">
-          <Steps title="HOW TO PLAY" steps={guide.play} color={color} />
+          <Steps title="How to play" steps={guide.play} color={color} />
           <Steps title="IF IT DOESN’T WORK" steps={guide.fix} color={COLOR.warn} />
         </View>
       ) : null}
@@ -571,6 +573,12 @@ function AstroExtrasDialog({id, color, onClose}) {
   );
 }
 
+/** L1 and R1 change a setting while one has focus, and go to the next game everywhere else. */
+function PageHints({beside}) {
+  const setting = useStore(stepRow);
+  return <HintBar items={[...(setting ? [['shoulders', 'Change']] : beside ? [['shoulders', 'Previous and next game']] : []), ['square', 'Favourite'], ['circle', 'Back']]} />;
+}
+
 /** Where Get from Steam and Paste a link put the game, set in Settings > Downloads. */
 function DownloadsTo() {
   const drive = preferredDrive(drives());
@@ -632,22 +640,14 @@ export function GameScreen({params, hide, covered}) {
   const [sure, setSure] = useState(false);
   const [older] = useState(() => { try { return game.t === 'psvr' ? staleLine() : null; } catch { return null; } });   // an older TGOVR than the app's
   const [hands, setHandsState] = useState(() => { try { return handsOn(); } catch { return false; } });
-  const play = useCallback(async () => {
-    try {
-      const online = await launch(game, line => showToast(line, {ms: 15000}));
-      playLaunch(launchSound);
-      showToast(online || `Starting ${game.n}`, online ? {error: true} : undefined);
-    } catch (error) {
-      showToast(error.message, {error: true});
-    }
-  }, [game]);
+  const play = useCallback(() => playGame(game), [game]);
   const onAction = useCallback(action => {
     if (action === 'square' && game) {
       showToast(toggleFavourite(game.k) ? `${game.n} is in Favourites` : `${game.n} left Favourites`);
       return true;
     }
-    return false;
-  }, [game]);
+    return goBeside(nav, 'game', params, 'key', action);   // the games beside this one in the list it was opened from
+  }, [game, nav, params]);
 
   const info = game ? installInfo(game) : null;
   // What the player changed here that another could use (data/sharefix.js): read again after a press and after a visit elsewhere.
@@ -667,6 +667,7 @@ export function GameScreen({params, hide, covered}) {
 
   // The page's controls: what to do now (`main`), what's about the game (`about`, icons with their names), and its
   // settings as rows in three panels. A row's change counts from the game's next start unless it says otherwise.
+  const WIDE = view.w - 2 * LEFT;
   const main = [], about = [], picture = [], playing = [], copy = [];
   const here = info && !job;
   const tiled = Boolean(here && info.tile && pc);
@@ -934,7 +935,7 @@ export function GameScreen({params, hide, covered}) {
       enqueue(game, 'remove', {path: info.path, tile: info.tile, source: info.source});
     }});
   }
-  const panels = [['PICTURE', picture], ['PLAYING', playing], ['THIS COPY', copy]].filter(([, rows]) => rows.length);
+  const panels = [['Picture', picture], ['Playing', playing], ['This copy', copy]].filter(([, rows]) => rows.length);
 
   const how = app ? `A PS5 app, ${app.mod} by ${app.by}.`
     : recipe ? `PS5 game, in VR with ${recipe.mod} by ${recipe.by}.`
@@ -953,10 +954,11 @@ export function GameScreen({params, hide, covered}) {
       onBack={() => { nav.pop(); return true; }}>
       <View className={hide ? 'hidden' : 'absolute inset-0'}>
         {/* The showcase panel covers the page: only the game's backdrop stays behind it. */}
-        <ScrollView className={showcasing ? 'hidden' : 'absolute inset-0'}>
+        <Shade />
+        <ScrollView className={showcasing ? 'hidden' : 'absolute inset-0'} revealInsets={{top: 90, bottom: 74}}>
           <View style={{marginLeft: px(LEFT), width: px(760)}}>
           {/* Focus anywhere up here brings the page back to its top, title and all. */}
-          <View scrollAnchor className="gap-[16px]" style={{paddingTop: px(96)}}>
+          <View scrollAnchor className="gap-[16px]" style={{paddingTop: px(70)}}>
             <Badges game={game} here={Boolean(info)} size="lg"
               extra={other.map(m => <TypeBadge key={m} game={{t: m}} size="lg" />)} />
             <Text numberOfLines={2} className="font-heavy text-[44px] leading-[50px] text-snow tracking-[-0.5px]">{game.n}</Text>
@@ -1020,13 +1022,12 @@ export function GameScreen({params, hide, covered}) {
             <GameMods game={game} />
             <GameNexus game={game} />
             {prefs.howTo ? <PlayGuide game={game} color={type.color} how={how} where={where} /> : null}
-            <View className="h-[120px]" />
+            <GameAbout game={game} head={game.head || game} color={type.color} hide={hide} />
+            <View className="h-[90px]" />
           </View>
           </View>
         </ScrollView>
-        <View className={showcasing ? 'hidden' : 'absolute right-[56px] bottom-[18px]'}>
-          <Hints items={[...(panels.length ? [['shoulders', 'Change']] : []), ['square', 'Favourite']]} />
-        </View>
+        {showcasing ? null : <PageHints beside={hasBeside(params, 'key')} />}
         {asking ? <WorksDialog game={game} color={type.color} onClose={closeAsking} /> : null}
         {confirming && !reporting ? <ConfirmDialog game={game} since={confirming} fix={confirming === 'fix' ? modById(params.fix) : null} color={type.color} onClose={closeConfirming}
           onBroken={brokenConfirming} /> : null}

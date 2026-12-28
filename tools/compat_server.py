@@ -17,6 +17,9 @@ usage: compat_server.py --data <folder> [--port 8791] [--fixes-repo <GitHub repo
   GET  /gvr/v1/works.json                        {schema, games: {key: consoles}}
   GET  /gvr/v1/confirm.json                      {schema, games: {key: {state, since}}}: games whose fix or ask waits
                                                  for a Works from release `since` or newer (the app asks "did it work?")
+  GET  /gvr/v1/charts.json                       {schema, trending: [key], fixed: [[key, version, day]]} for the app's Home:
+                                                 the games with most Works presses in seven days, and the ones a release
+                                                 fixed. An order and dates only, never how many
   POST /gvr/v1/works?key=steam:450390&console=<id>&name=The%20Lab&type=openvr  it works on a console, also with
                                                  &mod=<id,id>&fw=13.60 for the mods and the fix it's played with
   POST /gvr/v1/report                            JSON {key, name, type, problem, console, app, logs}, also {mod: "id,id",
@@ -66,7 +69,7 @@ for a session, /api/v1/user for a token); only OWNER gets in, other signed-in us
 kept for two minutes.
 
 A clip is kept here first and only then announced: a post in the private review channel that mentions
-the owner, with ✅ and ❌ on it, made once ffmpeg has the clip's preview. ✅ from the owner posts it in
+the owner, with ✅ and ❌ on it, made once ffmpeg has the clip's preview. ✅ from anyone who can see that channel posts it in
 the public showcase channel (its title and the preview playing, no link), ❌ deletes it.
 Every Discord call is retried until it works, so a clip is never lost between the two.
 
@@ -100,7 +103,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -1517,7 +1520,9 @@ class Announcer:
     def reacted(self, msg, emoji):
         users = self.discord.call('GET', f'/channels/{self.discord.review}/messages/{msg}/reactions/'
                                   f'{urllib.parse.quote(emoji)}?limit=100')
-        return any(u['id'] == self.discord.owner for u in users or [])
+        # Anyone who can see the review channel decides (the owner and whoever else has it), not
+        # just the owner; the bot's own reactions, put there as buttons, don't count.
+        return any(not u.get('bot') for u in users or [])
 
     def note(self, row, text):
         try:
@@ -1682,6 +1687,8 @@ def make_handler(store, limits, fixes, showcase, admin=None, eboots=None, art=No
                     return self.send(200, body, cache='public, max-age=86400' if q.get('v') == stamp else 'public, max-age=300')
                 if u.path == '/gvr/v1/confirm.json':
                     return self.send(200, {'schema': 1, 'games': confirm_list(store, fixes)})
+                if u.path == '/gvr/v1/charts.json':
+                    return self.send(200, charts(store, fixes), cache='public, max-age=900')
                 if u.path == '/gvr/v1/fixes.json':
                     return self.send(200, fixes.get())
                 if u.path == '/gvr/v1/reports.json':
@@ -2103,6 +2110,30 @@ def confirm_list(store, fixes):
         if wants:
             out[key] = {'state': 'waiting' if 'waiting' in states else 'fixed', 'since': max(wants, key=version)}
     return out
+
+
+CHART_DAYS, CHART_MOST = 7, 40
+
+
+def charts(store, fixes, now=None):
+    """Home's rows of the app: the games most consoles said work this week, the most first (of two alike the one with more
+    presses ever), and the games a release fixed that nobody has reported since, the newest first, each with its release's day."""
+    since = (now or time.time()) - CHART_DAYS * 86400
+    pressed = store.presses()
+    week = {key: sum(added >= since for added, _ in all_) for key, all_ in pressed.items()}
+    trending = sorted((key for key, count in week.items() if count), key=lambda key: (-week[key], -len(pressed[key]), key))
+    dates = fixes.releases()
+    fixed, still = {}, set()
+    for r in report_states(store.reports(), fixes.changed(), dates, pressed):
+        if r['state'] == 'open':
+            still.add(r['key'])
+        number = version(r['fixed_in'])
+        if number and '.'.join(map(str, number)) in dates:
+            fixed[r['key']] = max(number, fixed.get(r['key'], number))
+    day = lambda number: datetime.fromtimestamp(dates['.'.join(map(str, number))], timezone.utc).strftime('%Y-%m-%d')
+    newest = sorted((key for key in fixed if key not in still), key=lambda key: ([-n for n in fixed[key]], key))
+    return {'schema': 1, 'trending': trending[:CHART_MOST],
+            'fixed': [[key, '.'.join(map(str, fixed[key])), day(fixed[key])] for key in newest[:CHART_MOST]]}
 
 
 def initials(name):

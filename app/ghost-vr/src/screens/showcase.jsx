@@ -6,15 +6,16 @@
 // sent says where it is and can be removed.
 import {memo, useCallback, useEffect, useState, useSyncExternalStore} from 'react';
 import {View, Text, Image, FocusScope, ScrollView, motion, transitions} from '@ps5-react/core';
-import {Button, COLOR, Icon, ProgressBar, Shade, Spinner, px, size} from '../ui/kit.jsx';
+import {Button, COLOR, CONTENT_X, Icon, ProgressBar, Shade, Spinner, px, size} from '../ui/kit.jsx';
+import {view} from '../ui/look.js';
 import {Dialog} from '../ui/dialog.jsx';
-import {FocusLight, Hints} from '../../ui.jsx';
+import {FocusLight, HintBar} from '../../ui.jsx';
 import {typeOf} from '../theme.js';
 import {MAX_BYTES, MAX_SECONDS, listClips, recordOf, refreshClips, removeClip, sendClip, subscribeShowcase, thumbUrl}
   from '../data/showcase.js';
 import {showToast} from '../app/events.js';
 
-const LEFT = 56;
+const LEFT = CONTENT_X;
 const CARD_W = 272;
 const THUMB_H = 153;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -51,7 +52,7 @@ const ClipCard = memo(function ClipCard({clip, color, autoFocus, onPress, sendin
           <Text className="font-semi text-[12px] text-snow">{length(clip.seconds)}</Text>
         </View>
         {state ? (
-          <View className="absolute left-[8px] top-[8px] h-[26px] px-[10px] justify-center rounded-full bg-ink/85 border"
+          <View className="absolute left-[8px] top-[8px] h-[26px] px-[10px] justify-center rounded-lg bg-ink/85 border"
             style={{borderColor: state.tone === 'good' ? COLOR.good : state.tone === 'warn' ? COLOR.warn : '#3a4870'}}>
             <Text className="font-semi text-[12px]" style={{color: state.tone === 'good' ? COLOR.good
               : state.tone === 'warn' ? COLOR.warn : COLOR.soft}}>{state.label}</Text>
@@ -88,7 +89,7 @@ function SendDialog({game, clip, color, onSend, onClose}) {
       <View className="gap-[12px]">
         {lines.map(([title, text]) => (
           <View key={title} className="flex-row gap-[14px]">
-            <Text className="font-heavy text-[13px] text-muted tracking-[1px] w-[150px] pt-[2px]">{title.toUpperCase()}</Text>
+            <Text className="font-mid text-[14px] text-muted w-[150px] pt-[1px]">{title}</Text>
             <Text className="flex-1 font-inter text-[15px] leading-[22px] text-soft">{text}</Text>
           </View>
         ))}
@@ -185,8 +186,8 @@ export function ShowcasePanel({game, onClose}) {
         else onClose();
         return true;
       }}>
-        <ScrollView className="absolute inset-0">
-          <View style={{marginLeft: px(LEFT), width: px(1280 - 2 * LEFT), paddingTop: px(56), paddingBottom: px(120)}} className="gap-[18px]">
+        <ScrollView className="absolute inset-0" revealInsets={{top: 90, bottom: 74}}>
+          <View style={{marginLeft: px(LEFT), width: px(view.w - 2 * LEFT), paddingTop: px(64), paddingBottom: px(100)}} className="gap-[18px]">
             <View scrollAnchor className="gap-[6px]">
               <View className="flex-row items-center gap-[12px]">
                 <Icon name="video" size={30} color={color} />
@@ -203,7 +204,7 @@ export function ShowcasePanel({game, onClose}) {
                   <Text className="font-mid text-[15px] text-soft">Reading your clips</Text>
                 </View>
               ) : !clips.length ? (
-                <View className="gap-[14px] p-[22px] rounded-2xl bg-gradient-to-b from-raised/90 to-panel/90 border border-white/10 w-[740px]">
+                <View className="gap-[14px] p-[22px] rounded-2xl bg-raised/65 w-[740px]">
                   <Text className="font-inter text-[15px] leading-[22px] text-soft">
                     {'No clips yet. Press Create while you play to save one.'}
                   </Text>
@@ -219,11 +220,7 @@ export function ShowcasePanel({game, onClose}) {
               )}
           </View>
         </ScrollView>
-        {sending ? (
-          <View className="absolute right-[56px] bottom-[18px]">
-            <Hints items={[['cross', 'Stop']]} />
-          </View>
-        ) : null}
+        <HintBar items={sending ? [['cross', 'Stop']] : [...(clips?.length ? [['cross', 'Pick']] : []), ['circle', 'Back']]} />
       </FocusScope>
       {picked && !picked.sent ? <SendDialog game={game} clip={picked.clip} color={color} onSend={() => send(picked.clip)}
         onClose={() => setPicked(null)} /> : null}

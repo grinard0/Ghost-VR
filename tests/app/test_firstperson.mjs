@@ -32,8 +32,8 @@ const setting = (title, value) => put(`${games}/${title}/vr.ini`, value === null
 expect('RE2 and RE3 have the mode', hasFirstPerson('steam:883710', 'refw') && hasFirstPerson('steam:952060', 'refw'));
 expect('RE7 and DMC5 do not', !hasFirstPerson('steam:418370', 'refw') && !hasFirstPerson('steam:601150', 'refw'));
 expect('RE2 by another way than REFramework does not', !hasFirstPerson('steam:883710', 'uevr'));
-expect('the setting is on by default, in the Comfort panel\'s VIEW', vr.vrRow('firstperson').def === 1 &&
-  vr.COMFORT_GROUPS.flat().some(([head, keys]) => head === 'VIEW' && keys.includes('firstperson')));
+expect('the setting is on by default, in the Comfort panel\'s View', vr.vrRow('firstperson').def === 1 &&
+  vr.COMFORT_GROUPS.flat().some(([head, keys]) => head === 'View' && keys.includes('firstperson')));
 
 // RE2 as a tile has it since 11-08: the class's line and its own AFR line
 const ini = '[game]\nexe = re2.exe\nmethod = refw\nsteam_appid = 883710\n[settings]\nre2_fw_config.txt FirstPerson_Enabled=true\nre2_fw_config.txt VR_AlternateFrameRendering=true\n';

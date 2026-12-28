@@ -49,7 +49,7 @@ KINDS = {'payload': ('PS5 mod', 'Runs beside the PS5 game as a payload, through 
          'settings': ('Fix', 'Settings only. It adds no files.')}
 COLOUR = {'payload': '#ffffff', 'app': '#ffffff', 'ps5files': '#ffffff', 'ps4files': '#3d7dff', 'pcfiles': '#c6e03a', 'uevr': '#ff8a1f', 'settings': '#8466ff'}
 WEIGHT = {'payload': 5, 'app': 4, 'ps5files': 5, 'ps4files': 4, 'pcfiles': 3, 'settings': 1, 'uevr': 0}
-REPO = re.compile(r'[\w.-]+/[\w.-]+', re.A)
+REPO_NAME = re.compile(r'[\w.-]+/[\w.-]+', re.A)
 NEW_DAYS = 45   # how long a mod that joined is news, as in the app (community.js)
 
 
@@ -138,7 +138,7 @@ class Stats:
             return 0
         self.asked = [t for t in self.asked if t > now - 3600]
         with self.lock:
-            due = sorted((self.data.get(repo.lower(), {}).get('asked', 0), repo) for repo in {r.lower(): r for r in repos if REPO.fullmatch(r)}.values())
+            due = sorted((self.data.get(repo.lower(), {}).get('asked', 0), repo) for repo in {r.lower(): r for r in repos if REPO_NAME.fullmatch(r)}.values())
         done = 0
         for asked, repo in due:
             if asked > now - self.age or len(self.asked) >= self.per_hour or now < self.until:

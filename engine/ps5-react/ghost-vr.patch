@@ -1,0 +1,2925 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ff783812a52f1f0c6bbcebf9a5d53b5a8cd75ab0..03c90986f05031458984011dda26efad1b3494ef 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,22 @@
+ # Changelog
+ 
++## Unreleased: long lists
++
++- `VirtualList` takes a `control` ref: `focusIndex(index, focusKey)` scrolls to an item that isn't mounted and focuses it.
++- A direction held down repeats faster the longer it is held, on both hosts.
++
++## Unreleased: styles an app can adapt
++
++- `adapt` in `tailwind.config.js` names a module whose `adapt(styles)` gets every style compiled from classes once, so
++  an app can offer themes and interface sizes without giving up `className`.
++
++## Unreleased: background music
++
++- `Sound.playMusic(path, {volume, fade, loop})` streams a 48 kHz Ogg Vorbis file on a thread of its own into the
++  platform mixer, with loop points from its comments. `stopMusic`, `setMusicVolume` and `musicState` go with it, and
++  `setEffectsVolume` sets the imported sounds apart from the music. `tools/test_music.py` covers it. Not yet run on a
++  console.
++
+ ## Unreleased: one rar-extract for every archive
+ 
+ - `rar-extract` is loaded once, at the first archive that needs it, and takes every later RAR set and 7z on the same
+diff --git a/app.schema.json b/app.schema.json
+index 7b1e6d4548df2d065da465e2fdfa45772734dcd6..3dcb6b060a1936f277b1465b7e071fce2bd7c237 100644
+--- a/app.schema.json
++++ b/app.schema.json
+@@ -125,6 +125,17 @@
+         ]
+       },
+       "description": "Scripts whose subset Noto font is packaged in fonts/ and shaped and rasterized at runtime when text needs it: chinese (GB 2312), chinese-traditional (Big5 level 1), japanese (JIS X 0208), devanagari (Hindi), bengali, arabic (Arabic and Urdu). See docs/TEXT.md."
++    },
++    "jsIntrinsics": {
++      "type": "array",
++      "items": {
++        "enum": [
++          "date",
++          "proxy"
++        ]
++      },
++      "uniqueItems": true,
++      "description": "Optional QuickJS built-ins: full Date objects, Proxy. Off by default to keep the heap small."
+     }
+   },
+   "additionalProperties": false,
+diff --git a/dependencies.lock.json b/dependencies.lock.json
+index 505a31e651953eee310e3c5cb377c8709877b80e..886541d59df65d1ab0a0f08950249b7023db42e0 100644
+--- a/dependencies.lock.json
++++ b/dependencies.lock.json
+@@ -111,6 +111,11 @@
+     "url": "https://github.com/harfbuzz/harfbuzz/releases/download/14.6.0/harfbuzz-14.6.0.tar.xz",
+     "sha256": "d07a007327277708a2a73ae437887cdbaf282937f6d03ca5467723e9099af586"
+   },
++  "libwebp": {
++    "version": "1.6.0",
++    "url": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz",
++    "sha256": "e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564"
++  },
+   "notoFonts": {
+     "NotoSansSC-Regular.otf": {
+       "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+@@ -135,6 +140,14 @@
+     "NotoSansArabic-Regular.ttf": {
+       "url": "https://raw.githubusercontent.com/notofonts/notofonts.github.io/47acfd3806a2b2c7f2b8a7cc95030ead55d03c21/fonts/NotoSansArabic/unhinted/ttf/NotoSansArabic-Regular.ttf",
+       "sha256": "bd86ca02f087d7f3c3788ba458fb6b73744c7639ed276b8d870dba6def6c40d0"
++    },
++    "NotoEmoji-Regular.ttf": {
++      "url": "https://raw.githubusercontent.com/google/fonts/b979dba422e445492b0eb9951ac52ee0b4d648c3/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
++      "sha256": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551"
++    },
++    "NotoSansSymbols2-Regular.ttf": {
++      "url": "https://raw.githubusercontent.com/google/fonts/7b6724ac7ececc713e9ba93af309f7520c9a80a3/ofl/notosanssymbols2/NotoSansSymbols2-Regular.ttf",
++      "sha256": "7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21"
+     }
+   },
+   "sheenBidi": {
+diff --git a/docs/DEPENDENCIES.md b/docs/DEPENDENCIES.md
+index af44302a9d815c114d736a2e0dfe2618cbeffbb5..7e5993dc8ec2262be9a9ab3b107366c7150e497b 100644
+--- a/docs/DEPENDENCIES.md
++++ b/docs/DEPENDENCIES.md
+@@ -17,8 +17,9 @@ No proprietary Sony modules are redistributed.
+ | React / QuickJS-ng | React 18.3.1, reconciler 0.29.2, QuickJS-ng 0.15.0; MIT. npm lockfile and QuickJS commit are pinned. |
+ | Overdrive service | The headless host, its build step and launcher (`native/service/`, `native/ps5/service_launcher.cpp`, `tools/build_service.py`, `tools/bundle_service.mjs`, `runtime/js/service.js`) are adapted from Overdrive's independent service, Copyright (C) 2026 Overdrive contributors, GPL-3.0-or-later. Its remote control and LAN parts were not taken. `pandora-service.elf` carries `rar-extract.elf` as a file it writes out and has the loader run, a separate program as in the app folder; no UnRAR code is linked into it. |
+ | Tailwind CSS palette and scales | v3.4.17 default colors and theme values copied into `tools/tailwind/`; MIT. Build-time data only; the `tailwindcss` package is not installed or used. |
+-| stb_image | v2.30 single-file JPEG/PNG decoder for remote images; public domain or MIT (choice). Fetched from a pinned commit URL and verified by SHA-256 (`stbImage` in the lock file); builds copy its license to `notices/stb_image-LICENSE`. |
++| stb_image | v2.30 single-file JPEG/PNG decoder for remote images (WebP goes to libwebp); public domain or MIT (choice). Fetched from a pinned commit URL and verified by SHA-256 (`stbImage` in the lock file); builds copy its license to `notices/stb_image-LICENSE`. |
+ | HarfBuzz | 14.6.0 (Old MIT license), SHA-256-pinned release archive (`harfbuzz` in the lock file). Linked into both hosts for runtime text: OpenType shaping and outline rasterization (`HB_TINY`, `hb-raster`); also built as the host-side font subsetter `tools/font_subset.cpp`. Builds copy `COPYING` to `notices/harfbuzz-COPYING`. |
++| libwebp | 1.6.0 (BSD-3-Clause, with Google's patent grant), SHA-256-pinned release archive (`libwebp`): its decoder only (libwebpdecoder's files, `tools/webp.py`), for remote images sent as WebP. Builds copy `COPYING` and `PATENTS` to `notices/libwebp-COPYING` and `notices/libwebp-PATENTS`. |
+ | SheenBidi | 3.0.0 (Apache-2.0), SHA-256-pinned release archive (`sheenBidi`): the Unicode bidirectional algorithm for right-to-left text, compiled as one translation unit into both hosts. Builds copy its license to `notices/SheenBidi-LICENSE`. |
+ | Noto fonts | Noto Sans SC, TC and JP 2.004, Devanagari 2.007, Bengali 3.011 and Arabic 2.013 (SIL OFL 1.1), pinned by commit and SHA-256 (`notoFonts`). Packaged only for the scripts an app lists in `textFonts`, subset by `tools/text_fonts.py`; builds then copy `licenses/Noto-fonts-LICENSE.txt` to `notices/`. |
+ | Material Design sound resources | The starter's interface sounds, (c) Google, CC BY 4.0: six files from the pack's `wav` set, mixed to mono, trimmed, faded and normalized by `tools/ui_sounds.mjs`. Attribution and changes: `licenses/material-sounds-NOTICE.txt`; builds copy it to `notices/material-sounds-NOTICE.txt`. Keep it with any app that ships these sounds. |
+@@ -34,6 +35,7 @@ Sources: [Embedded React](https://github.com/TheMasterCoder007/embedded-react),
+ [stb](https://github.com/nothings/stb),
+ [HarfBuzz](https://github.com/harfbuzz/harfbuzz),
+ [SheenBidi](https://github.com/Tehreer/SheenBidi),
++[libwebp](https://chromium.googlesource.com/webm/libwebp),
+ [Noto CJK](https://github.com/notofonts/noto-cjk),
+ [Noto fonts](https://github.com/notofonts/notofonts.github.io),
+ [Material Design sound resources](https://m2.material.io/design/sound/sound-resources.html)
+diff --git a/docs/LISTS.md b/docs/LISTS.md
+index 48350d68084b0809c0eb56d1e38108154998e93b..da1668ce9f42d352b5c79387fb6083ea2f127185 100644
+--- a/docs/LISTS.md
++++ b/docs/LISTS.md
+@@ -62,6 +62,7 @@ Lengths are logical px of a 1280-wide layout, like class names.
+ | `initialNumRows` | Rows mounted before the first layout (default 2): the first whole, the rest one a frame |
+ | `onEndReached` | Called once per list length when the visible end is within `onEndReachedThreshold` viewports of the content end (default 1) |
+ | `recycle` | Reuse leaving rows for entering ones (same elements, new items) instead of unmounting and mounting |
++| `control` | A ref: `control.current.focusIndex(index, focusKey)` scrolls to an item and focuses it, mounted or not (a page or a letter further) |
+ | `style`, `className` | The list's own box |
+ 
+ ## How the window moves
+@@ -108,7 +109,7 @@ mounted, so focus arriving from the content above or below finds them.
+   document order. Focus tie-breaks and a scope's first element follow mount
+   order, not item order.
+ - Unmounted items have no focus node: `focus(key)` and `nextFocus*` cannot
+-  reach an item outside the window.
++  reach an item outside the window; `control.current.focusIndex` can.
+ - A recycled row keeps its components' state: reset state that belongs to the
+   item, or key the item's state by its id.
+ - Images in mounted overscan rows start loading before they scroll into view;
+diff --git a/docs/NATIVE-API.md b/docs/NATIVE-API.md
+index cf5f1ea8b7acd8cd8abd9ae72da520447f67b04e..30fda2fb4094da48d68d133a1b1ab6172ff673a1 100644
+--- a/docs/NATIVE-API.md
++++ b/docs/NATIVE-API.md
+@@ -112,8 +112,13 @@ inside it can be read by path. Paths containing `..` components are rejected.
+ | `mounts()` | `{device, path, type}[]` | Up to 64 mounted filesystems visible to this process, as host paths; see [Hardware status](#hardware-status) |
+ | `diskUsage(path)` | `{total, free}` | Bytes for the filesystem holding `path`; `free` is available to the app, clamped to `0..total` |
+ 
+-`FileStat` is `{name, isDirectory, isFile, size, modified, device, inode}`, where
+-`size` is in bytes and `modified` is milliseconds since the Unix epoch.
++A file `writeFile`, `appendFile` or a download creates is `0o666`, a directory `mkdir` creates `0o777`,
++as archive extraction already makes them: on a console the app, the payloads it starts and the games it
++sets up are different users. What is already there keeps its bits.
++
++`FileStat` is `{name, isDirectory, isFile, size, modified, device, inode, mode}`, where
++`size` is in bytes, `modified` is milliseconds since the Unix epoch and `mode` the
++permission bits, such as `0o777`.
+ `device` and `inode` are decimal strings that preserve native 64-bit identities.
+ Use both to detect replacement of a directory or file, including another drive
+ mounted at the same path; these identities are filesystem-local, not universal
+@@ -253,7 +258,12 @@ useNavigationEvents(event => { if (event.type === 'move') Sound.play(tick); });
+ | Function | Notes |
+ | --- | --- |
+ | `Sound.play(name, {volume = 1, pan = 0})` | Returns `true` when the sound started; `volume` 0–1, `pan` -1 (left) to 1 (right) |
+-| `Sound.setVolume(volume)` | Master volume 0–1 for every sound (0 mutes) |
++| `Sound.setVolume(volume)` | Master volume 0–1 for every sound and the music (0 mutes) |
++| `Sound.setEffectsVolume(volume)` | Volume 0–1 of the imported sounds alone |
++| `Sound.playMusic(path, {volume = 1, fade = 0, loop = true})` | Streams an Ogg Vorbis file; `fade` in seconds. Returns `false` without an audio output |
++| `Sound.setMusicVolume(volume, {fade = 0})` | Changes the music that is playing |
++| `Sound.stopMusic({fade = 0})` | Stops the music |
++| `Sound.musicState()` | `{playing, error}`; `error` says why the last `playMusic` stayed silent, or is `null` |
+ 
+ - **Format.** 16-bit PCM WAV, mono or stereo, 8–96 kHz, at most 10 seconds;
+   other files fail the build with the file name. Keep sounds short: they stay
+@@ -267,6 +277,13 @@ useNavigationEvents(event => { if (event.type === 'move') Sound.play(tick); });
+   48 kHz stereo, a soft limiter). It returns `false` when there is no audio
+   output. An unknown name throws `sound.play <name>: no imported .wav has this
+   name`.
++- **Music is streamed.** `playMusic` takes a path (`/app0/…` for a packaged file)
++  to a 48 kHz mono or stereo Ogg Vorbis file of at most 32 MiB. A thread of its
++  own reads and decodes it about 0.7 s ahead; the file stays in memory
++  compressed. `LOOPSTART` and `LOOPLENGTH` comments, in samples, pick the part
++  that repeats; without them the whole file does. A new track fades in while the
++  last one fades out. The file is opened off the render thread, so a bad one
++  shows in `musicState()`. An app that never calls `playMusic` starts no thread.
+ - **Feedback for navigation.** `useNavigationEvents` ([NAVIGATION.md](NAVIGATION.md#navigation-events))
+   reports each move, blocked direction, press, back and button action, so one
+   hook at the root gives every screen its sounds.
+@@ -556,9 +573,9 @@ output root for ShadowMount scan depth; duplicate filenames fail without overwri
+ or `.fpkg`, in any case, that start with a PKG signature (`\x7FCNT` or `\x7FFIH`); a file
+ so named that is something else is left out. The receipt is streamed to disk a
+ line per file, so its size does not limit the number of files (an archive may
+-still hold at most 100,000 entries). Extracted folders are mode 0755, `eboot.bin` and
+-`.elf`/`.self`/`.prx`/`.sprx` files (or any the archive marks executable) 0755,
+-and other files 0644, whatever the process umask.
++still hold at most 100,000 entries). Extracted folders are mode 0777, `eboot.bin` and
++`.elf`/`.self`/`.prx`/`.sprx` files (or any the archive marks executable) 0777,
++and other files 0666, whatever the process umask.
+ 
+ `password` is optional, with at most 1024 UTF-8 bytes and no NUL. Wrong or missing
+ passwords fail without publishing partial output or removing source volumes.
+diff --git a/docs/TAILWIND.md b/docs/TAILWIND.md
+index ea9479f2f1b1e8f34d62054d021a1520a7f4c15a..c373040416d099a2e4bb19133a28a75c16ccf841 100644
+--- a/docs/TAILWIND.md
++++ b/docs/TAILWIND.md
+@@ -570,6 +570,13 @@ export default {
+ ```
+ 
+ - `baseWidth`: logical width that maps to `render.width` (default 1280).
++- `adapt`: a module of the app, relative to its directory, that exports `adapt(styles)`. Every style object compiled
++  from classes is then made once per file and passed through it, instead of being written in place: `adapt` gets a
++  file's array of plain style objects (render pixels, literal colors) and returns the array the elements read. An app
++  can scale lengths for an interface size or exchange colors for a theme there, and change them later by replacing the
++  entries of the returned array and rendering its root again under a new `key`. The module itself can't use classes.
++  Elements that share a style share the object. Animation classes (`animate-*`, `transition`) keep their literal
++  targets.
+ - `theme.<key>` replaces the default scale; `theme.extend.<key>` merges into it.
+ - Supported keys: `colors`, `spacing`, `fontSize`, `fontFamily`, `fontWeight`,
+   `lineHeight`, `letterSpacing`, `borderRadius`, `borderWidth`, `opacity`,
+diff --git a/native/desktop/CMakeLists.txt b/native/desktop/CMakeLists.txt
+index 27b180880608c941484f5d4274381f73594e424f..6cd320f4ac92b2ab232ee27fb806ef3b3401270d 100644
+--- a/native/desktop/CMakeLists.txt
++++ b/native/desktop/CMakeLists.txt
+@@ -39,9 +39,18 @@ add_library(sheenbidi STATIC "${SB_ROOT}/Source/SheenBidi.c")
+ target_compile_definitions(sheenbidi PRIVATE SB_CONFIG_UNITY)
+ target_compile_options(sheenbidi PRIVATE -w)
+ target_include_directories(sheenbidi PUBLIC "${SB_ROOT}/Headers" PRIVATE "${SB_ROOT}/Source")
++# libwebp's decoder (BSD-3-Clause), the files tools/webp.py lists: pictures servers send as WebP.
++add_library(webpdecoder STATIC ${WEBP_SOURCES})
++target_compile_options(webpdecoder PRIVATE -w)
++target_include_directories(webpdecoder PUBLIC "${WEBP_ROOT}")
+ # Same engine options on desktop and PS5, rather than the upstream demo's profile.
+ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../ps5" runtime)
+-add_executable(ps5-react-preview host.cpp host_platform.cpp network_platform.cpp ../shared/network.cpp ../shared/network_api.cpp ../shared/archives.cpp ../shared/archive_writer.cpp rar_worker_process.cpp ../shared/archive_preflight.cpp ../shared/rar5_password.cpp ../shared/archive_api.cpp ../shared/package_api.cpp package_installer.cpp ../shared/browser_capture_api.cpp browser_capture.cpp ../shared/image_loader.cpp ../shared/image_api.cpp ../shared/sound_api.cpp ../shared/host_api.cpp ../shared/removals.cpp "${HUI_ROOT}/src/audio/mixer.cpp" ../shared/gl_presenter.cpp ../shared/gpu_canvas.cpp ../shared/tour_report.cpp ../shared/shader_layers.cpp ../shared/frame_stats.cpp ../shared/js_heap.cpp ../shared/js_profiler.cpp ../shared/damage_tracker.cpp ../shared/render_workers.cpp ../shared/input_script.cpp ../shared/screenshot.cpp ../shared/text_shaper.cpp control.cpp "${APP_GENERATED}/assets.generated.c" "${APP_GENERATED}/sounds.generated.c")
++# The Vorbis decoder (public domain) the music reads its files with, and the platform's looping track.
++add_library(music STATIC "${HUI_ROOT}/src/audio/music.cpp" "${HUI_ROOT}/src/core/save_file.cpp" "${HUI_ROOT}/src/third_party/stb/vorbis.c")
++target_compile_features(music PRIVATE cxx_std_20)
++target_compile_options(music PRIVATE -w)
++target_include_directories(music PUBLIC "${HUI_ROOT}/src")
++add_executable(ps5-react-preview host.cpp host_platform.cpp network_platform.cpp ../shared/network.cpp ../shared/network_api.cpp ../shared/archives.cpp ../shared/archive_writer.cpp rar_worker_process.cpp ../shared/archive_preflight.cpp ../shared/rar5_password.cpp ../shared/archive_api.cpp ../shared/package_api.cpp package_installer.cpp ../shared/browser_capture_api.cpp browser_capture.cpp ../shared/image_loader.cpp ../shared/image_api.cpp ../shared/sound_api.cpp ../shared/music_decks.cpp ../shared/host_api.cpp ../shared/removals.cpp "${HUI_ROOT}/src/audio/mixer.cpp" ../shared/gl_presenter.cpp ../shared/gpu_canvas.cpp ../shared/tour_report.cpp ../shared/shader_layers.cpp ../shared/frame_stats.cpp ../shared/js_heap.cpp ../shared/js_profiler.cpp ../shared/damage_tracker.cpp ../shared/render_workers.cpp ../shared/input_script.cpp ../shared/screenshot.cpp ../shared/text_shaper.cpp control.cpp "${APP_GENERATED}/assets.generated.c" "${APP_GENERATED}/sounds.generated.c")
+ target_compile_features(ps5-react-preview PRIVATE cxx_std_20)
+ target_compile_options(ps5-react-preview PRIVATE -Wall -Wextra -Werror)
+ target_include_directories(ps5-react-preview PRIVATE ../shared "${APP_GENERATED}" "${STB_IMAGE_DIR}" "${HUI_ROOT}/src" "${ER_ROOT}/engine/text")
+@@ -50,7 +59,7 @@ target_compile_definitions(ps5-react-preview PRIVATE PS5_REACT_FONT_DIR="${APP_G
+ if(APPLE)
+   target_compile_definitions(ps5-react-preview PRIVATE GL_SILENCE_DEPRECATION)
+ endif()
+-target_link_libraries(ps5-react-preview PRIVATE SDL2::SDL2 OpenGL::GL CURL::libcurl Threads::Threads LibArchive::LibArchive LibLZMA::LibLZMA OpenSSL::Crypto ZLIB::ZLIB er-bridge-quickjs er-software harfbuzz sheenbidi)
++target_link_libraries(ps5-react-preview PRIVATE SDL2::SDL2 OpenGL::GL CURL::libcurl Threads::Threads LibArchive::LibArchive LibLZMA::LibLZMA OpenSSL::Crypto ZLIB::ZLIB er-bridge-quickjs er-software harfbuzz sheenbidi webpdecoder music)
+ # tools/test_text.py: line breaking through the shaper with the app's fonts, without a window.
+ add_executable(ps5-react-text-test EXCLUDE_FROM_ALL ../../tools/tests/text_client.cpp ../shared/text_shaper.cpp "${APP_GENERATED}/assets.generated.c")
+ target_compile_features(ps5-react-text-test PRIVATE cxx_std_20)
+diff --git a/native/desktop/host.cpp b/native/desktop/host.cpp
+index bb0bb809ec1570d3de00a979ef2703ee8c4f46d0..26a49e55c5775cf2d96788116ace152a05c549e8 100644
+--- a/native/desktop/host.cpp
++++ b/native/desktop/host.cpp
+@@ -136,6 +136,7 @@ struct Host {
+   bool log_frames = true, running = true, runtime_started = false, backend_started = false;
+   int render_worker_count = 1;
+   Uint32 previous_tick = 0, next_repeat = 0, next_image_stats = 0;
++  unsigned held_repeats = 0;
+   // When the last frame callback ran: the next one advances by the whole frame period, swap wait included.
+   std::int64_t previous_step_us = 0;
+   std::string image_stats;
+@@ -227,6 +228,7 @@ struct Host {
+     cfg.malloc_functions = js_heap_functions();
+     cfg.max_stack_size = 1024 * 1024;
+     cfg.install_host_globals = ps5_react_install_host_api;
++    cfg.extra_intrinsics = PS5_REACT_JS_INTRINSICS;  // app.json "jsIntrinsics"
+     runtime_started = er_runtime_init(&cfg);
+     if (!runtime_started) return false;
+     // PS5_REACT_PROFILE=<file> samples JavaScript; the folded stacks are written there on exit.
+@@ -256,7 +258,8 @@ struct Host {
+   const char* hold(const char* action, SDL_Scancode key,
+                    SDL_GameControllerButton button = SDL_CONTROLLER_BUTTON_INVALID) {
+     held_action = action; held_key = key; held_button = button;
+-    next_repeat = SDL_GetTicks() + 350;
++    next_repeat = SDL_GetTicks() + kRepeatDelayMs;
++    held_repeats = 0;
+     return action;
+   }
+ 
+@@ -414,7 +417,7 @@ struct Host {
+       const Uint32 ticks = SDL_GetTicks();
+       if (!down) held_action = nullptr;
+       else if (SDL_TICKS_PASSED(ticks, next_repeat)) {
+-        next_repeat = ticks + 110;
++        next_repeat = ticks + repeat_interval_ms(held_repeats++);
+         if (!dispatch(held_action)) return false;
+       }
+     }
+diff --git a/native/ps5/fcntl_compat.c b/native/ps5/fcntl_compat.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6d189fdd04de1dbc7ac9a13d3c74f92ea0f725b
+--- /dev/null
++++ b/native/ps5/fcntl_compat.c
+@@ -0,0 +1,37 @@
++// Copyright (C) 2026 half144 and PS5 React contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional attribution term: see LICENSE-ATTRIBUTION.
++// curl 8.18 marks every socket close-on-exec with fcntl(F_SETFD, FD_CLOEXEC) and drops the connection
++// when that fails (lib/cf-socket.c socket_open). A 14.23 console answers EINVAL to it on a title's
++// sockets, so every request and every picture failed before a packet went out (Ghost VR's steam.log:
++// "fcntl set CLOEXEC: Invalid argument"). A title never execs another program, so close-on-exec does
++// nothing here: that refusal counts as done. Every other call reaches the real fcntl unchanged.
++// Linked with --wrap=fcntl (tools/build_ps5.py); tools/test_fcntl_compat.py checks it on the host.
++#include <errno.h>
++#include <fcntl.h>
++#include <stdarg.h>
++#include <stdint.h>
++
++int __real_fcntl(int fd, int command, ...);
++int sceKernelDebugOutText(int channel, const char* text);
++
++static volatile int told;
++
++int __wrap_fcntl(int fd, int command, ...) {
++    va_list arguments;
++    va_start(arguments, command);
++    // Every command's third argument fits a register: an int, a pointer or nothing (then unused).
++    const intptr_t argument = va_arg(arguments, intptr_t);
++    va_end(arguments);
++    const int saved = errno;
++    const int result = __real_fcntl(fd, command, argument);
++    if (result < 0 && errno == EINVAL && command == F_SETFD && (argument & ~(intptr_t)FD_CLOEXEC) == 0) {
++        if (!told) {
++            told = 1;
++            sceKernelDebugOutText(0, "[PS5-REACT] fcntl: F_SETFD refused with EINVAL; close-on-exec taken as set\n");
++        }
++        errno = saved;
++        return 0;
++    }
++    return result;
++}
+diff --git a/native/ps5/host_platform.cpp b/native/ps5/host_platform.cpp
+index d956e68a04335e0748d820ecf302b0429ab210d3..ed4ef4f41111629a5781ccc3c69d95d307c7941f 100644
+--- a/native/ps5/host_platform.cpp
++++ b/native/ps5/host_platform.cpp
+@@ -16,6 +16,7 @@
+ #include "platform/ps5/pad.hpp"
+ #include "platform/ps5/system.hpp"
+ #include <dirent.h>
++#include <pthread.h>
+ #include <dlfcn.h>
+ #include <fcntl.h>
+ #include <sys/mount.h>
+@@ -404,12 +405,63 @@ void keep_awake(bool enabled) {
+   next_power_tick_us = 0;
+ }
+ 
++namespace {
++// The motor stops here at its deadline, not only in Pad::tick on the frame loop: a long frame
++// (a press that re-renders a whole screen) otherwise holds a 30 ms tick until the frame ends.
++pthread_mutex_t rumble_lock = PTHREAD_MUTEX_INITIALIZER;
++pthread_cond_t rumble_wake = PTHREAD_COND_INITIALIZER;
++timespec rumble_deadline{};
++bool rumble_armed = false;
++bool rumble_thread = false;
++
++bool before(const timespec& a, const timespec& b) {
++  return a.tv_sec < b.tv_sec || (a.tv_sec == b.tv_sec && a.tv_nsec < b.tv_nsec);
++}
++
++void* rumble_stopper(void*) {
++  pthread_mutex_lock(&rumble_lock);
++  for (;;) {
++    if (!rumble_armed) {
++      pthread_cond_wait(&rumble_wake, &rumble_lock);
++      continue;
++    }
++    if (pthread_cond_timedwait(&rumble_wake, &rumble_lock, &rumble_deadline) != ETIMEDOUT) continue;
++    timespec now{};
++    clock_gettime(CLOCK_REALTIME, &now);
++    if (!rumble_armed || before(now, rumble_deadline)) continue;
++    rumble_armed = false;
++    if (active_pad) active_pad->rumble(0.001f, 0.001f);
++  }
++  return nullptr;
++}
++
++void arm_rumble_stop(float seconds) {
++  pthread_mutex_lock(&rumble_lock);
++  if (!rumble_thread) {
++    pthread_t thread;
++    rumble_thread = pthread_create(&thread, nullptr, rumble_stopper, nullptr) == 0;
++    if (rumble_thread) pthread_detach(thread);
++  }
++  clock_gettime(CLOCK_REALTIME, &rumble_deadline);
++  const long ns = rumble_deadline.tv_nsec + static_cast<long>(seconds * 1e9f);
++  rumble_deadline.tv_sec += ns / 1000000000L;
++  rumble_deadline.tv_nsec = ns % 1000000000L;
++  rumble_armed = true;
++  pthread_cond_signal(&rumble_wake);
++  pthread_mutex_unlock(&rumble_lock);
++}
++} // namespace
++
+ void vibrate(float strength, float seconds) {
+   if (!active_pad) return;
+   // Pad::rumble ignores zero; a strength below 1/255 writes stopped motors and
+   // still arms tick(), which clears it.
+-  if (strength <= 0.0f || seconds <= 0.0f) active_pad->rumble(0.001f, 0.001f);
+-  else active_pad->rumble(strength, seconds);
++  if (strength <= 0.0f || seconds <= 0.0f) {
++    active_pad->rumble(0.001f, 0.001f);
++    return;
++  }
++  active_pad->rumble(strength, seconds);
++  arm_rumble_stop(seconds);
+ }
+ 
+ namespace {
+diff --git a/native/ps5/lstat_compat.c b/native/ps5/lstat_compat.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9283e136cbdd162487c2624b31add970e74c316
+--- /dev/null
++++ b/native/ps5/lstat_compat.c
+@@ -0,0 +1,77 @@
++// Copyright (C) 2026 half144 and PS5 React contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional attribution term: see LICENSE-ATTRIBUTION.
++// A 14.23 console answers EPERM to lstat() from a title without filesystem elevation, for every path: one the
++// app just made and one that isn't there. Each download stopped before its first request ("Downloads.enqueue
++// .../uevr.zip: inspect destination: Operation not permitted", Ghost VR and Padrino Store), fs.remove refused
++// the app's own files, and archives.cpp's checks on each entry it writes would have refused every extraction.
++// The same file is still reachable by its path: an open() that won't follow a last-part link, then fstat(),
++// answers what lstat would (a missing file stays ENOENT, a symbolic link still reads as one). Only an EPERM
++// takes that way; every other answer, and every success, is lstat's own. Linked with --wrap=lstat
++// (tools/build_ps5.py); tools/test_lstat_compat.py checks it on the host against a stand-in that refuses as the
++// console does.
++// Paths only, never an *at call (openat, fstatat): a title's libkernel has none of them, only libkernel_sys,
++// so each one is a call to address 0 (archives.cpp says the same). The first build of this file opened with
++// openat() and Ghost VR died at the first download on 14.23 ("dl-network", SIGSEGV, rip 0, rdi AT_FDCWD).
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++int __real_lstat(const char* path, struct stat* st);
++int sceKernelDebugOutText(int channel, const char* text);
++
++static volatile int told;
++
++static void say(const char* answer) {
++    if (told) return;
++    told = 1;
++    char line[200];
++    snprintf(line, sizeof line, "[PS5-REACT] lstat: refused with EPERM; answered by path instead (%s)\n", answer);
++    sceKernelDebugOutText(0, line);
++}
++
++// The file at `path`, looked at by opening it. A symbolic link as the last part is reported as a link, never
++// followed: lstat's answer.
++static int by_path(const char* path, struct stat* st) {
++    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
++    if (fd >= 0) {
++        const int result = fstat(fd, st);
++        const int error = errno;
++        close(fd);
++        if (result == 0) say(S_ISDIR(st->st_mode) ? "a folder" : "a file");
++        errno = error;
++        return result;
++    }
++    const int error = errno;
++    if (error == ENOENT || error == ENOTDIR || error == ENAMETOOLONG) {
++        say("not there");
++        errno = error;
++        return -1;
++    }
++    // O_NOFOLLOW meeting a link: FreeBSD says EMLINK, POSIX ELOOP. The caller learns it's a link, nothing more.
++    if (error == EMLINK || error == ELOOP) {
++        memset(st, 0, sizeof *st);
++        st->st_mode = S_IFLNK | 0777;
++        st->st_nlink = 1;
++        say("a link");
++        return 0;
++    }
++    // There but not openable for reading (no read permission, a socket): stat names the same file, and with the
++    // link case above ruled out it is the file itself. stat() answers titles on 14.23 (storage.cpp finds the
++    // drives with it).
++    if (stat(path, st) == 0) {
++        say("stat");
++        return 0;
++    }
++    errno = (errno == ENOENT || errno == ENOTDIR) ? errno : EPERM;
++    return -1;
++}
++
++int __wrap_lstat(const char* path, struct stat* st) {
++    const int result = __real_lstat(path, st);
++    if (result == 0 || errno != EPERM || !path || !st) return result;
++    return by_path(path, st);
++}
+diff --git a/native/ps5/native_host.cpp b/native/ps5/native_host.cpp
+index 6a4b0fa8014a56aebc79250232df67fc2c069aa1..836a24c1e1b2c36c76f7c9f1714ba077cf318786 100644
+--- a/native/ps5/native_host.cpp
++++ b/native/ps5/native_host.cpp
+@@ -341,6 +341,7 @@ bool run_proof() {
+   TourReport tour;
+   bool gpu = false, gpu_timer = false, touring = false;
+   hui::InputTracker tracker;
++  unsigned held_repeats = 0;
+   hui::PadSample samples[64];
+   FrameStats stats;
+   unsigned summaries = 0;
+@@ -432,6 +433,7 @@ bool run_proof() {
+     config.memory_limit = kJsMemoryLimit;
+     config.malloc_functions = js_heap_functions();
+     config.install_host_globals = ps5_react_install_host_api;
++    config.extra_intrinsics = PS5_REACT_JS_INTRINSICS;  // app.json "jsIntrinsics"
+     runtime = er_runtime_init(&config);
+     ok = runtime;
+     async_log::write("[PS5-REACT] runtime=%d at %lldms", ok, since_launch_ms());
+@@ -503,6 +505,12 @@ bool run_proof() {
+       er_set_raster_deferred(true);
+       const auto count = pad.read(samples);
+       const auto input = tracker.update(std::span<const hui::PadSample>(samples, count), now);
++      if (input.nav != hui::Direction::none) {
++        held_repeats = input.nav_repeat ? held_repeats + 1 : 0;
++        auto settings = tracker.settings();
++        settings.repeat_interval_us = repeat_interval_ms(held_repeats) * 1000;
++        tracker.set_settings(settings);
++      }
+       pad.tick(static_cast<float>(now - previous) / 1000000.0f);
+       host_platform_tick(now);
+       ps5_react_set_gamepad(gamepad_state(input));
+diff --git a/native/ps5/network_platform.cpp b/native/ps5/network_platform.cpp
+index ac586e47a8ff5ab945b3c61872674b9c63554264..203fd6ec153a1cbbe31826f835acae4109155f37 100644
+--- a/native/ps5/network_platform.cpp
++++ b/native/ps5/network_platform.cpp
+@@ -19,9 +19,12 @@ int sceNetPoolDestroy(int);
+ namespace network {
+ namespace {
+ int pool = -1; bool initialized = false;
+-constexpr const char* kSystemStore = "/system/common/cert/CA_LIST.cer";
++#ifndef PS5_REACT_SYSTEM_CA_STORE  // the host test (tools/test_network_platform.py) points it at a file of its own
++#define PS5_REACT_SYSTEM_CA_STORE "/system/common/cert/CA_LIST.cer"
++#endif
++constexpr const char* kSystemStore = PS5_REACT_SYSTEM_CA_STORE;
+ constexpr const char* kCertificate = "-----BEGIN CERTIFICATE-----";
+-char store[256] = "/system/common/cert/CA_LIST.cer";
++char store[256] = PS5_REACT_SYSTEM_CA_STORE;
+ 
+ bool read_file(const char* path, std::string& out) {
+   FILE* file = std::fopen(path, "rb");
+@@ -69,15 +72,32 @@ void merge_certificates() {
+   std::snprintf(store, sizeof store, "%s", merged);
+   hui::sys::log("[PS5-REACT] certificates: system store + bundle, %zu bytes", system.size());
+ }
++
++// Without console filesystem elevation a title still has its sockets and DNS (the elevation request
++// itself goes over them) but not the system store, which sits outside its sandbox. The bundle the app
++// ships is in /app0, which the sandbox reads, so it serves alone: pictures and requests keep working
++// when the elevation helper never answers (Ghost VR 1.4.10: "filesystem access status=9 path=helper"
++// left every cover blank). Only what needs /data still waits on elevation. No bundle: as before.
++bool bundle_alone(const char* why) {
++  char bundle[256];
++  std::string text;
++  if (!resolve_filesystem_path("/app0/certs/cacert.pem", bundle, sizeof bundle) || !read_file(bundle, text) ||
++      text.find(kCertificate) == std::string::npos)
++    return false;
++  std::snprintf(store, sizeof store, "%s", bundle);
++  hui::sys::log("[PS5-REACT] certificates: the app's bundle alone (%s), %zu bytes", why, text.size());
++  return true;
++}
+ }
+ bool platform_start(std::string& error) {
+-  if (!console_filesystem_accessible()) {
+-    error = "native networking requires successful console filesystem elevation"; return false;
+-  }
+-  if (access(kSystemStore, R_OK) != 0) {
+-    error = "native networking cannot read the system certificate store"; return false;
++  const bool elevated = console_filesystem_accessible();
++  if (elevated && access(kSystemStore, R_OK) == 0) {
++    merge_certificates();
++  } else if (!bundle_alone(elevated ? "the system store is unreadable" : "no console filesystem elevation")) {
++    error = elevated ? "native networking cannot read the system certificate store"
++                     : "native networking requires successful console filesystem elevation";
++    return false;
+   }
+-  merge_certificates();
+   initialized = sceNetInit() == 0;
+   pool = sceNetPoolCreate("ps5-react-http", 1024*1024, 0);
+   if (pool < 0) {
+diff --git a/native/rar_worker/rar_worker.cpp b/native/rar_worker/rar_worker.cpp
+index bd31d0701bcec39b05804ae9e3dda017b0c16848..1f2fe679c826c6c48f6badc8ef3a17a6e6945384 100644
+--- a/native/rar_worker/rar_worker.cpp
++++ b/native/rar_worker/rar_worker.cpp
+@@ -266,7 +266,7 @@ std::string extract(Session& session, CommandData& command, Archive& archive, Cm
+     if (header.Dir) {
+       if (!make_directory(target) && (errno != EEXIST || !plain_directory(target))) return strerror(errno);
+     } else {
+-      const mode_t mode = program(name, header) ? 0755 : 0644;
++      const mode_t mode = program(name, header) ? 0777 : 0666;
+       const int fd = open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+       if (fd < 0) return strerror(errno);
+       if (chmod(target.c_str(), mode)) {
+diff --git a/native/rar_worker/sevenzip.cpp b/native/rar_worker/sevenzip.cpp
+index 5618e490a8da5b944891b53c5bcd2437875f3498..9b7a9949448e71b278fa7564f9ae85597db79129 100644
+--- a/native/rar_worker/sevenzip.cpp
++++ b/native/rar_worker/sevenzip.cpp
+@@ -515,7 +515,7 @@ std::string create_entry(const Options& options, std::string name, bool director
+     return {};
+   }
+   // The engine's mode rule (worker_io.hpp): programs by name, or marked executable in the archive.
+-  const mode_t mode = program_name(name) || executable ? 0755 : 0644;
++  const mode_t mode = program_name(name) || executable ? 0777 : 0666;
+   fd = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+   if (fd < 0) return strerror(errno);
+   if (fchmod(fd, mode)) {
+diff --git a/native/rar_worker/worker_io.hpp b/native/rar_worker/worker_io.hpp
+index 2bcfdc7e43894ea849cd9cf3194dc2a94351fcb1..2608f05d2c918f065d4ed9b43b9542ce48ff9e49 100644
+--- a/native/rar_worker/worker_io.hpp
++++ b/native/rar_worker/worker_io.hpp
+@@ -131,8 +131,8 @@ inline bool safe(const std::string& name) {
+ }
+ 
+ // The engine's rule: the game runs as another user than the app and launches only from a tree everyone
+-// reads, with its eboot.bin and ELF modules executable (CE-107750-0). Folders are 0755, programs 0755
+-// and other files 0644, whatever the umask.
++// reads, with its eboot.bin and ELF modules executable (CE-107750-0). Folders are 0777, programs 0777
++// and other files 0666, whatever the umask: on 14.23 the title may be another user than this worker.
+ inline bool program_name(const std::string& name) {
+   std::string base = name.substr(name.find_last_of('/') + 1);
+   for (char& c : base) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+@@ -142,7 +142,7 @@ inline bool program_name(const std::string& name) {
+ }
+ 
+ inline bool make_directory(const std::string& path) {
+-  return !mkdir(path.c_str(), 0755) && !chmod(path.c_str(), 0755);
++  return !mkdir(path.c_str(), 0777) && !chmod(path.c_str(), 0777);
+ }
+ 
+ inline bool plain_directory(const std::string& path) {
+diff --git a/native/shared/actions.hpp b/native/shared/actions.hpp
+index 0eba446f04fb35d30da82e29f5032066d7b4bf67..4c2de914087721f1cf06b7b51358f4989c724671 100644
+--- a/native/shared/actions.hpp
++++ b/native/shared/actions.hpp
+@@ -17,3 +17,10 @@ constexpr const char* action_name(HostAction action) { return kActionNames[stati
+ 
+ // Directions repeat while held; the other buttons act once per press.
+ constexpr bool repeats(HostAction action) { return action <= HostAction::right; }
++
++// A direction repeats 350 ms after it was pressed, then at this pace: the longer it is held, the faster, so a list of
++// thousands is crossed in seconds and a short row is still crossed one by one.
++inline constexpr unsigned kRepeatDelayMs = 350;
++constexpr unsigned repeat_interval_ms(unsigned repeats) {
++  return repeats < 6 ? 110 : repeats < 14 ? 90 : repeats < 26 ? 72 : 58;
++}
+diff --git a/native/shared/archives.cpp b/native/shared/archives.cpp
+index 3135c8a1dcb6d28d4f46244301780b624aa6f2c8..012358af5e0ed5aac59ef1e2abb1e64bc0d7a17e 100644
+--- a/native/shared/archives.cpp
++++ b/native/shared/archives.cpp
+@@ -163,10 +163,11 @@ bool plain_directory(const std::string& path) {
+ }
+ // The game runs as another user than this app and cannot launch from a tree only its owner reads, nor
+ // from an eboot.bin without execute permission (CE-107750-0). Whatever this process's umask, folders are
+-// 0755, a game's programs 0755 and other files 0644, as in rar-extract's output. chmod by path: titles
++// 0777, a game's programs 0777 and other files 0666, as in rar-extract's output: on 14.23 the app, the payloads
++// it starts and the games are users who can't override one another's bits. chmod by path: titles
+ // already use it (fs.chmod); fchmod is unproven on the console.
+ bool make_directory(const std::string& path) {
+-  return !mkdir(path.c_str(), 0755) && !chmod(path.c_str(), 0755);
++  return !mkdir(path.c_str(), 0777) && !chmod(path.c_str(), 0777);
+ }
+ // eboot.bin and the game's ELF modules by name, since archives made on Windows carry no permissions, or
+ // any file the archive marks executable.
+@@ -574,7 +575,7 @@ std::string extract(Job& job, archive* archive, const std::string& staging, Rece
+       made.insert(target);
+       continue;
+     }
+-    const int fd = create_file(target, program(path, archive_entry_perm(entry)) ? 0755 : 0644);
++    const int fd = create_file(target, program(path, archive_entry_perm(entry)) ? 0777 : 0666);
+     if (fd < 0) return std::strerror(errno);
+     std::string digest;
+     std::uint32_t crc = 0;
+diff --git a/native/shared/host_api.cpp b/native/shared/host_api.cpp
+index f6153544de7d83ae8f8a277c3222692ba172f8d7..008166da739e9e59e6d942d0f7337a2bc8b79e7b 100644
+--- a/native/shared/host_api.cpp
++++ b/native/shared/host_api.cpp
+@@ -2,8 +2,9 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional attribution term: see LICENSE-ATTRIBUTION.
+ #include "host_api.hpp"
+-#include "shader_layers.hpp"
+ #include "removals.hpp"
++#include "shader_layers.hpp"
++#include "shared_files.hpp"
+ #include "text_shaper.hpp"
+ 
+ #ifndef PS5_REACT_HEADLESS
+@@ -27,13 +28,6 @@ extern "C" {
+ std::atomic<const char*> host::current_call{nullptr};
+ 
+ namespace {
+-// The headless service (native/service) runs as the payload loader's user and shares its state and
+-// mailbox files with the title, which may be another user.
+-#ifdef PS5_REACT_HEADLESS
+-constexpr mode_t kFileMode = 0666, kDirectoryMode = 0777;
+-#else
+-constexpr mode_t kFileMode = 0644, kDirectoryMode = 0755;
+-#endif
+ bool exit_requested = false;
+ GamepadState gamepad;
+ 
+@@ -88,6 +82,7 @@ JSValue entry(JSContext* ctx, const char* name, const struct stat& st) {
+   JS_SetPropertyStr(ctx, object, "modified", JS_NewFloat64(ctx, modified_ms(st)));
+   JS_SetPropertyStr(ctx, object, "device", JS_NewString(ctx, std::to_string(st.st_dev).c_str()));
+   JS_SetPropertyStr(ctx, object, "inode", JS_NewString(ctx, std::to_string(st.st_ino).c_str()));
++  JS_SetPropertyStr(ctx, object, "mode", JS_NewInt32(ctx, static_cast<std::int32_t>(st.st_mode & 07777)));
+   return object;
+ }
+ 
+@@ -180,7 +175,7 @@ JSValue fs_write_file(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+   // A state file saved then renamed over the old one must reach the disk first, or a power cut or
+   // forced close right after can leave it empty under its final name.
+   const int sync = JS_ToBool(ctx, argv[3]);
+-  const int fd = open(path.real(), O_WRONLY | O_CREAT | (append > 0 ? O_APPEND : O_TRUNC), kFileMode);
++  const int fd = shared_files::open_file(path.real(), O_WRONLY | (append > 0 ? O_APPEND : O_TRUNC));
+   bool ok = fd >= 0;
+   for (std::size_t written = 0; ok && written < length;) {
+     const ssize_t count = write(fd, text + written, length - written);
+@@ -197,12 +192,12 @@ JSValue fs_write_file(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+ bool make_directories(char* path) {
+   for (char* slash = std::strchr(path + 1, '/'); slash; slash = std::strchr(slash + 1, '/')) {
+     *slash = '\0';
+-    const bool ok = mkdir(path, kDirectoryMode) == 0 || errno == EEXIST;
++    const bool ok = shared_files::make_folder(path) || errno == EEXIST;
+     *slash = '/';
+     if (!ok) return false;
+   }
+   struct stat st;
+-  if (mkdir(path, kDirectoryMode) == 0) return true;
++  if (shared_files::make_folder(path)) return true;
+   if (errno != EEXIST || stat(path, &st) != 0) return false;
+   errno = ENOTDIR;
+   return S_ISDIR(st.st_mode);
+@@ -213,7 +208,7 @@ JSValue fs_mkdir(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
+   if (!path) return path.error("fs.mkdir");
+   char real[PATH_MAX];
+   std::strcpy(real, path.real());
+-  const bool ok = JS_ToBool(ctx, argv[1]) > 0 ? make_directories(real) : mkdir(real, kDirectoryMode) == 0;
++  const bool ok = JS_ToBool(ctx, argv[1]) > 0 ? make_directories(real) : shared_files::make_folder(real);
+   return ok ? JS_UNDEFINED : path.error("fs.mkdir");
+ }
+ 
+diff --git a/native/shared/host_api.hpp b/native/shared/host_api.hpp
+index 08fdcb98edc4d426bd12ffa52648daaf66046e3e..7397a1a7e8968a8e809231e8439e897349315b81 100644
+--- a/native/shared/host_api.hpp
++++ b/native/shared/host_api.hpp
+@@ -99,7 +99,12 @@
+ //   image.poll()                   [{id, state, name, width, height, error, color}] finished since last poll
+ //   sound.play(name, volume, pan)  ABI v5; boolean; posts an imported WAV to the mixer (volume
+ //                                  0..1, pan -1..1); false without audio or while it still plays
+-//   sound.setVolume(volume)        master gain 0..1 for every sound
++//   sound.setVolume(volume)        master gain 0..1 for every sound and the music
++//   sound.setEffectsVolume(volume) 0..1 for the imported sounds alone
++//   sound.playMusic(path, volume, fade, loop)  boolean; streams a 48 kHz Ogg Vorbis file (at most 32 MiB) on
++//                                  a thread of its own; what was playing fades out; fade in seconds
++//   sound.stopMusic(fade), sound.setMusicVolume(volume, fade)
++//   sound.musicState()             {playing, error}; error: why the last playMusic stayed silent, or null
+ //   text.setLanguage(tag)          ABI v6; BCP 47 language for runtime text (Han glyph forms,
+ //                                  shaping); defaults to the system language
+ //   shader.create(source)          ABI v10; layer ID for a GLSL 410 core fragment shader (a missing
+diff --git a/native/shared/image_loader.cpp b/native/shared/image_loader.cpp
+index 93831212fb8d12c5c25fc0b793d04d5f41be532d..808bba74d9ce7b51d72a42beac7144796c837f8b 100644
+--- a/native/shared/image_loader.cpp
++++ b/native/shared/image_loader.cpp
+@@ -71,6 +71,8 @@ void* stb_realloc(void* address, std::size_t size) {
+ #pragma clang diagnostic ignored "-Wimplicit-fallthrough"
+ #include "stb_image.h"
+ #pragma clang diagnostic pop
++// libwebp's decoder: some servers send WebP whatever the URL's extension (Nexus Mods' pictures do).
++#include "src/webp/decode.h"
+ 
+ namespace images {
+ namespace {
+@@ -363,18 +365,31 @@ std::int32_t vivid_color(const std::uint32_t* pixels, int width, int height) {
+   return channel(red[best]) << 16 | channel(green[best]) << 8 | channel(blue[best]);
+ }
+ 
++bool is_webp(const unsigned char* bytes, std::size_t size) {
++  return size >= 12 && !std::memcmp(bytes, "RIFF", 4) && !std::memcmp(bytes + 8, "WEBP", 4);
++}
++
+ // Returns false when the heap ran out, so the load can be tried again later.
+ bool decode(Entry& entry) {
+   const auto* bytes = reinterpret_cast<const stbi_uc*>(entry.body->data);
+   const int size = static_cast<int>(entry.body->size);
++  const bool webp = is_webp(bytes, entry.body->size);
++  WebPBitstreamFeatures features{};
+   int width = 0, height = 0, components = 0;
+   const unsigned failed_allocations = stb_failed_allocations;
+   const auto out_of_memory = [&] { return stb_failed_allocations != failed_allocations; };
+   bool retry = false;
+-  if (!stbi_info_from_memory(bytes, size, &width, &height, &components)) {
++  if (webp) {
++    if (WebPGetFeatures(bytes, entry.body->size, &features) != VP8_STATUS_OK || features.has_animation) {
++      entry.error = message(entry, features.has_animation ? "an animated WebP" : "not a decodable WebP");
++    } else {
++      width = features.width; height = features.height; components = features.has_alpha ? 4 : 3;
++    }
++  } else if (!stbi_info_from_memory(bytes, size, &width, &height, &components)) {
+     retry = out_of_memory();
+-    entry.error = message(entry, retry ? "out of memory to decode" : "not a decodable JPEG or PNG");
+-  } else if (static_cast<std::uint64_t>(width) * height > kMaxSourcePixels) {
++    entry.error = message(entry, retry ? "out of memory to decode" : "not a decodable JPEG, PNG or WebP");
++  }
++  if (entry.error.empty() && static_cast<std::uint64_t>(width) * height > kMaxSourcePixels) {
+     entry.error = message(entry, std::to_string(width) + "x" + std::to_string(height) +
+                           " exceeds the 5-megapixel source limit");
+   }
+@@ -389,6 +404,19 @@ bool decode(Entry& entry) {
+     entry.error = message(entry, "out of memory to decode (heap near full)");
+     return false;
+   }
++  if (webp) {
++    // libwebp gives no reason for a failure; the heap was checked above, so it is the file.
++    std::uint8_t* source = channels == 4 ? WebPDecodeRGBA(bytes, entry.body->size, &width, &height)
++                                         : WebPDecodeRGB(bytes, entry.body->size, &width, &height);
++    entry.body.reset();
++    if (!source) { entry.error = message(entry, "WebP decode failed"); return true; }
++    const bool resampled = resample(source, width, channels, p, entry);
++    ++counters.decodes;
++    WebPFree(source);
++    if (!resampled) { entry.error = message(entry, "out of memory for decoded pixels"); return false; }
++    entry.color = vivid_color(entry.pixels, entry.width, entry.height);
++    return true;
++  }
+   stbi_uc* source = stbi_load_from_memory(bytes, size, &width, &height, &components, channels);
+   entry.body.reset();
+   if (!source) {
+@@ -407,8 +435,10 @@ bool decode(Entry& entry) {
+ // Heap a decode of `body` holds at most, from its header; 0 when it fails before allocating.
+ std::size_t decode_cost(const Bytes& body) {
+   int width = 0, height = 0, components = 0;
+-  if (!stbi_info_from_memory(reinterpret_cast<const stbi_uc*>(body.data), static_cast<int>(body.size), &width, &height,
+-                             &components)) return 0;
++  const auto* bytes = reinterpret_cast<const stbi_uc*>(body.data);
++  if (is_webp(bytes, body.size)) {
++    if (!WebPGetInfo(bytes, body.size, &width, &height)) return 0;
++  } else if (!stbi_info_from_memory(bytes, static_cast<int>(body.size), &width, &height, &components)) return 0;
+   const auto pixels = static_cast<std::uint64_t>(width) * height;
+   return pixels > kMaxSourcePixels ? 0 : static_cast<std::size_t>(pixels) * kDecodeBytesPerPixel;
+ }
+@@ -419,6 +449,7 @@ class DiskCache {
+ public:
+   void open(const std::string& directory) {
+     directory_ = directory;
++    limit_ = directory_.rfind("/download0/", 0) == 0 ? kSandboxDiskCacheBytes : kDiskCacheBytes;
+     if (directory_.empty() || !make_directories(directory_)) { directory_.clear(); return; }
+     files_.clear(); total_ = 0;
+     if (DIR* dir = opendir(directory_.c_str())) {
+@@ -517,13 +548,14 @@ private:
+   }
+   // Least recently used files go first once the directory is over its cap.
+   void trim() {
+-    while (total_ > kDiskCacheBytes && !files_.empty()) {
++    while (total_ > limit_ && !files_.empty()) {
+       auto oldest = std::min_element(files_.begin(), files_.end(), [](const File& a, const File& b) { return a.used < b.used; });
+       remove(std::string(oldest->name));
+     }
+   }
+ 
+   std::string directory_;
++  std::size_t limit_ = kDiskCacheBytes;
+   std::vector<File> files_;
+   std::size_t total_ = 0;
+ };
+diff --git a/native/shared/image_loader.hpp b/native/shared/image_loader.hpp
+index a08c50cd78d059128685c4b1df8b4352ab5173da..e908524f77c411cbbba28bf81d20330b38a54b44 100644
+--- a/native/shared/image_loader.hpp
++++ b/native/shared/image_loader.hpp
+@@ -24,6 +24,9 @@ constexpr std::size_t kMaxEncodedBytes = 4 * 1024 * 1024;
+ constexpr std::size_t kEncodedCacheBytes = 4 * 1024 * 1024;
+ // Encoded responses kept on disk between launches; entries older than a week are fetched again.
+ constexpr std::size_t kDiskCacheBytes = 256 * 1024 * 1024;
++// A title without console filesystem elevation caches in its own download0 (/cache0 resolves there), which
++// param.json's downloadDataSize keeps small (Ghost VR: 256 MiB for everything): covers get a quarter of that.
++constexpr std::size_t kSandboxDiskCacheBytes = 64 * 1024 * 1024;
+ // While memory is held (see hold_memory) or the heap is above kPressurePercent of its size, unused
+ // decoded images are kept to kLowCacheBytes and encoded bytes to kLowEncodedBytes; a decode that would
+ // take the heap past kCeilingPercent is refused and tried again later. Images re-decode when shown.
+diff --git a/native/shared/music_decks.cpp b/native/shared/music_decks.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..87b792b6fc418f2089ddcc815366b0ff6ef6ead3
+--- /dev/null
++++ b/native/shared/music_decks.cpp
+@@ -0,0 +1,171 @@
++// Copyright (C) 2026 half144 and PS5 React contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional attribution term: see LICENSE-ATTRIBUTION.
++#include "music_decks.hpp"
++#include <algorithm>
++#include <cerrno>
++#include <cstring>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace {
++constexpr std::size_t kAhead = 32768;      // frames decoded ahead, about 0.7 s
++constexpr int kChunk = 2048;               // frames per decoding step
++constexpr off_t kMaxFile = 32 * 1024 * 1024;
++constexpr auto kRefill = std::chrono::milliseconds(100);
++
++float seconds_of(float value) { return value > 0 ? std::min(value, 60.0f) : 0.0f; }
++
++std::string read_file(const std::string& path, std::string& data) {
++  const int file = ::open(path.c_str(), O_RDONLY);
++  if (file < 0) return std::strerror(errno);
++  struct stat info = {};
++  std::string error;
++  if (fstat(file, &info)) error = std::strerror(errno);
++  else if (!S_ISREG(info.st_mode)) error = "not a file";
++  else if (info.st_size > kMaxFile) error = "larger than 32 MiB";
++  else {
++    data.resize(static_cast<std::size_t>(info.st_size));
++    std::size_t done = 0;
++    while (done < data.size()) {
++      const ssize_t got = ::read(file, data.data() + done, data.size() - done);
++      if (got < 0 && errno == EINTR) continue;
++      if (got <= 0) { error = got ? std::strerror(errno) : "file ended early"; break; }
++      done += static_cast<std::size_t>(got);
++    }
++  }
++  ::close(file);
++  return error;
++}
++} // namespace
++
++bool MusicDecks::play(std::string real_path, float volume, float fade_seconds, bool loop) {
++  if (!decks_[0])
++    for (std::size_t slot = 0; slot < decks_.size(); ++slot) {
++      decks_[slot] = std::make_unique<Deck>();
++      mixer_.swap_stream(slot, &decks_[slot]->ring);
++    }
++  if (!started_) {
++    quit_ = false;
++    // stb_vorbis keeps its working memory on the stack.
++    if (!thread_.start([this] { decode_ahead(); }, 1024 * 1024)) return false;
++    started_ = true;
++  }
++  const float fade = seconds_of(fade_seconds);
++  if (playing_) retire(current_, fade);
++  current_ = (current_ + 1) % decks_.size();
++  {
++    std::lock_guard lock(mutex_);
++    Deck& deck = *decks_[current_];
++    deck.request = Request{std::move(real_path), loop};
++    deck.silent_at.reset();
++    error_.clear();
++    playing_ = true;
++  }
++  wake_.notify_one();
++  mixer_.set_stream_gain(current_, 0, 0);
++  mixer_.set_stream_gain(current_, volume, fade);
++  return true;
++}
++
++void MusicDecks::retire(std::size_t deck, float fade) {
++  mixer_.set_stream_gain(deck, 0, fade);
++  std::lock_guard lock(mutex_);
++  decks_[deck]->request.reset();
++  // A little past the fade, which the audio thread times by its own clock.
++  decks_[deck]->silent_at = Clock::now() + std::chrono::milliseconds(static_cast<int>(fade * 1000) + 100);
++}
++
++void MusicDecks::stop(float fade_seconds) {
++  if (!playing_) return;
++  playing_ = false;
++  retire(current_, seconds_of(fade_seconds));
++  wake_.notify_one();
++}
++
++void MusicDecks::set_volume(float volume, float fade_seconds) {
++  if (playing_) mixer_.set_stream_gain(current_, volume, seconds_of(fade_seconds));
++}
++
++void MusicDecks::shutdown() {
++  if (started_) {
++    { std::lock_guard lock(mutex_); quit_ = true; }
++    wake_.notify_one();
++    thread_.join();
++    started_ = false;
++  }
++  playing_ = false;
++  for (auto& deck : decks_) deck.reset();
++}
++
++std::string MusicDecks::error() {
++  std::lock_guard lock(mutex_);
++  return error_;
++}
++
++std::string MusicDecks::open(Deck& deck, const Request& request) {
++  std::string data;
++  std::string error = read_file(request.path, data);
++  if (!error.empty()) return error;
++  auto track = std::make_unique<hui::audio::MusicTrack>();
++  error = track->open(std::move(data));
++  if (!error.empty()) return error;
++  track->set_looping(request.loop);
++  deck.track = std::move(track);
++  return {};
++}
++
++bool MusicDecks::fill(Deck& deck) {
++  float frames[kChunk * 2];
++  while (deck.ring.available() < kAhead) {
++    const int got = deck.track->decode(frames, kChunk);
++    if (got > 0) deck.ring.write(frames, static_cast<std::size_t>(got));
++    if (got < kChunk) return false;
++  }
++  return true;
++}
++
++void MusicDecks::decode_ahead() {
++  std::unique_lock lock(mutex_);
++  while (!quit_) {
++    bool busy = false;
++    for (std::size_t slot = 0; slot < decks_.size() && !quit_; ++slot) {
++      Deck& deck = *decks_[slot];
++      if (deck.silent_at && Clock::now() >= *deck.silent_at) {
++        deck.silent_at.reset();
++        deck.track.reset();
++      }
++      if (deck.request) {
++        // What the last track left in the ring plays out first; the mixer reads it even when silent.
++        if (deck.ring.available()) {
++          deck.track.reset();
++          busy = true;
++          continue;
++        }
++        const Request request = std::move(*deck.request);
++        deck.request.reset();
++        lock.unlock();
++        deck.track.reset();
++        std::string failed = open(deck, request);
++        lock.lock();
++        if (!failed.empty() && !deck.request && !deck.silent_at) {
++          error_ = std::move(failed);
++          playing_ = false;
++        }
++      }
++      if (!deck.track) continue;
++      lock.unlock();
++      const bool more = fill(deck);
++      lock.lock();
++      busy = true;
++      if (!more) {
++        deck.track.reset();
++        if (!deck.request && !deck.silent_at) playing_ = false;
++      }
++    }
++    if (quit_) break;
++    if (busy) wake_.wait_for(lock, kRefill);
++    else wake_.wait(lock);
++  }
++}
+diff --git a/native/shared/music_decks.hpp b/native/shared/music_decks.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..98fc9217864788cab8c270b0486ad9c165c9594a
+--- /dev/null
++++ b/native/shared/music_decks.hpp
+@@ -0,0 +1,68 @@
++// Copyright (C) 2026 half144 and PS5 React contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional attribution term: see LICENSE-ATTRIBUTION.
++#pragma once
++#include "audio/mixer.hpp"
++#include "audio/music.hpp"
++#include "worker_thread.hpp"
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <string>
++
++// Background music from Ogg Vorbis files, streamed: a thread of its own reads and decodes about 0.7 s
++// ahead of the mixer, so neither the render thread nor the audio thread touches a file or the decoder.
++// Two decks, one per mixer stream, let a new track fade in while the last one fades out.
++//
++// play, stop and set_volume belong to the thread that posts the mixer's commands (the render thread).
++class MusicDecks {
++public:
++  explicit MusicDecks(hui::audio::Mixer& mixer) : mixer_(mixer) {}
++  ~MusicDecks() { shutdown(); }
++
++  // False when the decoder thread can't start. A file that can't be played reports through error().
++  bool play(std::string real_path, float volume, float fade_seconds, bool loop);
++  void stop(float fade_seconds);
++  void set_volume(float volume, float fade_seconds);
++  // Ends the decoder thread. The audio thread must have stopped: it reads the decks' rings.
++  void shutdown();
++
++  // True from play() until the track ends, fails or is stopped.
++  bool playing() const { return playing_.load(); }
++  // Why the last play() stayed silent, or "".
++  std::string error();
++
++private:
++  using Clock = std::chrono::steady_clock;
++  struct Request { std::string path; bool loop; };
++  struct Deck {
++    hui::audio::StreamRing ring{1u << 16};
++    // Guarded by mutex_: what the decoder thread should do with this deck.
++    std::optional<Request> request;
++    std::optional<Clock::time_point> silent_at;
++    // The decoder thread's own.
++    std::unique_ptr<hui::audio::MusicTrack> track;
++  };
++
++  void decode_ahead();
++  std::string open(Deck& deck, const Request& request);
++  // False once a track that doesn't loop is over.
++  static bool fill(Deck& deck);
++  void retire(std::size_t deck, float fade_seconds);
++
++  hui::audio::Mixer& mixer_;
++  // Made on the first play(): an app without music pays for neither the rings nor the thread.
++  std::array<std::unique_ptr<Deck>, hui::audio::Mixer::kStreams> decks_;
++  std::size_t current_ = 0;
++  WorkerThread thread_;
++  bool started_ = false;
++  std::mutex mutex_;
++  std::condition_variable wake_;
++  bool quit_ = false;
++  std::string error_;
++  std::atomic<bool> playing_{false};
++};
+diff --git a/native/shared/network.cpp b/native/shared/network.cpp
+index bf46238c6605b0965f5237ad5ebf21de3057f067..a323e82a576252c6fc8df9b7d8efef67baedbcc3 100644
+--- a/native/shared/network.cpp
++++ b/native/shared/network.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional attribution term: see LICENSE-ATTRIBUTION.
+ #include "network.hpp"
++#include "shared_files.hpp"
+ #include "digest.hpp"
+ #include "thread_name.hpp"
+ #ifdef PROSPERO
+@@ -287,8 +288,20 @@ bool cut_by_suspension(const Transfer& t, Clock::time_point now, Clock::time_poi
+   return t.status < 400 && congested(t) && now < grace_until;
+ }
+ 
++// A service on this machine that isn't running: nothing between here and it can be busy, so asking again for the
++// minute eight attempts take only keeps the player from hearing it.
++bool local_service_down(const Transfer& t) {
++  if (t.result != CURLE_COULDNT_CONNECT || !t.job || !t.job->request.destination.empty()) return false;
++  const std::string& url = t.job->request.url;
++  const auto at = url.find("://");
++  if (at == std::string::npos) return false;
++  const std::string_view host = std::string_view(url).substr(at+3);
++  return host.starts_with("127.0.0.1:") || host.starts_with("127.0.0.1/") || host.starts_with("localhost:") || host.starts_with("localhost/");
++}
++
+ // Total attempts a range (or probe) gets after this failure; 0 fails the job at once.
+ unsigned attempt_limit(const Transfer& t) {
++  if (local_service_down(t)) return 0;
+   if (congested(t)) return 8;
+   if (t.glitch) return 3;
+   return 0;
+@@ -376,6 +389,17 @@ std::string system_error(const char* action) {
+   return std::string(action) + ": " + std::strerror(errno);
+ }
+ 
++// What a stat answer says, for an error that refuses a file on it: a console's answer can differ from the
++// host's (a 14.23 title's fstat names owner 0 for its own files), and the refusal should say which part did.
++std::string describe(const struct stat& st) {
++  char text[160];
++  std::snprintf(text, sizeof text, "mode 0%o links %llu device %#llx inode %llu owner %u size %lld",
++                static_cast<unsigned>(st.st_mode), static_cast<unsigned long long>(st.st_nlink),
++                static_cast<unsigned long long>(st.st_dev), static_cast<unsigned long long>(st.st_ino),
++                static_cast<unsigned>(st.st_uid), static_cast<long long>(st.st_size));
++  return text;
++}
++
+ bool storage_matches(Job& job) {
+   if (job.root_fd < 0) return true;
+   const auto now = Clock::now().time_since_epoch().count();
+@@ -1369,7 +1393,8 @@ bool Service::prepare(Job& job) {
+     job.fail("destination already exists or cannot be inspected; choose a new destination"); return false;
+   }
+   const std::string partial = job.request.destination+".part";
+-  job.fd = open(partial.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
++  // The download is the games' and gv-tool's to read as much as the app's (shared_files.hpp).
++  job.fd = shared_files::open_file(partial.c_str(), O_RDWR | O_EXCL | O_NOFOLLOW);
+   if (job.fd < 0 && errno == EEXIST && job.request.resume && job.ranged) {
+     job.fd = open(partial.c_str(), O_RDWR | O_NOFOLLOW);
+     const int meta = open((job.request.destination+".resume").c_str(), O_RDONLY | O_NOFOLLOW);
+@@ -1394,10 +1419,18 @@ bool Service::prepare(Job& job) {
+     if (job.committed && job.etag.empty() && job.sources.empty() && !check_sample(job)) return false;
+   }
+   if (job.fd < 0) { job.fail(system_error("open partial file (parent must exist; existing partial files require a valid checkpoint)")); return false; }
++  // Shared means more than one link. A 14.23 title is told 0 links (and owner 0) for every file, its own new
++  // one too, where the drive has 1: every download stopped here with "links 0" (Ghost VR, 12-24).
+   struct stat partial_stat;
+-  if (fstat(job.fd, &partial_stat) != 0 || !S_ISREG(partial_stat.st_mode) || partial_stat.st_nlink != 1 ||
++  if (fstat(job.fd, &partial_stat) != 0 || !S_ISREG(partial_stat.st_mode) || partial_stat.st_nlink > 1 ||
+       (job.root_fd >= 0 && partial_stat.st_dev != job.root_stat.st_dev)) {
+-    job.fail("partial file must be a regular, unshared file on the selected storage"); return false;
++    const int error = errno;
++    struct stat named{};
++    std::string seen = "partial file must be a regular, unshared file on the selected storage (descriptor: " +
++      (fstat(job.fd, &partial_stat) == 0 ? describe(partial_stat) : std::string("fstat ") + std::strerror(error)) +
++      "; path: " + (stat(partial.c_str(), &named) == 0 ? describe(named) : std::string("stat ") + std::strerror(errno));
++    if (job.root_fd >= 0) seen += "; storage device " + describe(job.root_stat);
++    job.fail(seen + ")"); return false;
+   }
+   // Establish ownership and a recoverable empty checkpoint before accepting file bytes.
+   job.checkpoint_ready = true;
+diff --git a/native/shared/shared_files.hpp b/native/shared/shared_files.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..74a4890ce8ccc88ea85f3c4649e1e426c234373d
+--- /dev/null
++++ b/native/shared/shared_files.hpp
+@@ -0,0 +1,35 @@
++#pragma once
++
++// What the app makes outside its sandbox is open to every user, as archives.cpp's extractions are. On a console
++// the app, the payloads it starts (elfldr's, user 0) and the games it sets up run as different users, and since
++// 14.23 none of them can override the others' permission bits: a payload was refused a file in a 0755 folder the
++// app made (EACCES), and a game can't read a 0600 download. chmod by path after the create, whatever the umask
++// (a title has no umask(): only libkernel_sys has it), and only on what this call made: an existing file or
++// folder keeps its owner's choice. A refused chmod never fails the create; the file is still made.
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <cerrno>
++
++namespace shared_files {
++
++inline constexpr mode_t folder_mode = 0777, file_mode = 0666;
++
++// mkdir that opens what it made; false with errno as mkdir's (EEXIST when it was there).
++inline bool make_folder(const char* path) {
++  if (mkdir(path, folder_mode) != 0) return false;
++  (void)chmod(path, folder_mode);
++  return true;
++}
++
++// open(flags | O_CREAT): a new file is opened to everyone, an existing one is opened as it is.
++inline int open_file(const char* path, int flags) {
++  const int fd = open(path, flags | O_CREAT | O_EXCL, file_mode);
++  if (fd >= 0) {
++    (void)chmod(path, file_mode);
++    return fd;
++  }
++  if (errno != EEXIST || (flags & O_EXCL)) return -1;
++  return open(path, flags & ~O_CREAT);
++}
++
++}  // namespace shared_files
+diff --git a/native/shared/sound_api.cpp b/native/shared/sound_api.cpp
+index 77b32a0c0294595756ae4dad22f2d0f125b8271e..afde6274c68f1c2c21ff42a661e319cd1e3dfa32 100644
+--- a/native/shared/sound_api.cpp
++++ b/native/shared/sound_api.cpp
+@@ -4,6 +4,7 @@
+ #include "host_api.hpp"
+ #include "baked_sounds.h"
+ #include "audio/mixer.hpp"
++#include "music_decks.hpp"
+ #include <cstdint>
+ #include <cstring>
+ #include <ctime>
+@@ -21,6 +22,7 @@ struct Sound {
+ 
+ // play() only posts a command to this mixer; the platform's audio thread renders it.
+ hui::audio::Mixer mixer;
++MusicDecks music(mixer);
+ std::vector<Sound> sounds;
+ bool audio = false;
+ 
+@@ -69,6 +71,57 @@ JSValue set_volume(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+   mixer.set_master_gain(static_cast<float>(clamp(volume, 0, 1)));
+   return JS_UNDEFINED;
+ }
++
++JSValue set_effects_volume(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
++  double volume = 0;
++  if (!argc) return JS_ThrowTypeError(ctx, "sound.setEffectsVolume: expected a volume");
++  if (JS_ToFloat64(ctx, &volume, argv[0])) return JS_EXCEPTION;
++  mixer.set_bus_gain(hui::audio::Bus::ui, static_cast<float>(clamp(volume, 0, 1)));
++  return JS_UNDEFINED;
++}
++
++// playMusic(path, volume, fadeSeconds, loop)
++JSValue play_music(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
++  if (argc < 4) return JS_ThrowTypeError(ctx, "sound.playMusic: expected path, volume, fade and loop");
++  double volume = 0, fade = 0;
++  if (JS_ToFloat64(ctx, &volume, argv[1]) || JS_ToFloat64(ctx, &fade, argv[2])) return JS_EXCEPTION;
++  const char* path = JS_ToCString(ctx, argv[0]);
++  if (!path) return JS_EXCEPTION;
++  char real[1024];
++  if (!host::resolve_path(path, real, sizeof real)) {
++    const JSValue error = JS_ThrowPlainError(ctx, "sound.playMusic %s: not an absolute path", path);
++    JS_FreeCString(ctx, path);
++    return error;
++  }
++  JS_FreeCString(ctx, path);
++  // An app with music but no imported WAV opens its audio output here.
++  if (!audio) audio = host::start_audio(mixer);
++  return JS_NewBool(ctx, audio && music.play(real, static_cast<float>(clamp(volume, 0, 1)),
++                                             static_cast<float>(clamp(fade, 0, 60)), JS_ToBool(ctx, argv[3])));
++}
++
++JSValue stop_music(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
++  double fade = 0;
++  if (argc && JS_ToFloat64(ctx, &fade, argv[0])) return JS_EXCEPTION;
++  music.stop(static_cast<float>(clamp(fade, 0, 60)));
++  return JS_UNDEFINED;
++}
++
++JSValue set_music_volume(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
++  double volume = 0, fade = 0;
++  if (argc < 2) return JS_ThrowTypeError(ctx, "sound.setMusicVolume: expected volume and fade");
++  if (JS_ToFloat64(ctx, &volume, argv[0]) || JS_ToFloat64(ctx, &fade, argv[1])) return JS_EXCEPTION;
++  music.set_volume(static_cast<float>(clamp(volume, 0, 1)), static_cast<float>(clamp(fade, 0, 60)));
++  return JS_UNDEFINED;
++}
++
++JSValue music_state(JSContext* ctx, JSValueConst, int, JSValueConst*) {
++  const std::string error = music.error();
++  JSValue out = JS_NewObject(ctx);
++  JS_SetPropertyStr(ctx, out, "playing", JS_NewBool(ctx, music.playing()));
++  JS_SetPropertyStr(ctx, out, "error", error.empty() ? JS_NULL : JS_NewString(ctx, error.c_str()));
++  return out;
++}
+ } // namespace
+ 
+ bool ps5_react_start_sound() {
+@@ -95,6 +148,7 @@ bool ps5_react_start_sound() {
+ void ps5_react_stop_sound() {
+   if (audio) host::stop_audio();
+   audio = false;
++  music.shutdown();
+   sounds.clear();
+ }
+ 
+@@ -102,5 +156,10 @@ JSValue ps5_react_sound_api(JSContext* ctx) {
+   JSValue out = JS_NewObject(ctx);
+   JS_SetPropertyStr(ctx, out, "play", JS_NewCFunction(ctx, play, "play", 3));
+   JS_SetPropertyStr(ctx, out, "setVolume", JS_NewCFunction(ctx, set_volume, "setVolume", 1));
++  JS_SetPropertyStr(ctx, out, "setEffectsVolume", JS_NewCFunction(ctx, set_effects_volume, "setEffectsVolume", 1));
++  JS_SetPropertyStr(ctx, out, "playMusic", JS_NewCFunction(ctx, play_music, "playMusic", 4));
++  JS_SetPropertyStr(ctx, out, "stopMusic", JS_NewCFunction(ctx, stop_music, "stopMusic", 1));
++  JS_SetPropertyStr(ctx, out, "setMusicVolume", JS_NewCFunction(ctx, set_music_volume, "setMusicVolume", 2));
++  JS_SetPropertyStr(ctx, out, "musicState", JS_NewCFunction(ctx, music_state, "musicState", 0));
+   return out;
+ }
+diff --git a/native/shared/text_shaper.cpp b/native/shared/text_shaper.cpp
+index a748b5efc428a56a2eec16647ca251996a314f02..26586f2e3f8bd861f92a6ae8d54b2097f312e4af 100644
+--- a/native/shared/text_shaper.cpp
++++ b/native/shared/text_shaper.cpp
+@@ -32,7 +32,7 @@ constexpr std::size_t kGlyphCacheBytes = 4u << 20;
+ // about 1 KB each for a typical label.
+ constexpr std::size_t kLayoutCacheEntries = 128;
+ 
+-enum class Script : std::uint8_t { kOther, kHan, kKana, kDevanagari, kBengali, kArabic };
++enum class Script : std::uint8_t { kOther, kHan, kKana, kDevanagari, kBengali, kArabic, kSymbol };
+ 
+ struct FaceSpec {
+   const char* file;
+@@ -50,6 +50,9 @@ constexpr FaceSpec kFaces[] = {
+     {"NotoSansDevanagari-Regular.ttf", Script::kDevanagari, 1000, 450, true},
+     {"NotoSansBengali-Regular.ttf", Script::kBengali, 1000, 450, true},
+     {"NotoSansArabic-Regular.ttf", Script::kArabic, 1050, 500, true},
++    // Monochrome emoji and pictographic symbols (catalog and stream labels use them freely).
++    {"NotoEmoji-Regular.ttf", Script::kSymbol, 950, 250, false},
++    {"NotoSansSymbols2-Regular.ttf", Script::kSymbol, 950, 250, false},
+ };
+ constexpr int kFaceCount = sizeof kFaces / sizeof kFaces[0];
+ constexpr int kJapanese = 0, kChinese = 1, kTraditional = 2;
+@@ -104,6 +107,10 @@ std::uint32_t next_codepoint(const char* text, std::size_t length, std::size_t&
+ }
+ 
+ Script script_of(std::uint32_t c) {
++  if ((c >= 0x2190 && c <= 0x21FF) || (c >= 0x2300 && c <= 0x23FF) || (c >= 0x2460 && c <= 0x24FF) ||
++      (c >= 0x25A0 && c <= 0x27BF) || (c >= 0x2900 && c <= 0x297F) || (c >= 0x2B00 && c <= 0x2BFF) ||
++      (c >= 0x1F000 && c <= 0x1FAFF) || c == 0x203C || c == 0x2049 || c == 0x2139 || c == 0x3030 || c == 0x303D)
++    return Script::kSymbol;
+   if ((c >= 0x0900 && c <= 0x0963) || (c >= 0x0966 && c <= 0x097F) || (c >= 0xA8E0 && c <= 0xA8FF) ||
+       (c >= 0x1CD0 && c <= 0x1CFF))
+     return Script::kDevanagari;
+diff --git a/runtime/js/focus/scroll-frame.js b/runtime/js/focus/scroll-frame.js
+index 556fe3978aa9d24345ac162d0ab8451338c7d54c..77420a2a5e8abb5f0156ff23413029d10f17dc01 100644
+--- a/runtime/js/focus/scroll-frame.js
++++ b/runtime/js/focus/scroll-frame.js
+@@ -65,7 +65,7 @@ export function createFrame(parent) {
+       // Logical px to screen px, like the layout rectangles.
+       const scale = screen.width / 1280;
+       const insets = frame.props.revealInsets;
+-      const inset = edge => Math.round((insets?.[edge] ?? MARGIN) * scale);
++      const inset = edge => Math.round((insets?.[edge] ?? frame.props.revealMargin ?? MARGIN) * scale);
+       const [top, bottom, left, right] = ['top', 'bottom', 'left', 'right'].map(inset);
+       const vertical = !frame.props.horizontal;
+       // With `revealSnap`, the scrolling axis lands on the starts of the frame's scroll anchors.
+@@ -75,11 +75,21 @@ export function createFrame(parent) {
+         for (const {rect: row} of frame.anchors) if (row) result.push(axis === 'x' ? row.x - viewport.x : row.y - viewport.y);
+         return result;
+       };
+-      const x = snap && !vertical
++      // `revealAlign` places the focused element (its scroll anchor when vertical) on the scrolling axis:
++      // "start" at the start of the viewport after the margin, as TV rails do, "center" in its middle.
++      const align = frame.props.revealAlign;
++      const aligned = (offset, size, extent, max, margin) =>
++        Math.min(Math.max(Math.round(align === 'start' ? offset - margin : offset - (extent - size) / 2), 0), max);
++      const placed = align === 'start' || align === 'center';
++      const x = placed && !vertical ? aligned(rect.x - viewport.x, rect.width, viewport.width, maxX, left)
++        : snap && !vertical
+         ? snapRevealOffset(frame.x, rect.x - viewport.x, rect.width, viewport.width, maxX, [left, right], starts('x'))
+         : revealOffset(frame.x, rect.x - viewport.x, rect.width, viewport.width, maxX, [left, right]);
+       let y;
+-      if (snap && vertical) {
++      if (placed && vertical) {
++        const row = align === 'start' ? anchor ?? rect : rect;
++        y = aligned(row.y - viewport.y, row.height, viewport.height, maxY, top);
++      } else if (snap && vertical) {
+         // The anchor is the row: it shows whole, instead of aligning.
+         const row = anchor ?? rect;
+         y = snapRevealOffset(frame.y, row.y - viewport.y, row.height, viewport.height, maxY, [top, bottom], starts('y'));
+diff --git a/runtime/js/focus/scroll-frame.test.mjs b/runtime/js/focus/scroll-frame.test.mjs
+index 9efdfee80c324698c3a4d31e1cccfdbc705f1435..a2c2efa9047e3d2698786262eeed9dd7c4f972eb 100644
+--- a/runtime/js/focus/scroll-frame.test.mjs
++++ b/runtime/js/focus/scroll-frame.test.mjs
+@@ -238,3 +238,20 @@ test('a shift moves only the offsets on the content that moved: a scroll to a he
+   assert.equal(engine.y, 5012);
+   assert.equal(frame.y, 5012);
+ });
++
++test('revealAlign puts the focused element at the start or in the middle of the scrolling axis', () => {
++  const {frame, targets, settle} = setup(5000);
++  frame.props = {...frame.props, revealAlign: 'start', revealMargin: 10};
++  frame.reveal({x: 0, y: 300, width: 100, height: 100}, null);
++  assert.deepEqual(targets, [{x: 0, y: 290}], 'start: the margin above it, even though it already showed');
++  settle();
++  frame.reveal({x: 0, y: 660, width: 100, height: 100}, {x: 0, y: 600, width: 1280, height: 300});
++  assert.deepEqual(targets[1], {x: 0, y: 590}, 'start: the row it stands in decides');
++  settle();
++  frame.props = {...frame.props, revealAlign: 'center'};
++  frame.reveal({x: 0, y: 1000, width: 100, height: 100}, null);
++  assert.deepEqual(targets[2], {x: 0, y: 690}, 'center');
++  settle();
++  frame.reveal({x: 0, y: 20, width: 100, height: 100}, null);
++  assert.deepEqual(targets[3], {x: 0, y: 0}, 'never past the start');
++});
+diff --git a/runtime/js/focus/scroll.js b/runtime/js/focus/scroll.js
+index 79ef0a9783cccb29349014cb8fbce86a07483027..4b346da8efc7692121596b3a68ab3e2a30b0f963 100644
+--- a/runtime/js/focus/scroll.js
++++ b/runtime/js/focus/scroll.js
+@@ -25,7 +25,7 @@ export const ScrollView = forwardRef((props, ref) => {
+   frame.props = props;
+   frame.forwardedRef = ref;
+   useLayoutEffect(() => () => frame.stop(), []);
+-  const {children, onScrollTarget, revealInsets, revealSnap, scrollMotion, ...rest} = props;
++  const {children, onScrollTarget, revealInsets, revealSnap, revealAlign, revealMargin, scrollMotion, ...rest} = props;
+   return createElement(HostScrollView, {...rest, ref: frame.ref, onLayout: frame.onLayout, onScroll: frame.onScroll},
+     createElement(FrameContext.Provider, {value: frame}, children));
+ });
+diff --git a/runtime/js/focus/virtual-list.js b/runtime/js/focus/virtual-list.js
+index 8bd602c7f01ecf876a85ab3a691d0ee36040ba2f..6388f2b0188cf798040d51ccb5d3afdba6161106 100644
+--- a/runtime/js/focus/virtual-list.js
++++ b/runtime/js/focus/virtual-list.js
+@@ -55,7 +55,8 @@ const Row = memo(function Row({row, count, data, columns, renderItem, keyExtract
+  *   keyExtractor: (item: any, index: number) => string, itemHeight: number, numColumns?: number,
+  *   rowGap?: number, columnGap?: number, overscan?: number, maxItemsPerFrame?: number,
+  *   initialNumRows?: number, onEndReached?: () => void, onEndReachedThreshold?: number,
+- *   recycle?: boolean, style?: any, onLayout?: (event: object) => void}} VirtualListProps
++ *   recycle?: boolean, style?: any, onLayout?: (event: object) => void,
++ *   control?: {current: {focusIndex: (index: number, key: string) => boolean} | null}}} VirtualListProps
+  *   Lengths are logical px of a 1280-wide layout, like class names.
+  */
+ 
+@@ -86,9 +87,11 @@ export function VirtualList(props) {
+       props, rows, stride, layout: null, range: [0, initial],
+       filling: new Map(Array.from({length: Math.max(0, initial - 1)}, (_, i) => [i + 1, 0])),
+       base: 0, scroll: 0, direction: 1, slots: new Map(), stepping: null, endFor: -1, required: null, desired: null,
++      jump: null,   // {row, key}: an item that takes focus once its row is mounted
+       span: () => Math.max(1, Math.floor(SPAN_PX / list.stride)),
+       /** The row of the focused element when it is in this list, else -1. */
+       focusedRow() {
++        if (list.jump) return list.jump.row;
+         const node = manager.focused;
+         const rect = node?.frame === frame ? node.rect : null;
+         if (!rect || !list.layout || rect.x < list.layout.x || rect.x >= list.layout.x + list.layout.width) return -1;
+@@ -202,6 +205,35 @@ export function VirtualList(props) {
+         }
+         list.range = range;
+       },
++      /**
++       * Scrolls to the item at `index` and focuses it by its `focusKey`, mounted or not: a page or a letter further
++       * down a long list. Focus lands in the commit that mounts its row. False when there is no such item.
++       */
++      focusIndex(index, key) {
++        if (!list.layout || !frame.viewport || index < 0 || index >= list.props.data.length) return false;
++        const row = Math.floor(index / (list.props.numColumns ?? 1));
++        if (row >= list.range[0] && row < list.range[1] && manager.focus(key)) return true;
++        list.jump = {row, key};
++        const span = list.span();
++        if (row < list.base + REBASE_MARGIN || row >= list.base + span - REBASE_MARGIN) {
++          // Outside the represented rows: they start over around it, and nothing on screen is kept.
++          list.base = Math.min(Math.max(0, list.rows - span), Math.max(0, row - Math.floor(span / 2)));
++        }
++        const {x, y, width} = list.layout;
++        frame.reveal({x, y: y + (row - list.base) * list.stride, width, height: list.stride}, null);
++        list.update();
++        rerender();
++        return true;
++      },
++      /** After a commit: the item waited for takes focus, or the wait ends with its row there and no such item. */
++      land() {
++        if (!list.jump) return;
++        const {row, key} = list.jump;
++        if (row >= list.rows) { list.jump = null; return; }
++        if (row < list.range[0] || row >= list.range[1] || list.filling.has(row)) return;
++        list.jump = null;
++        manager.focus(key);
++      },
+       stopStepping() {
+         list.stepping?.();
+         list.stepping = null;
+@@ -226,6 +258,12 @@ export function VirtualList(props) {
+       list.stopStepping();
+     };
+   }, []);
++  useLayoutEffect(() => list.land());
++  useLayoutEffect(() => {
++    const {control} = props;
++    if (control) control.current = {focusIndex: list.focusIndex};
++    return () => { if (control) control.current = null; };
++  }, [props.control]);
+   // New data or sizes move the window; a longer list may also call onEndReached again.
+   useLayoutEffect(() => list.update(), [rows, stride]);
+ 
+diff --git a/runtime/js/native.js b/runtime/js/native.js
+index ce49b452151a062d30b0c44bfcbafb2c625fe60b..bfad29de3af5ece8212359ee32f6762212a17dad 100644
+--- a/runtime/js/native.js
++++ b/runtime/js/native.js
+@@ -17,7 +17,7 @@ function host() {
+ }
+ 
+ /**
+- * @typedef {{name: string, isDirectory: boolean, isFile: boolean, size: number, modified: number}} FileStat
++ * @typedef {{name: string, isDirectory: boolean, isFile: boolean, size: number, modified: number, mode: number}} FileStat
+  *   `modified` is milliseconds since the Unix epoch.
+  * @typedef {{device: string, path: string, type: string}} Mount
+  * @typedef {{id: number, name: string}} User
+@@ -165,8 +165,24 @@ export const Sound = {
+    * @returns {boolean} whether it started; false without an audio output
+    */
+   play: (name, {volume = 1, pan = 0} = {}) => host().sound.play(name, volume, pan),
+-  /** Master volume for every sound, 0..1 (0 mutes). @param {number} volume */
++  /** Master volume for every sound and the music, 0..1 (0 mutes). @param {number} volume */
+   setVolume: volume => host().sound.setVolume(volume),
++  /** Volume of the imported sounds alone, 0..1; the music keeps its own. @param {number} volume */
++  setEffectsVolume: volume => host().sound.setEffectsVolume(volume),
++  /**
++   * Streams an Ogg Vorbis file (48 kHz) as background music. What was playing fades out under it.
++   * A file that can't be played shows in `musicState()`, since it is opened off the render thread.
++   * @param {string} path @param {{volume?: number, fade?: number, loop?: boolean}} [options]
++   *   volume 0..1; fade in seconds; loop: LOOPSTART and LOOPLENGTH comments pick the loop, else the whole file
++   * @returns {boolean} false without an audio output
++   */
++  playMusic: (path, {volume = 1, fade = 0, loop = true} = {}) => host().sound.playMusic(path, volume, fade, loop),
++  /** Stops the music. @param {{fade?: number}} [options] fade in seconds */
++  stopMusic: ({fade = 0} = {}) => host().sound.stopMusic(fade),
++  /** Changes the volume of the music that is playing. @param {number} volume @param {{fade?: number}} [options] */
++  setMusicVolume: (volume, {fade = 0} = {}) => host().sound.setMusicVolume(volume, fade),
++  /** @returns {{playing: boolean, error: string|null}} error: why the last playMusic stayed silent */
++  musicState: () => host().sound.musicState(),
+ };
+ 
+ export const Linking = {
+diff --git a/runtime/js/native.test.mjs b/runtime/js/native.test.mjs
+index cc4c8eb3f57352275cbcc177e7f85b902ee31cb3..68558b172595d03e1e0f2ea37c024ba8a4d7caff 100644
+--- a/runtime/js/native.test.mjs
++++ b/runtime/js/native.test.mjs
+@@ -225,6 +225,27 @@ test('Sound passes the name, volume and pan to the host and returns whether it s
+   }
+ });
+ 
++test('Sound plays, fades and stops the music, and keeps the effects at a volume of their own', () => {
++  const calls = [];
++  const note = name => (...args) => { calls.push([name, ...args]); return true; };
++  globalThis.__ps5ReactNative = {sound: {playMusic: note('play'), stopMusic: note('stop'), setMusicVolume: note('volume'),
++    setEffectsVolume: note('effects'), musicState: () => ({playing: true, error: null})}};
++  try {
++    assert.equal(Sound.playMusic('/app0/music/a.ogg'), true);
++    Sound.playMusic('/app0/music/b.ogg', {volume: 0.3, fade: 2, loop: false});
++    Sound.setMusicVolume(0.1, {fade: 0.5});
++    Sound.setMusicVolume(0.2);
++    Sound.stopMusic({fade: 1});
++    Sound.stopMusic();
++    Sound.setEffectsVolume(0.7);
++    assert.deepEqual(Sound.musicState(), {playing: true, error: null});
++    assert.deepEqual(calls, [['play', '/app0/music/a.ogg', 1, 0, true], ['play', '/app0/music/b.ogg', 0.3, 2, false],
++      ['volume', 0.1, 0.5], ['volume', 0.2, 0], ['stop', 1], ['stop', 0], ['effects', 0.7]]);
++  } finally {
++    delete globalThis.__ps5ReactNative;
++  }
++});
++
+ test('archive and download task IDs are isolated while sharing the polling timer', async () => {
+   const originalInterval = globalThis.setInterval, originalClear = globalThis.clearInterval;
+   let tick, networkSnapshots = [], archiveSnapshots = [];
+diff --git a/tools/build_ps5.py b/tools/build_ps5.py
+index d357e53d7fa5d9892790b4e6f9ec8e301c07ae51..f2f988fb6750e81cdaf9085161c9dd762ecbd9db 100644
+--- a/tools/build_ps5.py
++++ b/tools/build_ps5.py
+@@ -21,6 +21,7 @@ from common import resource_files, ROOT, DEPS, LOCK, run, digest, verify, fetch,
+ from network_ports import ports, copy_notices
+ from ca_bundle import ca_bundle
+ from text_fonts import harfbuzz, sheenbidi
++from webp import libwebp, decoder_sources
+ 
+ BUILD = ROOT / ".build/starter/ps5"
+ TITLE = "PPSA99053"
+@@ -32,6 +33,31 @@ RT_HASH = LOCK["runtimeShim"]["sha256"]
+ BUILTINS_PACKAGE = LOCK["compilerRt"]["package"]
+ BUILTINS_HASH = LOCK["compilerRt"]["sha256"]
+ 
++
++def kernel_sys_only(objects, libs, nm):
++    """Stops the build when the app's own code calls what only libkernel_sys has (openat, fstatat, fchdir...).
++    A title gets libkernel, not libkernel_sys: such a call links, and on the console it is a call to address 0.
++    lstat_compat.c's first build opened files with openat() and Ghost VR died at its first download on 14.23.
++    The static libraries aren't checked: libarchive names four of them on paths archives.cpp never takes."""
++    # Known and left as it is: held_path() runs only once filesystem elevation succeeded, which no 14.23 console
++    # reaches, and whether its fchdir() works after elevation was never seen either way.
++    known = {"filesystem_access.cpp": {"fchdir"}}
++    def names(*args):
++        lines = subprocess.run([nm, *args], capture_output=True, text=True, check=True).stdout.splitlines()
++        return {line.split()[-1] for line in lines if line.strip()}
++    title = set()
++    for name in ("libkernel.so", "libkernel_web.so", "libkernel_stub_weak.so"):
++        if (libs / name).exists():
++            title |= names("-D", "--defined-only", libs / name)
++    only = names("-D", "--defined-only", libs / "libkernel_sys.so") - title
++    source = lambda obj: obj.name.split("-", 1)[-1].removesuffix(".o")   # 7-filesystem_access.cpp.o
++    found = [f"{obj.name}: {', '.join(sorted(hit))}" for obj in objects
++             if (hit := names("-u", obj) & only - known.get(source(obj), set()))]
++    if found:
++        raise RuntimeError("calls only libkernel_sys has, address 0 in a title (use paths, as archives.cpp does): "
++                           + "; ".join(found))
++
++
+ def main():
+     global BUILD, TITLE
+     parser = argparse.ArgumentParser()
+@@ -139,18 +165,18 @@ def main():
+     definitions = next(line.split("=", 1)[1] for line in
+                        (cross / "bridge/engine/CMakeFiles/embedded-react.dir/flags.make").read_text().splitlines()
+                        if line.startswith("C_DEFINES ="))
+-    sources = [ROOT / "native/ps5/native_host.cpp", ROOT / "native/ps5/async_log.cpp", ROOT / "native/ps5/host_platform.cpp", ROOT / "native/ps5/time_compat.c", ROOT / "native/ps5/archive_compat.c",
++    sources = [ROOT / "native/ps5/native_host.cpp", ROOT / "native/ps5/async_log.cpp", ROOT / "native/ps5/host_platform.cpp", ROOT / "native/ps5/time_compat.c", ROOT / "native/ps5/archive_compat.c", ROOT / "native/ps5/fcntl_compat.c", ROOT / "native/ps5/lstat_compat.c",
+                ROOT / "native/ps5/filesystem_access.cpp",
+                ROOT / "native/ps5/title_folder.cpp",
+                ROOT / "native/ps5/elevation_transport.cpp",
+                ROOT / "native/shared/host_api.cpp", ROOT / "native/shared/removals.cpp", ROOT / "native/shared/network.cpp",
+                ROOT / "native/shared/network_api.cpp", ROOT / "native/shared/archives.cpp", ROOT / "native/shared/archive_preflight.cpp", ROOT / "native/shared/rar5_password.cpp", ROOT / "native/shared/archive_writer.cpp", ROOT / "native/shared/archive_api.cpp", ROOT / "native/shared/browser_capture_api.cpp", ROOT / "native/ps5/browser_capture.cpp", ROOT / "native/shared/package_api.cpp", ROOT / "native/ps5/package_installer.cpp", ROOT / "native/ps5/payload_loader.cpp", ROOT / "native/ps5/service_launcher.cpp", ROOT / "native/ps5/relaunch.cpp", ROOT / "native/ps5/crash_log.cpp", ROOT / "native/ps5/utf8_locale.cpp", ROOT / "native/ps5/network_platform.cpp",
+                ROOT / "native/shared/image_loader.cpp", ROOT / "native/shared/image_api.cpp",
+-               ROOT / "native/shared/sound_api.cpp", generated / "sounds.generated.c",
++               ROOT / "native/shared/sound_api.cpp", ROOT / "native/shared/music_decks.cpp", generated / "sounds.generated.c",
+                ROOT / "native/shared/gl_presenter.cpp", ROOT / "native/shared/gpu_canvas.cpp", ROOT / "native/shared/tour_report.cpp", ROOT / "native/shared/shader_layers.cpp",
+                ROOT / "native/shared/frame_stats.cpp", ROOT / "native/shared/js_heap.cpp", ROOT / "native/shared/js_profiler.cpp", ROOT / "native/shared/damage_tracker.cpp", ROOT / "native/shared/render_workers.cpp", ROOT / "native/shared/input_script.cpp", ROOT / "native/shared/screenshot.cpp", ROOT / "native/shared/text_shaper.cpp", generated / "assets.generated.c",
+                bundle_c, *[hui / ("src/platform/ps5/" + n + ".cpp") for n in ("display_egl", "pad", "system", "audio_out")],
+-               hui / "src/core/input.cpp", hui / "src/audio/mixer.cpp", hui / "src/runtime/app_heap.c", hui / "src/runtime/runtime_shims.c",
++               hui / "src/core/input.cpp", hui / "src/audio/mixer.cpp", hui / "src/audio/music.cpp", hui / "src/core/save_file.cpp", hui / "src/third_party/stb/vorbis.c", hui / "src/runtime/app_heap.c", hui / "src/runtime/runtime_shims.c",
+                native / "app_crt.cpp", native / "app_cpp_runtime.cpp"]
+     hb = harfbuzz() / "src"
+     # HarfBuzz (MIT): OpenType shaping and outline rasterization for runtime text, single-threaded.
+@@ -159,7 +185,7 @@ def main():
+     sb = sheenbidi()
+     sources.extend([*harfbuzz_sources, sb / "Source/SheenBidi.c"])
+     includes = [hui / "src", ROOT / "native/shared", ROOT / "native/ps5", generated, gl / "include", er / "engine/include", er / "bridges/quickjs",
+-                er / "backends/software", er / "engine/text", hb, sb / "Headers", sb / "Source", quickjs, stb_image(), archive_ports / "include"]
++                er / "backends/software", er / "engine/text", hb, sb / "Headers", sb / "Source", quickjs, stb_image(), archive_ports / "include", libwebp()]
+     if access_client:
+         sources.append(access_client / "examples/sandbox-elevation/src/elevation.cpp")
+         includes.append(access_client / "examples/sandbox-elevation")
+@@ -174,12 +200,24 @@ def main():
+         cpp = source.suffix in (".cpp", ".cc")
+         flags = ["-std=c++20", "-fno-exceptions", "-fno-rtti"] if cpp else ["-std=c11"]
+         warnings = (["-w", "-DHB_TINY", "-DHB_HAS_RASTER"] if source in harfbuzz_sources else
+-                    ["-w", "-DSB_CONFIG_UNITY"] if source.name == "SheenBidi.c" else ["-Wall", "-Wextra", "-Werror"])
++                    ["-w", "-DSB_CONFIG_UNITY"] if source.name == "SheenBidi.c" else ["-w"] if source.name == "vorbis.c" else ["-Wall", "-Wextra", "-Werror"])
+         run(["sh", hui / "tooling/prospero-clang18", *flags, "-O2", *warnings,
+              "-DPROSPERO=1", "-DGL_GLEXT_PROTOTYPES=1", *shlex.split(definitions),
+              *[flag for path in includes for flag in ("-I", path)], "-c", source, "-o", obj],
+             env=env, log=BUILD / (f"compile-{i}.log"))
+         objects.append(obj)
++    # libwebp's decoder (BSD-3-Clause): pinned sources, so each release's objects are built once.
++    webp = libwebp()
++    webp_objects = BUILD / f"obj-{webp.name}"
++    webp_objects.mkdir(parents=True, exist_ok=True)
++    for source in decoder_sources(webp):
++        obj = webp_objects / f"{source.parent.name}-{source.stem}.o"
++        if not obj.exists():
++            partial = obj.with_suffix(".part")
++            run(["sh", hui / "tooling/prospero-clang18", "-std=c11", "-O2", "-w", "-DNDEBUG", "-DPROSPERO=1", "-I", webp,
++                 "-c", source, "-o", partial], env=env, log=BUILD / "compile-libwebp.log")
++            partial.rename(obj)
++        objects.append(obj)
+     libs = sdk / "target/lib"
+     agc_stubs = [gl / "lib/libSceAgc.so", gl / "lib/libSceAgcDriver.so"]
+     network_libs = [network_ports / "lib" / name for name in ("libcurl.a", "libssl.a", "libcrypto.a", "libz.a", "libzstd.a", "libpsl.a")] if network_ports else []
+@@ -187,9 +225,12 @@ def main():
+     pie = BUILD / "llvm-pie.elf"
+     wraps = ["malloc", "calloc", "realloc", "free", "posix_memalign", "malloc_usable_size",
+              "sceSystemServiceHideSplashScreen", "sceKernelDebugOutText",
+-             "nl_langinfo", "___mb_cur_max", "mbrtowc", "wcrtomb"]
++             "nl_langinfo", "___mb_cur_max", "mbrtowc", "wcrtomb",
++             "fcntl",   # fcntl_compat.c: curl's close-on-exec step, refused by 14.23
++             "lstat"]   # lstat_compat.c: refused with EPERM for every path by 14.23 without elevation
+     if access_client:
+         wraps += ["sceNetSocket", "sceNetSetsockopt", "sceNetConnect", "sceNetSend", "sceNetRecv"]
++    kernel_sys_only(objects, libs, llvm / "llvm-nm")
+     run([sdk / "bin/prospero-lld", "-L", libs, "-T", native / "ps5-pie.ld", "--eh-frame-hdr",
+          "--version-script", native / "app-symbols.map", "-e", "_start", "-o", pie,
+          *[f"--wrap={symbol}" for symbol in wraps], "--undefined=ps5_agc_gate2_run", *objects,
+@@ -254,8 +295,8 @@ def main():
+     param["localizedParameters"]["en-US"]["titleName"] = config["name"]
+     (app / "sce_sys/param.json").write_text(json.dumps(param, indent=2) + "\n")
+     # An app's own home-screen art (icon0.png 512x512, pic0.png 1920x1080) replaces the proof icon. The
+-    # home screen reads the backgrounds as pic0.dds and pic1.dds (3840x2160 BC7), so those go too.
+-    art = sorted(path for path in (app_dir / "sce_sys").glob("*") if path.suffix in (".png", ".dds"))
++    # home screen reads the backgrounds as pic0.dds and pic1.dds (3840x2160 BC7), so those go too, and snd0.at9 is the tune it plays there.
++    art = sorted(path for path in (app_dir / "sce_sys").glob("*") if path.suffix in (".png", ".dds", ".at9"))
+     for path in art:
+         shutil.copy2(path, app / "sce_sys" / path.name)
+     if not any(path.name == "icon0.png" for path in art):
+@@ -316,6 +357,8 @@ def main():
+         "QuickJS-LICENSE": quickjs / "LICENSE",
+         "harfbuzz-COPYING": hb.parent / "COPYING",
+         "SheenBidi-LICENSE": sb / "LICENSE",
++        "libwebp-COPYING": webp / "COPYING",
++        "libwebp-PATENTS": webp / "PATENTS",
+         "Inter-LICENSE": hui / "assets/fonts/Inter-LICENSE.txt",
+         "material-sounds-NOTICE.txt": ROOT / "licenses/material-sounds-NOTICE.txt",
+         "ps5-opengl-LICENSE": gl.parent / "LICENSE",
+diff --git a/tools/cli.py b/tools/cli.py
+index c8a63a4d7d3ba0142518faec59e7ae33841842eb..dfe176721d1f04d397e78521566e8c158fa0caf0 100644
+--- a/tools/cli.py
++++ b/tools/cli.py
+@@ -16,6 +16,7 @@ import time
+ from common import ROOT, app_config, app_files, bundle, dependency, run, stb_image
+ from rar_worker import build_host
+ from text_fonts import harfbuzz, sheenbidi
++from webp import libwebp, decoder_sources
+ 
+ 
+ def sandbox(app):
+@@ -40,7 +41,8 @@ def desktop(app, test=False, target="ps5-react-preview"):
+     quickjs = dependency("quickjsSource")
+     hui = dependency("platform")
+     run(["cmake", "-S", ROOT / "native/desktop", "-B", build,
+-         f"-DER_ROOT={er}", f"-DHUI_ROOT={hui}", f"-DFETCHCONTENT_SOURCE_DIR_QUICKJS={quickjs}", f"-DAPP_GENERATED={generated}", f"-DSTB_IMAGE_DIR={stb_image()}", f"-DHB_ROOT={harfbuzz()}", f"-DSB_ROOT={sheenbidi()}", "-DCMAKE_BUILD_TYPE=Release"],
++         f"-DER_ROOT={er}", f"-DHUI_ROOT={hui}", f"-DFETCHCONTENT_SOURCE_DIR_QUICKJS={quickjs}", f"-DAPP_GENERATED={generated}", f"-DSTB_IMAGE_DIR={stb_image()}", f"-DHB_ROOT={harfbuzz()}", f"-DSB_ROOT={sheenbidi()}",
++         f"-DWEBP_ROOT={libwebp()}", "-DWEBP_SOURCES=" + ";".join(map(str, decoder_sources(libwebp()))), "-DCMAKE_BUILD_TYPE=Release"],
+         log=build / "configure.log")
+     run(["cmake", "--build", build, "--target", target, "-j", "6"], log=build / "build.log")
+     # RAR sets extract in this separate program, which the preview finds beside itself.
+@@ -59,6 +61,10 @@ def desktop(app, test=False, target="ps5-react-preview"):
+         run(["python3", ROOT / "tools/test_removals.py"], log=ROOT / ".build/removal-test.log")
+         run(["python3", ROOT / "tools/test_network.py"], log=ROOT / ".build/network-test.log")
+         run(["python3", ROOT / "tools/test_stream7z.py"], log=ROOT / ".build/stream7z-test.log")
++        run(["python3", ROOT / "tools/test_network_platform.py"], log=ROOT / ".build/network-platform-test.log")
++        run(["python3", ROOT / "tools/test_fcntl_compat.py"], log=ROOT / ".build/fcntl-compat-test.log")
++        run(["python3", ROOT / "tools/test_lstat_compat.py"], log=ROOT / ".build/lstat-compat-test.log")
++        run(["python3", ROOT / "tools/test_shared_files.py"], log=ROOT / ".build/shared-files-test.log")
+         run(["python3", ROOT / "tools/test_images.py"], log=ROOT / ".build/image-test.log")
+         run(["python3", ROOT / "tools/test_text.py"], log=ROOT / ".build/text-test.log")
+         run(["python3", ROOT / "tools/test_browser_capture.py"], log=ROOT / ".build/browser-capture-test.log")
+diff --git a/tools/common.py b/tools/common.py
+index 0f8c96b4a4fddefb95545b1791ec4ed24263ed09..75b05766349958c4700cb926817a812dbfaf819e 100644
+--- a/tools/common.py
++++ b/tools/common.py
+@@ -172,6 +172,9 @@ def app_config(app, config=None):
+         raise ValueError("networking must be a boolean")
+     if config.get("networking") and config.get("filesystemAccess", "sandbox") != "console":
+         raise ValueError('networking requires filesystemAccess: "console" for the PS5 native transport')
++    intrinsics = config.get("jsIntrinsics", [])
++    if not isinstance(intrinsics, list) or not set(intrinsics) <= set(JS_INTRINSICS):
++        raise ValueError(f"jsIntrinsics must list names from: {', '.join(JS_INTRINSICS)}")
+     resource_files(app, config)
+     from text_fonts import SCRIPTS
+     fonts = config.get("textFonts", [])
+@@ -183,6 +186,10 @@ def app_config(app, config=None):
+     return app, config
+ 
+ 
++# Optional QuickJS built-ins (Embedded React ER_JS_INTRINSIC_*), off by default to save heap.
++JS_INTRINSICS = {"date": 1 << 0, "proxy": 1 << 1}
++
++
+ def generated_config(config, directory):
+     directory.mkdir(parents=True, exist_ok=True)
+     definitions = {"WIDTH": config["render"]["width"], "HEIGHT": config["render"]["height"],
+@@ -190,7 +197,8 @@ def generated_config(config, directory):
+                    "TIMEOUT": config["timeoutSeconds"], "REFRESH_RATE": config.get("refreshRate", 60),
+                    "NAME": config["name"], "TITLE": config["titleId"],
+                    "CONSOLE_FILESYSTEM": int(config.get("filesystemAccess", "sandbox") == "console"),
+-                   "NETWORKING": int(config.get("networking", False))}
++                   "NETWORKING": int(config.get("networking", False)),
++                   "JS_INTRINSICS": sum(JS_INTRINSICS[name] for name in config.get("jsIntrinsics", []))}
+     (directory / "app_config.hpp").write_text("#pragma once\n" + "".join(
+         f"#define PS5_REACT_{key} {json.dumps(value)}\n" for key, value in definitions.items()))
+ 
+diff --git a/tools/tailwind/babel-plugin.mjs b/tools/tailwind/babel-plugin.mjs
+index 0a74bbb6b995dc0b0fbdc8822848e44827d77dcb..b4ccf52e5943dae7b3ca19e63e1ab13192e97ed4 100644
+--- a/tools/tailwind/babel-plugin.mjs
++++ b/tools/tailwind/babel-plugin.mjs
+@@ -13,6 +13,8 @@ import {UtilityError} from './utilities.mjs';
+ 
+ const CORE = '@ps5-react/core';
+ const MOTION = '__ps5Motion';
++const STYLES = '__ps5Styles';
++const ADAPT = '__ps5Adapt';
+ const MOTION_PROPS = ['initial', 'animate', 'exit', 'transition'];
+ const WHILE = {focused: 'whileFocus', pressed: 'whilePress'};
+ 
+@@ -50,6 +52,17 @@ const isPlainStyle = node => node.type === 'ObjectExpression' || node.type === '
+ 
+ export default function tailwindPlugin({types: t}, {compiler}) {
+   const ownStates = new WeakMap();
++  // The compiled style objects of the file, when the app adapts its styles (tailwind.config.js `adapt`).
++  let adapted = null;
++
++  /** A compiled style: a literal in place, or a slot in the file's adapted styles. */
++  function styleNode(style) {
++    if (!adapted) return t.valueToNode(style);
++    const text = JSON.stringify(style);
++    let index = adapted.findIndex(entry => entry.text === text);
++    if (index < 0) index = adapted.push({text, style}) - 1;
++    return t.memberExpression(t.identifier(STYLES), t.numericLiteral(index), true);
++  }
+ 
+   /**
+    * For a focusable element: the focus props it leaves to its own state, and the style function's
+@@ -162,7 +175,7 @@ export default function tailwindPlugin({types: t}, {compiler}) {
+     const layers = [];
+     const dynamic = new Set();
+     const style = finalize(rest, scope, node);
+-    if (Object.keys(style).length) entries.push(t.valueToNode(style));
++    if (Object.keys(style).length) entries.push(styleNode(style));
+     for (const segment of segments.filter(s => 'test' in s)) {
+       const [yes, no] = [segment.consequent, segment.alternate].map(s => {
+         const result = s.length ? build(s, element, imports, node, scope, animated) : null;
+@@ -187,7 +200,7 @@ export default function tailwindPlugin({types: t}, {compiler}) {
+       const [values, styles] = animated ? splitTarget(fragment) : [{}, fragment];
+       const variantStyle = finalize(styles, scope, node);
+       if (Object.keys(variantStyle).length)
+-        entries.push(t.conditionalExpression(test, t.valueToNode(variantStyle), t.nullLiteral()));
++        entries.push(t.conditionalExpression(test, styleNode(variantStyle), t.nullLiteral()));
+       if (Object.keys(values).length) variantLayers.push({props, test, values});
+     }
+     for (const layer of variantLayers.sort(byPriority)) {
+@@ -286,8 +299,15 @@ export default function tailwindPlugin({types: t}, {compiler}) {
+         enter(_, state) {
+           state.fontImports = new Set();
+           state.motion = false;
++          adapted = compiler.adapt ? [] : null;
+         },
+         exit(path, state) {
++          if (adapted?.length) {
++            path.unshiftContainer('body', t.variableDeclaration('const', [t.variableDeclarator(t.identifier(STYLES),
++              t.callExpression(t.identifier(ADAPT), [t.arrayExpression(adapted.map(entry => t.valueToNode(entry.style)))]))]));
++            path.unshiftContainer('body', t.importDeclaration([t.importSpecifier(t.identifier(ADAPT),
++              t.identifier('adapt'))], t.stringLiteral(compiler.adapt)));
++          }
+           for (const font of state.fontImports)
+             path.unshiftContainer('body', t.importDeclaration([], t.stringLiteral(font)));
+           if (state.motion) path.unshiftContainer('body', t.importDeclaration([t.importSpecifier(
+diff --git a/tools/tailwind/babel-plugin.test.mjs b/tools/tailwind/babel-plugin.test.mjs
+index 06a1f6ea701403477b8e76d4b48c2180a9425a47..ec38683e5fb01e4018d1469c1a4e253200b89935 100644
+--- a/tools/tailwind/babel-plugin.test.mjs
++++ b/tools/tailwind/babel-plugin.test.mjs
+@@ -156,3 +156,15 @@ test('focusable motion elements animate focus state with whileFocus and whilePre
+     /need an explicit focused=\{\.\.\.\}/);
+   fails(`${core}<View focusable whileFocus={w} className="transition focused:scale-105" />;`, /whileFocus prop conflicts/);
+ });
++
++test('an app that adapts its styles gets each one once, through its own function', () => {
++  const own = {...compiler, adapt: '/app/look.js'};
++  const code = transform(babel, own, 'const On = () => <><View className="p-4" /><View className={on ? "p-4" : "p-1"} ' +
++    'style={s} /><View focusable className="m-1 focused:bg-white" /></>;', '/app/index.jsx').replace(/\s+/g, ' ').trim();
++  assert.match(code, /import \{ adapt as __ps5Adapt \} from "\/app\/look\.js";/);
++  assert.match(code, /const __ps5Styles = __ps5Adapt\(\[\{ padding: 16 \}, \{ padding: 4 \}, \{ margin: 4 \}, \{ backgroundColor: "#fff" \}\]\);/);
++  assert.match(code, /<View style=\{__ps5Styles\[0\]\} \/>/);
++  assert.match(code, /style=\{\[on \? __ps5Styles\[0\] : __ps5Styles\[1\], s\]\}/);
++  assert.match(code, /\(_state\) => \[__ps5Styles\[2\], _state\.focused \? __ps5Styles\[3\] : null\]/);
++  assert.doesNotMatch(transform(babel, own, 'const x = <View className={null} />;', '/app/index.jsx'), /__ps5/);
++});
+diff --git a/tools/tailwind/esbuild-plugin.mjs b/tools/tailwind/esbuild-plugin.mjs
+index 266f5b0b3f9969eb6d4b41e54484ffbc8f23f938..7122fb1a0936eb7b6ea85dcfeda3890d77cc4db4 100644
+--- a/tools/tailwind/esbuild-plugin.mjs
++++ b/tools/tailwind/esbuild-plugin.mjs
+@@ -16,7 +16,8 @@ export async function loadCompiler(appDir) {
+   const config = existsSync(configPath)
+     ? (await import(`${pathToFileURL(configPath).href}?t=${Date.now()}`)).default ?? {}
+     : {};
+-  return createCompiler({config, renderWidth: app.render.width, renderHeight: app.render.height, appDir});
++  const compiler = createCompiler({config, renderWidth: app.render.width, renderHeight: app.render.height, appDir});
++  return config.adapt ? {...compiler, adapt: resolve(appDir, config.adapt)} : compiler;
+ }
+ 
+ /** Babel transform of one source; throws TailwindError with a location on a bad class. */
+diff --git a/tools/test_archives.py b/tools/test_archives.py
+index 8a39209cac74c525cac47bd1577b1469561720ea..6e80631f5ee5bcf9ea9d7993615620a4407e0f22 100644
+--- a/tools/test_archives.py
++++ b/tools/test_archives.py
+@@ -155,7 +155,7 @@ def seven_zip_sdk(root,binary):
+   assert out[0]=="completed",(name,out,trace)
+   assert "decoder=sdk" in trace,(name,trace)
+   same(name)
+-  assert (root/name/"game/eboot.bin").stat().st_mode&0o777==0o755 and (root/name/"game/data.bin").stat().st_mode&0o777==0o644
++  assert (root/name/"game/eboot.bin").stat().st_mode&0o777==0o777 and (root/name/"game/data.bin").stat().st_mode&0o777==0o666
+   assert (root/name/"game/tool.sh").stat().st_mode&0o111,name
+  # The 1 MiB blocks decode on several threads.
+  out,trace=worker("sdk-threads",[root/"sdk-mx1.7z"])
+@@ -409,13 +409,13 @@ def main():
+   assert (root/"zip/game.ffpfsc").read_bytes()==DATA
+   # The game runs as another user than the app: an extracted tree only its owner reads freezes the console
+   # at launch, and an eboot.bin without execute permission fails with CE-107750-0. Folders, the extraction
+-  # root included, and programs are 0755, other files 0644, whatever the umask.
++  # root included, and programs are 0777, other files 0666, whatever the umask.
+   PROGRAMS={"eboot.bin","libc.prx","libSceFios2.sprx","tool"}
+   def open_to_all(tree):
+    for p in [tree,*tree.rglob("*")]:
+     if p.name.startswith(".ps5-react-"):continue
+     mode=p.stat().st_mode&0o777
+-    assert mode==(0o755 if p.is_dir() or p.name in PROGRAMS else 0o644),(p,oct(mode))
++    assert mode==(0o777 if p.is_dir() or p.name in PROGRAMS else 0o666),(p,oct(mode))
+   app=root/"app.zip"
+   with zipfile.ZipFile(app,"w") as z:
+    z.writestr("PPSA01473-app/sce_sys/param.json","{}");z.writestr("PPSA01473-app/EBOOT.BIN",DATA)
+@@ -727,8 +727,8 @@ def main():
+   assert lines[0]=="ready" and lines[-1]=="ok" and any(line.startswith("f ") and line.endswith(" payload.bin") for line in lines),lines
+   assert any(line.startswith("t ") and " claim=" in line for line in lines),lines
+   assert (root/"raw-7z/payload.bin").read_bytes()==DATA
+-  # The engine's mode rule, as for a RAR set: a file that is not a program is 0644 whatever the umask.
+-  assert (root/"raw-7z/payload.bin").stat().st_mode&0o777==0o644,oct((root/"raw-7z/payload.bin").stat().st_mode)
++  # The engine's mode rule, as for a RAR set: a file that is not a program is 0666 whatever the umask.
++  assert (root/"raw-7z/payload.bin").stat().st_mode&0o777==0o666,oct((root/"raw-7z/payload.bin").stat().st_mode)
+   encoded=root/"encoded.7z";encoded.write_bytes(encode_7z_header(seven.read_bytes()))
+   result=run("encoded-7zip",[encoded])
+   assert result[0]=="completed",result
+diff --git a/tools/test_fcntl_compat.py b/tools/test_fcntl_compat.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..21686089545180cbf54d25285731294ee363af9c
+--- /dev/null
++++ b/tools/test_fcntl_compat.py
+@@ -0,0 +1,59 @@
++# Copyright (C) 2026 half144 and PS5 React contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Additional attribution term: see LICENSE-ATTRIBUTION.
++"""native/ps5/fcntl_compat.c on the host, against a stand-in fcntl that answers as a 14.23 console does.
++
++  python3 tools/test_fcntl_compat.py
++"""
++import shutil
++
++from common import ROOT, run
++
++HARNESS = r"""
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdint.h>
++#include <string.h>
++int __wrap_fcntl(int fd, int command, ...);
++static int refuse_setfd, calls, lines; static intptr_t last;
++int __real_fcntl(int fd, int command, ...) {   /* the console: EINVAL to F_SETFD when refusing */
++    __builtin_va_list a; __builtin_va_start(a, command); last = __builtin_va_arg(a, intptr_t); __builtin_va_end(a);
++    ++calls;
++    if (fd < 0) { errno = EBADF; return -1; }
++    if (command == F_SETFD && refuse_setfd) { errno = EINVAL; return -1; }
++    if (command == F_GETFL) return O_NONBLOCK | O_RDWR;
++    return 0;
++}
++int sceKernelDebugOutText(int channel, const char* text) { (void)channel; ++lines; fputs(text, stdout); return 0; }
++static int failures;
++#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
++int main(void) {
++    errno = 0; CHECK(__wrap_fcntl(5, F_SETFD, FD_CLOEXEC) == 0 && calls == 1 && last == FD_CLOEXEC);
++    refuse_setfd = 1;
++    errno = 42; CHECK(__wrap_fcntl(5, F_SETFD, FD_CLOEXEC) == 0 && errno == 42);   /* refused: taken as set, errno kept */
++    CHECK(__wrap_fcntl(6, F_SETFD, FD_CLOEXEC) == 0 && lines == 1);                 /* said once */
++    CHECK(__wrap_fcntl(5, F_SETFD, 0) == 0);                                         /* clearing it: also no effect */
++    CHECK(__wrap_fcntl(5, F_SETFD, 0x40) == -1 && errno == EINVAL);                  /* an unknown flag stays refused */
++    CHECK(__wrap_fcntl(-1, F_SETFD, FD_CLOEXEC) == -1 && errno == EBADF);            /* a bad descriptor stays an error */
++    CHECK(__wrap_fcntl(5, F_GETFL) == (O_NONBLOCK | O_RDWR));                        /* other commands pass through */
++    CHECK(__wrap_fcntl(5, F_SETFL, O_NONBLOCK) == 0 && last == O_NONBLOCK);
++    return failures != 0;
++}
++"""
++
++
++def main():
++    build = ROOT / ".build/fcntl-compat-test"
++    shutil.rmtree(build, ignore_errors=True)
++    build.mkdir(parents=True)
++    harness = build / "harness.c"
++    harness.write_text(HARNESS)
++    executable = build / "test-fcntl-compat"
++    run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", ROOT / "native/ps5/fcntl_compat.c", harness, "-o", executable])
++    run([executable])
++    print("PASS: fcntl F_SETFD close-on-exec refusal taken as set; other calls and errors unchanged")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_images.py b/tools/test_images.py
+index e9f55b0b809621811b077d9ace2728d23413f104..d8259260578a7809843b749b8160a42ab36b0b9d 100644
+--- a/tools/test_images.py
++++ b/tools/test_images.py
+@@ -18,6 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat
+ 
+ sys.path.insert(0, str(Path(__file__).resolve().parent))
+ from common import ROOT, stb_image  # noqa: E402
++from webp import libwebp, decoder_sources  # noqa: E402
+ 
+ COVER, CONTAIN, STRETCH, NONE = range(4)
+ 
+@@ -50,6 +51,12 @@ BODIES = {
+     "/huge.png": ("image/png", encoded(Image.new("RGB", (3000, 2000)), "PNG")),
+     "/red.png": ("image/png", encoded(Image.new("RGB", (60, 90), (160, 20, 30)), "PNG")),
+     "/grey.png": ("image/png", encoded(Image.new("RGB", (60, 90), (120, 120, 124)), "PNG")),
++    # WebP, also under a .png name as some servers send it (Nexus Mods' pictures).
++    "/photo.webp": ("image/webp", encoded(photo(1600, 1200), "WEBP", quality=95)),
++    "/logo.webp": ("image/webp", encoded(logo(), "WEBP", lossless=True)),
++    "/named.png": ("image/webp", encoded(photo(1600, 1200), "WEBP", quality=95)),
++    "/moving.webp": ("image/webp", encoded(photo(64, 48), "WEBP", save_all=True,
++                                           append_images=[Image.new("RGB", (64, 48), (9, 9, 9))], duration=100)),
+     "/text": ("text/plain", b"not an image"),
+     # Noise does not compress: a body over the 128 KiB the allocation-failure runs refuse.
+     "/noise.jpg": ("image/jpeg", encoded(Image.effect_noise((800, 600), 80).convert("RGB"), "JPEG", quality=95)),
+@@ -97,11 +104,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
+ 
+ def compile_client(directory):
+     binary = directory / "client"
++    webp = libwebp()
++    objects = []
++    for source in decoder_sources(webp):
++        objects.append(directory / f"{source.parent.name}-{source.stem}.o")
++        subprocess.run(["clang", "-std=c11", "-O2", "-w", "-I", str(webp), "-c", str(source), "-o", str(objects[-1])], check=True)
+     subprocess.run(["clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
+-                    "-I", str(ROOT / "native/shared"), "-I", str(stb_image()),
++                    "-I", str(ROOT / "native/shared"), "-I", str(stb_image()), "-I", str(webp),
+                     str(ROOT / "tools/tests/image_client.cpp"), str(ROOT / "native/shared/image_loader.cpp"),
+                     str(ROOT / "native/shared/network.cpp"), str(ROOT / "native/desktop/network_platform.cpp"),
+-                    "-lcurl", "-o", str(binary)], check=True)
++                    *map(str, objects), "-lcurl", "-o", str(binary)], check=True)
+     return binary
+ 
+ 
+@@ -172,14 +184,22 @@ def main():
+         result, image = load("/logo.png", 200, 100, CONTAIN)
+         assert (result["width"], result["height"], result["opaque"]) == (200, 100, False), result
+         assert image.getpixel((0, 0))[3] == 0 and image.getpixel((100, 50)) == (250, 250, 250, 255)
++        # WebP decodes through libwebp, whatever the URL's name says; lossless alpha is premultiplied too.
++        for path in ("/photo.webp", "/named.png"):
++            result, image = load(path, 320, 120, COVER)
++            assert (result["width"], result["height"], result["opaque"]) == (320, 120, True), result
++            assert difference(image, source.crop((0, 300, 1600, 900)).resize((320, 120), Image.BOX)) < 3, path
++        result, image = load("/logo.webp", 200, 100, CONTAIN)
++        assert (result["width"], result["height"], result["opaque"]) == (200, 100, False), result
++        assert image.getpixel((0, 0))[3] == 0 and image.getpixel((100, 50)) == (250, 250, 250, 255)
+         # The vivid colour is the dominant saturated hue at full brightness; grey art has none.
+         result, _ = load("/red.png", 48, 72, COVER)
+         assert result["color"] == 0xFF2030, hex(result["color"])
+         result, _ = load("/grey.png", 48, 72, COVER)
+         assert result["color"] == -1, result
+         # Errors name the call and the URL.
+-        for path, reason in (("/missing.jpg", "HTTP 404"), ("/text", "not a decodable JPEG or PNG"),
+-                             ("/huge.png", "5-megapixel"), ("/large", "exceeds 4 MiB")):
++        for path, reason in (("/missing.jpg", "HTTP 404"), ("/text", "not a decodable JPEG, PNG or WebP"),
++                             ("/moving.webp", "an animated WebP"), ("/huge.png", "5-megapixel"), ("/large", "exceeds 4 MiB")):
+             result, _ = load(path, 64, 64, COVER)
+             assert result["failed"] and result["error"].startswith(f"Image.load {origin}{path}") and reason in result["error"], result
+         # An exhausted heap fails the load after its retries instead of aborting: first the response
+@@ -221,7 +241,7 @@ def main():
+         (busy_cache / disk_key(corrupt)).write_bytes(b"x")
+         busy = run("busy", origin + "/slow.jpg", corrupt, cache=busy_cache)
+         assert busy == {"loaded": 33, "ready": 33}, busy
+-        print("Remote images: cover/contain/stretch fitting without enlargement, box-filter quality, premultiplied "
++        print("Remote images: cover/contain/stretch fitting without enlargement, box-filter quality, WebP (lossy, lossless, misnamed), premultiplied "
+               "alpha, error messages, allocation failure and recovery, shared fetches, cancellation, busy connections, LRU eviction, memory holds, heap pressure and the disk cache passed.")
+     server.shutdown()
+ 
+diff --git a/tools/test_lstat_compat.py b/tools/test_lstat_compat.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b765b31ecc655f1edd99299bc13834dbef78a31b
+--- /dev/null
++++ b/tools/test_lstat_compat.py
+@@ -0,0 +1,113 @@
++# Copyright (C) 2026 half144 and PS5 React contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Additional attribution term: see LICENSE-ATTRIBUTION.
++"""native/ps5/lstat_compat.c on the host, against a stand-in lstat that refuses every path with EPERM, as a
++14.23 console does for a title without filesystem elevation; also checks the answers match the real lstat.
++The calls only libkernel_sys has (openat, fstatat, fchdir...) are traps here, as they are a call to address 0 in
++a title: the first build used openat() and Ghost VR died at its first download on 14.23. The object's imports are
++checked for them too.
++
++  python3 tools/test_lstat_compat.py
++"""
++import shutil
++import subprocess
++
++from common import ROOT, run
++
++# What a title's libkernel lacks (libkernel_sys only); tools/build_ps5.py checks every object against the SDK's stubs.
++KERNEL_SYS_ONLY = {"openat", "fstatat", "fchdir", "pathconf", "mkdirat", "unlinkat", "renameat", "readlinkat",
++                   "linkat", "symlinkat", "faccessat", "fchmodat", "fchownat", "utimensat", "mkfifoat", "mknodat",
++                   "fstatfs", "statfs", "getfsstat"}
++
++HARNESS = r"""
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <stdlib.h>
++int __wrap_lstat(const char* path, struct stat* st);
++static int refuse, real_calls, lines;
++int __real_lstat(const char* path, struct stat* st) {          /* the console: EPERM for every path */
++    ++real_calls;
++    if (refuse) { errno = EPERM; return -1; }
++    return lstat(path, st);
++}
++/* A title has none of these: each is a call to address 0 (SIGSEGV, rip 0) on the console. */
++static void address_zero(const char* call) { printf("FAIL: %s() called: address 0 in a title\n", call); abort(); }
++int openat(int d, const char* p, int f, ...) { (void)d; (void)p; (void)f; address_zero("openat"); return -1; }
++int fstatat(int d, const char* p, struct stat* s, int f) { (void)d; (void)p; (void)s; (void)f; address_zero("fstatat"); return -1; }
++int fchdir(int d) { (void)d; address_zero("fchdir"); return -1; }
++int sceKernelDebugOutText(int channel, const char* text) { (void)channel; ++lines; fputs(text, stdout); return 0; }
++static int failures;
++#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s (errno %d)\n", __LINE__, #c, errno); ++failures; } } while (0)
++static int same(const char* path) {                             /* the wrapper's answer under refusal = lstat's own */
++    struct stat want, got;
++    refuse = 0; if (lstat(path, &want)) return 0;
++    refuse = 1; if (__wrap_lstat(path, &got)) return 0;
++    if ((want.st_mode & S_IFMT) != (got.st_mode & S_IFMT)) return 0;
++    if (S_ISLNK(want.st_mode)) return 1;                        /* a link: only that it is one */
++    return want.st_size == got.st_size && want.st_dev == got.st_dev && want.st_ino == got.st_ino;
++}
++int main(int argc, char** argv) {
++    if (argc != 2 || chdir(argv[1])) return 2;
++    FILE* f = fopen("file.bin", "wb"); fputs("fourteen point", f); fclose(f);
++    mkdir("folder", 0755);
++    symlink("file.bin", "link");
++    symlink("nowhere", "dangling");
++    f = fopen("locked", "wb"); fputs("x", f); fclose(f); chmod("locked", 0);
++    struct stat st;
++    /* not refused: lstat's own answer, the stand-in called once */
++    real_calls = 0; refuse = 0;
++    CHECK(__wrap_lstat("file.bin", &st) == 0 && st.st_size == 14 && real_calls == 1 && lines == 0);
++    errno = 0; CHECK(__wrap_lstat("missing", &st) == -1 && errno == ENOENT && lines == 0);
++    /* refused everywhere, as on the console */
++    CHECK(same("file.bin"));
++    CHECK(same("folder"));
++    CHECK(same("link"));                                         /* a link, not its target */
++    CHECK(same("dangling"));
++    CHECK(same("locked"));                                       /* no read permission: stat's answer */
++    CHECK(lines == 1);                                           /* said once */
++    refuse = 1;
++    errno = 0; CHECK(__wrap_lstat("missing", &st) == -1 && errno == ENOENT);       /* the download's case */
++    errno = 0; CHECK(__wrap_lstat("missing/deeper", &st) == -1 && errno == ENOENT);
++    errno = 0; CHECK(__wrap_lstat("file.bin/below", &st) == -1 && errno == ENOTDIR);
++    CHECK(__wrap_lstat("link", &st) == 0 && S_ISLNK(st.st_mode));
++    /* an absolute path, as the downloads give it */
++    char here[1024], full[1100];
++    CHECK(getcwd(here, sizeof here) != NULL);
++    snprintf(full, sizeof full, "%s/file.bin", here);
++    CHECK(__wrap_lstat(full, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 14);
++    snprintf(full, sizeof full, "%s/uevr.zip", here);
++    errno = 0; CHECK(__wrap_lstat(full, &st) == -1 && errno == ENOENT);
++    /* other errors pass through untouched */
++    refuse = 0; errno = 0; CHECK(__wrap_lstat("missing", &st) == -1 && errno == ENOENT);
++    chmod("locked", 0600);
++    return failures != 0;
++}
++"""
++
++
++def main():
++    build = ROOT / ".build/lstat-compat-test"
++    shutil.rmtree(build, ignore_errors=True)
++    (build / "files").mkdir(parents=True)
++    harness = build / "harness.c"
++    harness.write_text(HARNESS)
++    executable = build / "test-lstat-compat"
++    compat = build / "lstat_compat.o"
++    run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", ROOT / "native/ps5/lstat_compat.c", "-o", compat])
++    imports = {line.split()[-1].removeprefix("_") for line in
++               subprocess.run(["nm", "-u", compat], capture_output=True, text=True, check=True).stdout.splitlines()
++               if line.strip()}
++    if imports & KERNEL_SYS_ONLY:
++        raise SystemExit(f"FAIL: lstat_compat.c calls {sorted(imports & KERNEL_SYS_ONLY)}: address 0 in a title")
++    run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", compat, harness, "-o", executable])
++    run([executable, build / "files"])
++    print("PASS: lstat refused with EPERM answered by path (files, folders, links, missing, unreadable, absolute); "
++          "other answers unchanged; no call a title lacks")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_music.py b/tools/test_music.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f68c8cfeee8ab868e7f617987ebea0599de5c74
+--- /dev/null
++++ b/tools/test_music.py
+@@ -0,0 +1,163 @@
++# Copyright (C) 2026 half144 and PS5 React contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Additional attribution term: see LICENSE-ATTRIBUTION.
++"""native/shared/music_decks.cpp on the host: Ogg Vorbis files streamed into the platform's mixer, which the test
++renders itself, faster than real time. Covers the loop points, fades, one track giving way to the next, a track that
++ends, files that can't be played, and closing in the middle of all that.
++
++  python3 tools/test_music.py
++"""
++import shutil
++import subprocess
++import tempfile
++from concurrent.futures import ThreadPoolExecutor
++from pathlib import Path
++
++from common import ROOT, dependency
++
++HARNESS = r"""
++#include "music_decks.hpp"
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <thread>
++#include <vector>
++using hui::audio::Mixer;
++static int failed;
++static void expect(const char* name, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", name); failed += !ok; }
++static void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
++// Renders `seconds` of sound, at most about five times faster than it would play; the left channel.
++static std::vector<float> render(Mixer& mixer, double seconds) {
++  std::vector<float> left;
++  std::int16_t out[256 * 2];
++  for (int grain = 0; grain < seconds * 48000 / 256; ++grain) {
++    mixer.render(out, 256);
++    for (int i = 0; i < 256; ++i) left.push_back(out[i * 2] / 32768.0f);
++    if (grain % 4 == 3) nap(4);
++  }
++  return left;
++}
++static float peak(const std::vector<float>& s, double from, double to) {
++  float most = 0;
++  for (std::size_t i = static_cast<std::size_t>(from * 48000); i < std::min(s.size(), static_cast<std::size_t>(to * 48000)); ++i)
++    most = std::max(most, std::fabs(s[i]));
++  return most;
++}
++// Strength of one frequency (Goertzel), as the amplitude of its sine.
++static double tone(const std::vector<float>& s, double from, double to, double hz) {
++  const auto first = static_cast<std::size_t>(from * 48000), last = std::min(s.size(), static_cast<std::size_t>(to * 48000));
++  double re = 0, im = 0;
++  for (std::size_t i = first; i < last; ++i) {
++    re += s[i] * std::cos(2 * M_PI * hz * i / 48000);
++    im += s[i] * std::sin(2 * M_PI * hz * i / 48000);
++  }
++  return 2 * std::sqrt(re * re + im * im) / (last - first);
++}
++static float jump(const std::vector<float>& s, double from) {
++  float most = 0;
++  for (std::size_t i = static_cast<std::size_t>(from * 48000) + 1; i < s.size(); ++i) most = std::max(most, std::fabs(s[i] - s[i - 1]));
++  return most;
++}
++int main(int, char** argv) {
++  const std::string files = argv[1];
++  {
++    Mixer mixer;
++    MusicDecks music(mixer);
++    expect("nothing plays at first", !music.playing() && peak(render(mixer, 0.1), 0, 0.1) == 0);
++    music.stop(1);
++    music.set_volume(1, 1);
++    expect("play starts", music.play(files + "/loop.ogg", 1, 0, true) && music.playing());
++    nap(60);
++    const auto sound = render(mixer, 3);   // the file is 1 s long, its loop 0.5 s: five times round
++    expect("the track sounds at its own level", std::fabs(tone(sound, 0.2, 2.8, 440) - 12000 / 32768.0) < 0.02);
++    // 440 Hz at this level never moves more than 0.0211 between two samples; a bad loop point would.
++    expect("the loop has no click", jump(sound, 0.01) < 0.03);
++    expect("it never ran dry", mixer.stream_underruns() == 0);
++    expect("and still plays", music.playing() && music.error().empty());
++
++    music.set_volume(0.5f, 0.5f);
++    const auto quieter = render(mixer, 1);
++    expect("the volume fades to a half", peak(quieter, 0, 0.05) > 0.33f && std::fabs(peak(quieter, 0.8, 1) - 0.183f) < 0.01f);
++
++    music.play(files + "/once.ogg", 1, 0.2f, true);
++    nap(60);
++    const auto both = render(mixer, 1.2);
++    expect("the next track takes over", tone(both, 0.5, 1.1, 880) > 0.33 && tone(both, 0.5, 1.1, 440) < 0.002);
++    expect("the old one was still there while it faded", tone(both, 0, 0.1, 440) > 0.05);
++
++    music.stop(0.3f);
++    expect("stopped at once for the app", !music.playing());
++    const auto fading = render(mixer, 0.6);
++    expect("and fades out", peak(fading, 0, 0.05) > 0.25f && peak(fading, 0.35, 0.6) == 0);
++  }
++  {
++    Mixer mixer;
++    MusicDecks music(mixer);
++    music.play(files + "/once.ogg", 1, 0, false);
++    nap(60);
++    const auto sound = render(mixer, 0.8);
++    nap(120);
++    expect("a track that doesn't loop plays once and ends", tone(sound, 0.1, 0.4, 880) > 0.33 && peak(sound, 0.55, 0.8) == 0 && !music.playing());
++  }
++  {
++    Mixer mixer;
++    MusicDecks music(mixer);
++    music.play(files + "/nothing.ogg", 1, 0, true);
++    nap(60);
++    expect("a missing file is an error, not a crash", !music.playing() && music.error() == "No such file or directory");
++    music.play(files + "/rate44.ogg", 1, 0, true);
++    nap(60);
++    expect("so is another sample rate", !music.playing() && music.error() == "sample rate 44100 (need 48000)");
++    music.play(argv[0], 1, 0, true);
++    nap(60);
++    expect("and a file that is no music", !music.playing() && music.error().rfind("not a Vorbis stream", 0) == 0);
++    music.play(files, 1, 0, true);
++    nap(60);
++    expect("and a folder", !music.playing() && music.error() == "not a file");
++    music.play(files + "/loop.ogg", 1, 0, true);
++    nap(60);
++    expect("a good file plays after them", music.playing() && music.error().empty() && tone(render(mixer, 0.3), 0.1, 0.3, 440) > 0.3);
++  }
++  for (int i = 0; i < 40; ++i) {   // closed at any moment, with changes still on their way
++    Mixer mixer;
++    MusicDecks music(mixer);
++    for (int k = 0; k < i % 5; ++k) music.play(files + (k % 2 ? "/loop.ogg" : "/once.ogg"), 1, 0.01f, k % 3 != 0);
++    if (i % 3 == 0) music.stop(0.01f);
++    render(mixer, 0.02);
++    nap(i % 4);
++  }
++  expect("closing at any moment ends the thread", true);
++  return failed != 0;
++}
++"""
++
++
++def check(sanitizer, hui, work):
++    work.mkdir()
++    (work / "test.cpp").write_text(HARNESS)
++    flags = ["-g", "-O1", "-I", ROOT / "native/shared", "-I", hui / "src", f"-fsanitize={sanitizer}"]
++    subprocess.run([shutil.which("cc") or "clang", "-std=c11", "-w", *flags, "-c",
++                    hui / "src/third_party/stb/vorbis.c", "-o", work / "vorbis.o"], check=True)
++    subprocess.run([shutil.which("c++") or "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror", *flags,
++                    work / "test.cpp", ROOT / "native/shared/music_decks.cpp", hui / "src/audio/mixer.cpp",
++                    hui / "src/audio/music.cpp", hui / "src/core/save_file.cpp", work / "vorbis.o",
++                    "-pthread", "-o", work / "test"], check=True)
++    return subprocess.run([work / "test", ROOT / "tools/tests/music"], timeout=120, text=True,
++                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
++
++
++def main():
++    hui = dependency("platform")
++    failed = False
++    # Once for each sanitizer: the decks are shared by the render, decoder and audio threads.
++    sanitizers = ("address,undefined", "thread")
++    with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor(2) as pool:
++        works = [Path(temporary) / str(i) for i in range(2)]
++        for sanitizer, result in zip(sanitizers, pool.map(check, sanitizers, [hui] * 2, works)):
++            print(f"-fsanitize={sanitizer}\n{result.stdout}", end="", flush=True)
++            failed |= result.returncode != 0
++    raise SystemExit(1 if failed else 0)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_network.py b/tools/test_network.py
+index 0ec431bea9bcd67a461c0fa8d44d68c4dfdcaf38..013099c1883e204f9e5f8ebcc3924035929349bb 100644
+--- a/tools/test_network.py
++++ b/tools/test_network.py
+@@ -448,6 +448,9 @@ def main():
+         assert many["accepted"] == 12 and many["completed"] == 11 and many["cancelled"] == 1, many
+         assert many["milliseconds"] < 1500, many
+         assert full["accepted"] == 16 and full["completed"] == 15 and "queue is full" in full["error"], full
++        # A service on this machine that isn't running is said at once, not after eight attempts.
++        for refused in (run("http://127.0.0.1:1/api"), run("http://localhost:1/api", method="POST")):
++            assert refused["state"] == "failed" and refused["milliseconds"] < 2000, refused
+         metadata = run("/redirect", method="HEAD")
+         assert metadata["url"] == origin + "/file", metadata
+         assert "content-length" in metadata["headers"]
+diff --git a/tools/test_network_platform.cpp b/tools/test_network_platform.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..091e11494e4c4b5ce6f9c9dabcb35934d2b568e4
+--- /dev/null
++++ b/tools/test_network_platform.cpp
+@@ -0,0 +1,103 @@
++// Copyright (C) 2026 half144 and PS5 React contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional attribution term: see LICENSE-ATTRIBUTION.
++// The console's network start on the Mac: which certificate store curl gets, with and without console
++// filesystem elevation. tools/test_network_platform.py builds it with stand-in headers and runs each
++// case in its own process (the store is the file's state). Paths live under TEST_ROOT.
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <sys/stat.h>
++#include <unistd.h>
++
++std::string logged;
++bool elevated = false;
++int pool_result = 7;
++
++#include "../native/ps5/network_platform.cpp"
++
++extern "C" {
++int sceNetInit(void) { return 0; }
++int sceNetTerm(void) { return 0; }
++int sceNetPoolCreate(const char*, int, int) { return pool_result; }
++int sceNetPoolDestroy(int) { return 0; }
++void hui_heap_stats(std::size_t*, std::size_t*, std::size_t*, std::size_t*) {}
++void hui_heap_capacity(std::size_t*, std::size_t*, std::size_t*) {}
++}
++namespace images { Memory memory() { return {}; } }
++
++bool console_filesystem_accessible() { return elevated; }
++// The sandbox's /app0 and /cache0, under the test's folder.
++bool resolve_filesystem_path(const char* path, char* out, std::size_t size) {
++  const int n = std::snprintf(out, size, "%s%s", TEST_ROOT, path);
++  return n > 0 && static_cast<std::size_t>(n) < size;
++}
++
++namespace {
++const std::string root = TEST_ROOT;
++const std::string bundle = root + "/app0/certs/cacert.pem", system_store = PS5_REACT_SYSTEM_CA_STORE,
++                  merged = root + "/cache0/ca-bundle.pem";
++const char* const kBundle = "-----BEGIN CERTIFICATE-----\nbundle\n-----END CERTIFICATE-----\n";
++const char* const kSystem = "-----BEGIN CERTIFICATE-----\nsystem\n-----END CERTIFICATE-----";
++
++void put(const std::string& path, const char* text) {
++  FILE* file = std::fopen(path.c_str(), "wb");
++  if (!file || std::fputs(text, file) < 0 || std::fclose(file) != 0) { std::perror(path.c_str()); std::exit(2); }
++}
++std::string get(const std::string& path) {
++  std::string out;
++  return network::read_file(path.c_str(), out) ? out : "<unreadable>";
++}
++int failures = 0;
++void expect(bool ok, const char* what, const std::string& detail = "") {
++  if (ok) return;
++  ++failures;
++  std::fprintf(stderr, "FAIL %s %s\nlog:\n%s", what, detail.c_str(), logged.c_str());
++}
++}
++
++int main(int argc, char** argv) {
++  if (argc != 2) return 2;
++  const std::string scenario = argv[1];
++  mkdir((root + "/app0").c_str(), 0755); mkdir((root + "/app0/certs").c_str(), 0755); mkdir((root + "/cache0").c_str(), 0755);
++  unlink(bundle.c_str()); unlink(system_store.c_str()); unlink(merged.c_str());
++  std::string error;
++  if (scenario == "elevated-merges") {
++    elevated = true; put(bundle, kBundle); put(system_store, kSystem);
++    expect(network::platform_start(error), "start", error);
++    expect(network::ca_path() == merged, "merged store", network::ca_path());
++    expect(get(merged) == std::string(kSystem) + "\n" + kBundle, "merged text", get(merged));
++  } else if (scenario == "elevated-without-system-store") {
++    elevated = true; put(bundle, kBundle);
++    expect(network::platform_start(error), "start", error);
++    expect(network::ca_path() == bundle, "bundle store", network::ca_path());
++    expect(logged.find("bundle alone (the system store is unreadable)") != std::string::npos, "log line");
++  } else if (scenario == "sandboxed-bundle") {
++    put(bundle, kBundle); put(system_store, kSystem);   // the sandbox can't read it on a console; unused here
++    expect(network::platform_start(error), "start", error);
++    expect(network::ca_path() == bundle, "bundle store", network::ca_path());
++    expect(logged.find("bundle alone (no console filesystem elevation)") != std::string::npos, "log line");
++    expect(access(merged.c_str(), F_OK) != 0, "no merged file written without elevation");
++  } else if (scenario == "sandboxed-without-bundle") {
++    expect(!network::platform_start(error), "refused");
++    expect(error == "native networking requires successful console filesystem elevation", "old error", error);
++  } else if (scenario == "sandboxed-bundle-not-pem") {
++    put(bundle, "not a certificate\n");
++    expect(!network::platform_start(error), "refused");
++    expect(error == "native networking requires successful console filesystem elevation", "old error", error);
++  } else if (scenario == "elevated-without-any-store") {
++    elevated = true;
++    expect(!network::platform_start(error), "refused");
++    expect(error == "native networking cannot read the system certificate store", "old error", error);
++  } else if (scenario == "sandboxed-pool-fails") {
++    put(bundle, kBundle); pool_result = -1;
++    expect(!network::platform_start(error), "refused");
++    expect(error == "native networking could not create its libSceNet pool", "pool error", error);
++  } else {
++    std::fprintf(stderr, "unknown scenario %s\n", scenario.c_str());
++    return 2;
++  }
++  network::platform_stop();
++  return failures ? 1 : 0;
++}
+diff --git a/tools/test_network_platform.py b/tools/test_network_platform.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c2aa972f0574b42205c4968838181003e2568018
+--- /dev/null
++++ b/tools/test_network_platform.py
+@@ -0,0 +1,42 @@
++# Copyright (C) 2026 half144 and PS5 React contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Additional attribution term: see LICENSE-ATTRIBUTION.
++"""The console's network start (native/ps5/network_platform.cpp) on the host: which certificate store
++curl gets with and without console filesystem elevation, and the errors when there is none.
++
++  python3 tools/test_network_platform.py
++"""
++import json
++import shutil
++import tempfile
++from pathlib import Path
++
++from common import ROOT, run
++
++SCENARIOS = ["elevated-merges", "elevated-without-system-store", "sandboxed-bundle", "sandboxed-without-bundle",
++             "sandboxed-bundle-not-pem", "elevated-without-any-store", "sandboxed-pool-fails"]
++
++
++def main():
++    build = ROOT / ".build/network-platform-test"
++    shutil.rmtree(build, ignore_errors=True)
++    headers = build / "headers"
++    (headers / "platform/ps5").mkdir(parents=True)
++    (headers / "app_config.hpp").write_text("#pragma once\n#define PS5_REACT_NETWORKING 1\n")
++    (headers / "platform/ps5/system.hpp").write_text(
++        "#pragma once\n#include <cstdio>\n#include <string>\nextern std::string logged;\n"
++        "namespace hui::sys { template<class... T> void log(const char* format, T... values) {\n"
++        "  char line[512]; std::snprintf(line, sizeof line, format, values...); logged += line; logged += '\\n'; } }\n")
++    with tempfile.TemporaryDirectory() as root:
++        executable = build / "test-network-platform"
++        run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-format-security", "-Wno-format-nonliteral",
++             "-I", headers, "-I", ROOT / "native/shared", "-I", ROOT / "native/ps5",
++             f"-DTEST_ROOT={json.dumps(root)}", f"-DPS5_REACT_SYSTEM_CA_STORE={json.dumps(root + '/CA_LIST.cer')}",
++             ROOT / "tools/test_network_platform.cpp", "-o", executable])
++        for scenario in SCENARIOS:
++            run([executable, scenario])
++    print(f"PASS: network start, {len(SCENARIOS)} cases (merged store, the app's bundle alone without elevation, old errors)")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/test_shared_files.py b/tools/test_shared_files.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..356b06dee394486aff4aee6eb740e668d7a1f0e2
+--- /dev/null
++++ b/tools/test_shared_files.py
+@@ -0,0 +1,86 @@
++# Copyright (C) 2026 half144 and PS5 React contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++# Additional attribution term: see LICENSE-ATTRIBUTION.
++"""native/shared/shared_files.hpp on the host, under a umask that takes every group and other bit off: what the
++app makes is open to every user anyway (a 14.23 console refused gv-tool a file in a 0755 folder Ghost VR made),
++and what was there keeps its bits. Also checks fs.writeFile, fs.mkdir and the downloads' partial file make
++theirs through it.
++
++  python3 tools/test_shared_files.py
++"""
++import re
++import shutil
++import subprocess
++import tempfile
++from pathlib import Path
++
++from common import ROOT
++
++HARNESS = r"""
++#include "shared_files.hpp"
++#include <cstdio>
++#include <cstring>
++#include <string>
++#include <unistd.h>
++static int failed;
++static void expect(const char* name, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", name); failed += !ok; }
++static unsigned bits(const std::string& path) { struct stat st; return stat(path.c_str(), &st) ? 0xffff : st.st_mode & 07777; }
++int main(int, char** argv) {
++  const std::string top = argv[1];
++  umask(077);
++  expect("a new folder is 0777 whatever the umask", shared_files::make_folder((top + "/new").c_str()) && bits(top + "/new") == 0777);
++  mkdir((top + "/mine").c_str(), 0700);
++  errno = 0;
++  expect("an existing folder: EEXIST, its bits kept", !shared_files::make_folder((top + "/mine").c_str()) && errno == EEXIST && bits(top + "/mine") == 0700);
++  int fd = shared_files::open_file((top + "/new.txt").c_str(), O_WRONLY | O_TRUNC);
++  expect("a new file is 0666 whatever the umask", fd >= 0 && write(fd, "one", 3) == 3 && bits(top + "/new.txt") == 0666);
++  close(fd);
++  fd = open((top + "/private.txt").c_str(), O_WRONLY | O_CREAT, 0600);
++  close(fd);
++  fd = shared_files::open_file((top + "/private.txt").c_str(), O_WRONLY | O_APPEND);
++  expect("an existing file is opened as it is, bits kept", fd >= 0 && write(fd, "two", 3) == 3 && bits(top + "/private.txt") == 0600);
++  close(fd);
++  fd = shared_files::open_file((top + "/new.txt").c_str(), O_WRONLY | O_TRUNC);
++  struct stat st;
++  expect("O_TRUNC still truncates an existing file", fd >= 0 && fstat(fd, &st) == 0 && st.st_size == 0);
++  close(fd);
++  fd = shared_files::open_file((top + "/part").c_str(), O_RDWR | O_EXCL | O_NOFOLLOW);
++  expect("O_EXCL: a new file is made open", fd >= 0 && bits(top + "/part") == 0666);
++  close(fd);
++  errno = 0;
++  expect("O_EXCL: an existing file is EEXIST", shared_files::open_file((top + "/part").c_str(), O_RDWR | O_EXCL) < 0 && errno == EEXIST);
++  return failed != 0;
++}
++"""
++
++
++def main():
++    failed = 0
++    with tempfile.TemporaryDirectory() as temporary:
++        work = Path(temporary)
++        (work / "harness.cpp").write_text(HARNESS)
++        compiler = shutil.which("c++") or shutil.which("clang++")
++        subprocess.run([compiler, "-std=c++17", "-Wall", "-Werror", f"-I{ROOT / 'native/shared'}", str(work / "harness.cpp"),
++                        "-o", str(work / "harness")], check=True)
++        (work / "files").mkdir()
++        result = subprocess.run([str(work / "harness"), str(work / "files")], capture_output=True, text=True)
++        print(result.stdout, end="")
++        failed += result.returncode != 0
++
++    # The app's own creates go through it: no literal mode left in fs.writeFile / fs.mkdir, the partial is made by it.
++    host_api = (ROOT / "native/shared/host_api.cpp").read_text()
++    network = (ROOT / "native/shared/network.cpp").read_text()
++    checks = {
++        "fs.writeFile and fs.mkdir make nothing with a mode of their own": not re.search(r"\bmkdir\([^)]*0[0-7]{3}|O_CREAT[^;]*0[0-7]{3}", host_api),
++        "fs.writeFile opens through shared_files": "shared_files::open_file(path.real()" in host_api,
++        "a download's partial is made through shared_files": "job.fd = shared_files::open_file(partial.c_str()" in network,
++    }
++    for name, ok in checks.items():
++        print(f"{'ok  ' if ok else 'FAIL'} {name}")
++        failed += not ok
++    print("shared files: " + ("FAIL" if failed else "PASS"))
++    return 1 if failed else 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tools/tests/music/loop.ogg b/tools/tests/music/loop.ogg
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a2df45bb6d4c79f25888e278fbeb2adbf3113ce
+GIT binary patch
+literal 7513
+zcmeHLeLR#|`#)pQ5E=}jsYW|8Gi(ob6p@`7gxS0e<274}7?qS1ZSBrxk|xPoNn;XX
+zXrzrIo7UQu-b)gdq8HE7i%l=P)w9*^bKUoN-SoWt_V?HC^E;n2_nf!;I@kH0>-wJS
+z+`cg}0Z0uErlilpov`AGDbgOoG{U-7Ya&I7Sc96l9{Yo|o`C<=5qz;XhZFWD){}X!
+zsgJz;k1^>UQ6-2C{UM@+*jc`7VrVNwkwLh4nitK^#?HoOjt!f}5JX2MEfvMb(A?wK
+ziPo%&Ul|?0mWio134RNFef<Igxq`rXwlLm?JlM3r-Nz%)bDkX=+6Wq|sVsP|K?KA>
+zh@NP|nqQh|EFqim{7ieOyi3dbO?eCSH&g8vgrB!a%rY-2<fVr*zPy|zMA!>kxyclX
+zluI&~Sj-E_PPLo|rF2JV6Jc#+-q6F{F&28cq^Xh~8wZ`#pB!FMCGL(PWN5ojlT6~(
+z$x;tG!eF|+r(de3<9({+M{9<3^GTaJV~M&wBV+U5ZO&Xxoybd<rFz-FGLyt`lZ{n#
+z(7B#jshZp~CX)GF&_L6%jv_hFEjN>}97)q9G<K8`%0j5Hm?14@Xp_yVwb2=b$Q*yl
+z>DAP;Us2CiQ74jgLp2a0AQFu8l$LmA{@pX19-3`|=iY5f>+{ukw!>fdM99xy$9*+r
+z0{&hULZm_mX=#YGG*;S|o=K9V9aKYNgw$agwrha1M~+)dpzvDl%A2Edcy6>Q{yJbt
+zz9L$7Kr`KjXsU_t1E?X^m)e{Z4}mN;;p-J^RXX05_Y{We$@o={Q{|pDDcSkbZyo#O
+ziI>jy%55(}saPJWBZF~$@{@(3+NzReRmx=<3u{|_>A_;T{wXNUtW3$0?Wlp0Mx`iI
+z_DL0#Jikp5<bQ&-C1RrR$HV3aRJkEmE&uM@-2BVUQ1U(Xpj%EJ9)gd<L5B5m$Z0#4
+z++vch^u^NV>qnZ|J>b5)Z=+?FD(5|Hy&qeWGnZtsYqfxHsRCRLaY*J{C<4!+M`XHr
+zn#r1T%(BAGeAa>T;tad<)<-VjkGcH^kLWq+*q$W2T2-DD1gy002wDEvu}_wIG$?F&
+zWsQK(EX@&U<M`14d!D9gRF*#`IWnDDCSRk?Dp$ct!?p$?-)GcT{i!4QDYZr4!ruV$
+zhi!KDZ2|7Wr08q8NukF!g<szi@p4la<X1^cLUN-+$7I#g!R2UR?5c$@PnjfMaJ)~?
+zArCDRHWVdLJaBvSs-}N(g?{mhweNGbui-p@ihCPd*lHBvKWC-??C3W8h=AD<!l0GG
+zxhunKlWy*gzWH*~?NK>m0=`58gyv>{z|5Y(%<gf>q<e8<&#(|j6Z1&vJw|4aLpI$j
+z+d`BblagD$NA_S(0ZWMwL1b(QmZXYg>49Wvd2;6c^z7I@x#b6BR_7G`#}7UFcX=Xi
+z;B<u6(mmGDJp^=j0Tgg_#X1<e)FxZH`x@)>SJ<jGwi?a@K!ew+NMmpV5Yjn&m~y_A
+z>TO`rF8ELw@L{{ay*)tq?~->L+uIO;)k0YWR7ej0q_X*zRvb0*%9;!GwLXz#Wff_L
+zN6oQwwx!hO0<-iSe}m7IjHObq3${luGc7AS1ar4gO7a4<jRbmOuz6b$Sw^^%K;=|h
+zbE+}M#Zneq_p<Y(!_F9sVu|iewDu*kTZpRaUwU$`usP42ArDG{iJrLWLmsSKw-B9M
+ziO&AO9)CGCwvL?(R)o#vJTw=q2qya9nd>hr`~L#|uOk2v2>A~D7MoMds%M~dLuBKi
+z$JUi;wh$e1HCj^pxD-NW^bgPPq>$Z5uwb{ODtW@YN_6r0Vx^z3eAY-;ZXZ`zq)dnq
+z|CC}Q%wq)_jdb}^ijMn5)Ug^ra<5}8G*V6+=^9-EW;RKH1Kg%aXGo_62Wd0`iF-gL
+zh|hXLj3ElkwU8pTI8?>}qW^1Y?1Tm=T@BeVU_yv67Ki3)urF4lT+PeQ;ywZ}0t{wg
+z+8yQwM6MPC@v9+!gf!i&ti280WeSmOrj(8GAtj|iky0SywK=!2&7}n~GO~NiN8Wh~
+zhLS~g7Xm7NcQDvf6({eZEoleU5l;>2WJZP-SVBxBRUA-)6lY(Gdn;SmE)>Z?76eNo
+zrSjo3XPBrBjwpy<wkWn0i)2{yqaUBUwX(f|tJ{<ArWD7@Kmr^aWOsj%10$0nXi`v4
+z`S5tP4h#fFj|k5Fk|9$l;oWm~Hu#`j5uuuS3gz)b*5~aw!iZ~0(V?{jc;%4Q`D)#S
+zh-<r`z7k=z6*mEOJt{=i8HHbGu(ls=l}wz(DKfWG6EhHMG*M6j&e_Z~FCm+qqDu^T
+zGc9)I@RhU@fq-cw2^6p__Gb&?m_o9E$=s#QW0md-MCkgLMEGs-i#@|fv`I)zn-7Qf
+zQXM-5W$7iy3A+SR+dlc%8MdeL5-)i%O_yG9>?_I1z@j1nzZVOQn5B5!lOy0mn-8C9
+zA-UveS(<YNh8Q9gh@-v#Ot1O}TpVrz0pMO53Ofdf=h8*8K0sKeSmq_`O@S80+2@1k
+z@4`AT=vmi{ATIC*=&G#;u~fm96rHEQw&3`z6*mI`|7g?NN|};XU#+t+7$TP1FX8y^
+z@2o}WiTVUos5T|Y!+~iw(V87)ft{Belhh0d$+wVs+UAlR0ZD6&`5PclF!`*i4lJPR
+z;CNsW75_j&hAOtg11#*pA1?i=<G-wGpjko(bl>Ir;kiG0wT3K)9VLiia~e%b^VazA
+zm`1z|$C>7(##Ry&z?g4q+~PQ)D5oRLx*$=H$E<7)34AEe$qAEImQ(DQ%+iiX@{dqm
+zURpzwunwHe4O`A7MFhk#bFXhE*VbkWGHf;PrtYlT6%wc8@`@I2W!oNx(6Uq_a@(w1
+z@qwJOL&Mmt+5iD2v<!c#Ed+58<kFXB*usv(J*Frs1B?P@CYk5p(Jy|t5%5o|+9ZC0
+zhpKTBGM}{<A14v;y-M+SC4M|Fi_)vu1&7Q7U30K|kpYik0SM!5jG_{VUd<%}9;q}3
+zP-ku-^P!Y2@M4x4@U@@=D^YkP3+QBFo1j$$;+duJ8s9v}kH>_aqdGv~Yr?fO6&f$u
+zuQhp^iZP-P%BdFc8I?lLj8c=5PM*h}R7&DD>qMQfi=~lzOwGzP2$oEa8rzZf2o~_Q
+zERq&5EkA6|1Jf?aOWXkq0LJ4Yu{aAMqPoUMsPPWEn@C=(rtUEXJjZQWx?2-3A=yuh
+ztRFz&L~iEILV+O*OClC>b`xgZzjugeu5M1^TI&^x)v5A?Cc{<9KkE8iX0noKAQz#D
+z=n2@|LZq+XdSOXa?23f7$s5Iz^o%SZKS;)CBg9`895*+1qKT>56zbGz(`n{2KA;0d
+zt1jX+F;Z7oMN1evtE=NTZS|oWICj&<+Cx1%&e>Xob9p>hHx7^E`Z1U1%7dC4m&@fr
+zc60mK)x~YFmFo&^Jnrt(l1Em1_{@ci&Ia=9i$C=)=O8js^Jz@nr{76;xXt*=lWwrB
+zT&;6kgU+WKPhPqlA`V<FXRa&$TWT=j&38K=H9FbHNeejNOh94^wwTfB!epHd3l}vG
+zOk_RMM(Mh~HKDp~Ho9$*H5cTziKo`u?agS)Q=o=DE|nGNRzX*vczw_$`{s+kh$1xZ
+zyy$nCaN@{@awgAav`D<nDd!_`;JNm@ORCDDp?goaGMG>@ufByaaM0x{#i=d)SC;r_
+z%uB~Rd)v3lW~jd#(?$haA`bmt?}J{EOdFRF7EGx7xPGVBZN@2A@2Zc!t2v~W@Ws06
+zh7JB1<BK>0Q?D$F37BLwMWw@#gaO8-t+L3N4a;E_zxTV$Jh9(ldYqKJ;@xGq=_1Z)
+zr_M+RGWLl@g~Qc?uG8Z6l%66*9gfRLo%Dm|J0k2V;Ls1bm|T}qm!AeE05X2AKv(v4
+z^+{HRU8T%vE8Aqm`R&MS`4jK$0EFv10yyPFbcSi$74hM0EMf*IRm*768W;n_KEv+!
+z0g+y<j*@F0#MOki4?|h<as8qx-TuaL(!CEVlW-Mk?oN#^QjmUlM+L;!RYR56To?WT
+z{ykcQ+l&{ZfwbJX|2hVw&N~ulQUi2n_fL`Q1DaUSISPdJV?pr2LBL#POri<Z5b3M*
+z>r;Ko;Ith!r$xl>8()B}D~>%BB2mlZYvT1U-lKq(25MaRG$EjD3AnUMK;69hodmF^
+zBE@ywK1b@~VKAeDAP)bgQm<m`T=-@-ybU{H8~#&k%7q}PctEeLb3qM=80}S*fA|I5
+zTClG}h~irwCpJ1sH~uTP>S_|rSuj?@s@koxd&_=13O@1Kx_!ik8`H+!hb*NbhU519
+z3Xu@@a(ES(F?HZLj2IWx$HSo-_o}|e1gS1;5lH9^CPcZ^?<5W|EOBE3d+t5*+Tls&
+znqm;}u18SZKY&~N##YUOv^v=6Q98WGoW}9X4p9E!vRe@=*0mLb764^x1#;fkbvkW*
+zjv+=+rVBOh{G;Dx_KE#+K=Lqz7=KEncKC7_Sfy+}Yz{ptCBP>Di2jdpf_lUf{{jSc
+zckkQr*(LorI92ImpUF)}!K8;*v1m$z|GGf|=w-~y<xO+WWsb{mjQw0x`0IwWB@FB`
+zF)RSviZKRdIY>|AdsW>&-L1liX1!7N1nd+9UXcHw?YMU1&o?&dB**+Z{$3uKi_i@H
+ztrbo|5Yb~Qs91Utu_1KcD3)H{IHzKK5F|>3JhzpVRc!y0TMcoO@Egn^rxX7LH)*2B
+z(JLoUcKvx+1>6w<1)SzbB*-xxFe)FLvO)=n)==LRw|)aq<q!_Q%6;Nhlt)8;6^HrN
+z9BC3}4d6OslQ^9Z7LuY}a424{2|FbJ2LuH{o4(Q3rUd1%O{>g_@!ODJjnv2WD+UtJ
+zK6bOYH`2ry6okzH$6D)B-$K02*nyu`i!?5SNl)6ipFOT`7hWczgh%#je{!n#SkpL8
+zg<Uld*4~XvG*h^%*k$OXTCXf;#w&bZ54i*jQ{WvGQIQX#mAOszSq&61)|xhrA?a0^
+zd5(8VJTySG;(~&@J&Iuv@gpCsX$ZuT`gkDP!S~1T`=R}_rrlGiprSL3q{p08aOC4B
+z)i@|n>=Bwe5Sw2oy{-ZQLLdByUqyL4%9xgdF?~KhNh|e`*z@GYw&rFw*wSd4A4}5R
+z?;&Y2n9!L6ITaQ8VQ!;Wfs^#8&<8v5503Ab*opr*`sbtfltH5<{1@bO1Scm&krex8
+zF@~Hv{zDbOrJj6pOMWPA2^@Qa9(8M9*Eg^iPB=R?Xg9vS@mBUEvwA-q6f@tkrz{{B
+zvC&fh$xWHV=79UqZN{@9a~P?QXAac@gf1A(nOxs>Sas?Tx|Hq!W1@ZYrC&N4v<si#
+z*c6}a5jyTxii=mMqq<)^Pd51lkA?y4>DBr|ENmFIFRVVU3fAD(oqd$;`JE~hRFU*)
+zG42E-9Q|t9dpNp?ML+^(S^jpBE%@iO4Gl5h$X~mB{@vZFwsF#;zRzBq`*xt`+LUhn
+z{fcrYB;M#YJ#7g&4Fl6(O&nB94b4`F!oG@1Z#!D=Xq{H5IB+KFR2F<uGBv0)dm4O9
+znYOzj@B8CI`xC!3ztNqoO#A+~$luej|Jm_3zIJ;3^VRFn|HJ(DCuQ+(b#oi;`gZ*`
+z<<9nL*%QhMgsVu?hK4lB=u?lqv!5BOcRYS7`P)^>qw==--J2Ub=M_BJA}g+{oIuI=
+z;|mjY=g%h|pEmta&)mGz`B4|M`PIvgddb)qXRnoCpsux>+PP$Ie?`xR2Y;mRE^sY)
+zxQHLKY~5|E?|0l>edKl5Psg5Kth@2{@w1z+mfd>O7V-JM**(4c9zT11RGR<A@$&<1
+ztoYw6gFfFE)cq#B@{LP9v{vl89TVLB=4Rbnm-=VDx8v5`>OW`oeS3f1jnh`&+dIX-
+XIPvUe$?7APFWRo=`z%0qWTf{`>akId
+
+literal 0
+HcmV?d00001
+
+diff --git a/tools/tests/music/once.ogg b/tools/tests/music/once.ogg
+new file mode 100644
+index 0000000000000000000000000000000000000000..3401a359689eec1c6e417d7878b6d413f20a92d4
+GIT binary patch
+literal 4334
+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
+CGQ8vf
+
+literal 0
+HcmV?d00001
+
+diff --git a/tools/tests/music/rate44.ogg b/tools/tests/music/rate44.ogg
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4cc39ddbd7c4fe7e980bb57550466e740988473
+GIT binary patch
+literal 4769
+zcmeHLdsLH07N77kV88%@0tOo}fh0s4FcgBQNlFBw2z(IbA+7RI;uCqaV0AZ;pfMt)
+z7$}641xg}Bus|!NcH1h7iXaG7bbTvT5bgHCX?442PxpQazIxizv&a2w&(4{A-<_HJ
+znERXg?%YYth7Iw^0?ib=8+nUx^3vs)&k6GgZ*I#;ljY(a7U8Y<3(8vr)2o{hgG)Xs
+zxFkMOPhId1IsBLB%56)tA|8w<%CfWkV{$goHp|jhnbgywXo1{7E;pFVqcO3}jQn)j
+z)(tfA);DE2+qQ1W+?vP2jS#HOIvAqYRuPZ@A$qPGdzn7hRY~>`#k!AEMT46jxQkXe
+z7E=RPr1Ud#%e|WFMXD5L(fM*I!UgsS3n)spkm#jkEKaOY_$~%Y#fLr_-bWTaeu(*5
+zFe)T^D#y7YB*mSOM^vSlpGbzjNt$wws9URO<pVQ4C^A-I!=I!odpJyW@kwsCtI{fn
+zSz7!x_smy{*&>xz5f${vL%Bg%;A*x(7e<yVY=mdrl*@!L0~>xfMcFTG_E56<#Fv#c
+zUWN-Q2Lv0L>PDs=*`w1Aok55!h@+g|PVIY_+SfsyO|(z41~3p2_#)L!k!4>;R?w3w
+z7^Zr6uaVQ=X{v!H@koSX<4EG|lvyUZ41|dFA!>c1TA!t!P?ZstyIU=g93d+(!+R}0
+zEJ71Llpwv>wdKk)HKi)k-6Reel1F6gTWnNZOLrU7I>0pKj%w~n`D2jfZW4z^+cy3U
+z-FSVHgI3bP_tZrmDXgeff6AZG<qr1U)ddU!)u>A%X@PG-cd|ao&P@4s6rR_z@xJYY
+z_txqhPXXoAR#>jxe*`G&Hd&c=c?VFDpB7@Z%kjQkT$SlD)q9VsbH<y^pMP3ad%hQ_
+zm{a$z>&Q=7OnfGg!CwJ+_x^QPS;UcvEZQ>1G>^c0!iSSwTMva!G&MY#)uag}GAg%Y
+z5??dm7Dzz!DxqMJj~{6&uib7rXITg9izV!q=El;%e$Gb&rbp<5){h((kpfPVU-N4_
+ziN$XT8cW>tcm9M{@$stUO>IXo2}`fR>`eI40DF;*dq#O2t~pJ`I;hLBV>g@Oq~S}0
+zP|Oe1VMouW^?T}&BO}fU>Vnb0pwW1-G(YoVResVZyHYNdq(0nr4eF!(b%|A(NzYZY
+z>+q@5V6&SYVV!cz9pF#WHRQ)`!h)h~N`z^@MRn4bkI>JJaAKx;G0uzQDB@9`bl4>|
+zE_h4atC^!gsqwF-N>^=JU9}~pEC0%SnO7d}y75d+on>;-38B!6`K$_WR>gQo89hpn
+zb%u=uHux8*zRfHf52>I>RWM`~8w#tMYqa-j>exmT3nJqzcu^Y))GY<-=7O?GRYg`!
+zRdb8h@2ug$(Zl!usLnQRa5_SH^oSgK1V$HQK$y^#lW=sYCj#i=98UiT&+Ox{^I`yW
+zb)GqB%q##xq`r1a|1dS$iE#m2AdO#e0TW+{m;O<S9_2+l1F*KJoPg@dDa+e>ui9>;
+zrj6tb(DPQNk&PWh?}#IxoDI-Zd+R(@nmDJojm&g))Ih+;=UKjOV_0YjrKvjJ&INNw
+zhQ%vEWG&%lHdWBc5p?3A6ffmG`}1LQ+Qa6Un}{B5$%(P#4Oz~#U*shi;R&Y0pw1`(
+zL*IovLY--IhAhK|EyLm<dc1HsHvGIT@CdgR_ShD91cv@QwqAI$|5xz8jsO{sx|{G@
+z>qYVC^hPRY#0_!a*=ucvEJLcShZGY+3ZX3X`1H*}viK<$ydi~AB)w%s=cd;hW2Mdh
+zPlu`|gwh6McB=eNAy-<>PH=fT6hmn^8k^e9KDJQY&0gbToc(m@SqdVvTQ(fv+y>I)
+zIc0~aGYLpO4pTy?Y&_8w(yJ<l8lkmGS|$Yg7c0*jbV4c%#ASj($S~F>Rax`Sb)qVp
+z^I`G{0z?F0X5zDJ7sjV;mqXyUKye7!h&wpZ&SI@Wru9+t@OVfmtTPnW$wZ@JLp(2a
+z-3BdLJhU*n+Q2lj$zmy>5_=PeU12zR8<p&CwL&5bL@G;5s`G`MNNs2_f|jrtig=hO
+zy&#ooK^G)TGNW<ohcGZS3P%*=FC~V(jWR9XeZOZqe3%yvvHC*(t-{7EEogvagDj2%
+zJ;0ftN>jt+j8jKDNx%pZJ#}?e5mRe0g6!Equ8FBKHOZ#hU_5%5(;q01re4g?OzI+l
+z$YH<!PW$ZCi<Qvcg7DVnD}cHK71HI>`U9oxeeJ`_*>eO9UVavGCPK&D43zk@TpzC{
+zvd1a9(n;jQsMJV|v?dH=xhNAbHsgZ|Y$Hob##pRMI}ux7nE;u1ktO^}VzbUj5N!^U
+z)0V-ZolXigP|^qavnnxlz=ZBVX~3!K+`%Z8d-?!>qDfPVXGNIgE}j~(^rpN=gGr!o
+zrG&*$4)T5Vnh{`eMkv9A_6KL~TFn=l;Km35cX|@67$9CnmuV*eVXa|(l=f~R^cec4
+zXV9<22XN@w7hNDPhz967IWt(AVav~~HsDKe)PM7p1i(Mjy{k=YWPjF4TC*B5maZZ=
+zz8_rfLg+iIS*YG(?y86omd9)kFN1-fmjX9MDWv2jWRabhQiBm~pWFUUC=#}OdB+%@
+zP>l&9@Qg~*l3i-ftxO3P{*XMOel_qPHm#ArGz3j9xzrxo6E&Q;7FLuXhs8POrmxOf
+zDPp;ZO8GusdRITC8(=I6a2?{$YS4@&bLw&(M69;n#DpoGMw6^=Yo-LUSo*Ovat|~&
+z>5tHq?3R;N$(w}4)cB38s!PS>uC5BKG{EMT;+>Al#EqmSk7y}=0T+@HTCcD~;l=ic
+z=Ibc?tzA7joe*F`D~(eJKoSQ@E<L?809G9CF%21|uqnVY(Mw~>eoc29Omf=Xr;Np>
+z%zR3+g#EsWPl-vQ^d?zltSE}1{|dk0kVP<84Sp|j5-}Nou&IyP&;;45ml6{Z^%_8(
+zRYH~kRe?pZ^iC367{Doth{%9JHoge94WOQ-2Qi74CRW6Pm7|70;_D{#b(gxX`@r_4
+zdFF_bfsm#XlQ7$)0&l%r(`8Xaje?T9my=6MKBrG}VA-_ohGfa@W7j}p4YopJ%gA5B
+z@?Fqd4O_dZI(I)f01;1!<nnTaEUl~;qGLDFtz2@Rg;m5{_;SM6tHMu+vI}Bu$&T>^
+zL0YlMA0;HNX-Zuqc#q&edHb-Xmz5V$$Z@EbTTyk{C!Dtx^w_UF&tm7(Krdv0=sVbR
+zYmlSk@W8r^tj*bZ1v}+RRcSc{KPYZ!C)`RIg79!&uA95ZT&m~1muX(!^XU+x%{OeC
+z99dbJvn4z_TUnW|&{lcgCV7Nkq4EA(nuChjKFNzhLl-St6slUY^Nyb`=-TQpdXh%J
+zQSb0fC=%@V`+3E=L#sc0{hJ8ycO&Ued&3i4j>?woxu)M0{5C11Z|&$#htHP(bL&rT
+z*%d{;n?Jk=X9{LE^2{@%4#^9P|MbpFnV#s<Rr@`)7i1mDt*(c9H`ege@0Q-n2(57#
+z=NbstW!G(jS<|lDd&>UIoaAj&)M^U%g{(Whlp??Z|8-&dS)*##L)Y>E77)E0+%oOz
+z^Wagu@L=Jl8%={L)$QXk)?_mb&&xI*Cn4{xhRavsj|7lR4(|JxYs2xfFRk;mpNvK4
+zd@0UqAKym!O;L7|rCfZC(`fg^rsKMvvZXE{`BU`N&hQzd5Ji4n>V>v~@AJC<<_QC)
+z>9VGAQIn_N)N1~r;{L9u&HWar)o>!a<Ed5G!k)4(XRQ8JTnF?0ZC5*sh^TpADk;Wn
+z701^RKuQ6S=3Z?Yh=BS2j-=Y?gh;jbrf$Plxz7K>A@!FVj(>S$z<J3e^^HA;fB9B5
+z^vYe^mnVHbYVem+eppI6L7VZoS$MU#d*AWq;EI6<QC;gRBj*OJI9OBtW@PR0?mxM>
+zPu-VdE&Gq`4gYzEe`WIFXgc=ok66o{9iDqhKkm@Cym3FD9{AP$O2ZdpuXMcI@cJtU
+zvHSV4B^(R;EJT~<du?aC>deuCtJ#*@N6yXKr)u4I+CG>T<WuBoGh=?{Mckn%;}_MB
+wf3Kajw0UohkLSYD_lIk0hHFk_=o}8*%L`nws4t7F_HkT%K(ha>hda=}0bFW<xc~qF
+
+literal 0
+HcmV?d00001
+
+diff --git a/tools/text_fonts.py b/tools/text_fonts.py
+index 11a4b9c168c5848e10faeba8259f666d4953f036..e5176f268dc2899740be819ecf781000c6e04bf6 100644
+--- a/tools/text_fonts.py
++++ b/tools/text_fonts.py
+@@ -63,6 +63,15 @@ SCRIPTS = {
+     # Arabic and Urdu letters, presentation forms and Arabic-Indic digits.
+     "arabic": ("NotoSansArabic-Regular.ttf", lambda: ASCII | span(0x0600, 0x06FF) | span(0x0750, 0x077F) |
+                span(0x08A0, 0x08FF) | span(0xFB50, 0xFDFF) | span(0xFE70, 0xFEFF) | SHAPING),
++    # Monochrome Noto Emoji: pictographs, dingbats, arrows and geometric shapes, as catalog and
++    # stream labels use them (the runtime shaper's kSymbol ranges), with joiners and selectors.
++    # Dingbats, technical and geometric symbols Noto Emoji lacks (stream labels: ⟨ ✎ ▣ ✦ ♬ ◈).
++    "symbols": ("NotoSansSymbols2-Regular.ttf", lambda: ASCII | span(0x2190, 0x21FF) | span(0x2300, 0x23FF) |
++                span(0x2460, 0x24FF) | span(0x25A0, 0x27BF) | span(0x2900, 0x297F) | span(0x2B00, 0x2BFF) |
++                span(0x1F000, 0x1FAFF) | SHAPING),
++    "emoji": ("NotoEmoji-Regular.ttf", lambda: ASCII | span(0x2190, 0x21FF) | span(0x2300, 0x23FF) |
++              span(0x2460, 0x24FF) | span(0x25A0, 0x27BF) | span(0x2900, 0x297F) | span(0x2B00, 0x2BFF) |
++              span(0x1F000, 0x1FAFF) | {0x203C, 0x2049, 0x2139, 0x3030, 0x303D, 0xFE0E, 0xFE0F, 0x20E3} | SHAPING),
+ }
+ 
+ 
+diff --git a/tools/webp.py b/tools/webp.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c3e58312e7d8364faf2ae1db26963f03d745e0f
+--- /dev/null
++++ b/tools/webp.py
+@@ -0,0 +1,28 @@
++"""libwebp (BSD-3-Clause), its decoder only: images that servers send as WebP whatever their name says."""
++import tarfile
++
++from common import DEPS, LOCK, fetch
++
++
++def libwebp():
++    """Source directory of the pinned libwebp release."""
++    pinned = LOCK["libwebp"]
++    source = DEPS / f"libwebp-{pinned['version']}"
++    if not (source / "src/dec/webp_dec.c").exists():
++        archive = fetch(pinned["url"], DEPS / f"libwebp-{pinned['version']}.tar.gz", pinned["sha256"])
++        with tarfile.open(archive) as package:
++            package.extractall(DEPS, filter="data")
++    return source
++
++
++# libwebp's own decoder library (src/Makefile.am libwebpdecoder): every SIMD file builds, each is empty
++# unless the target has that instruction set. The encoder's dsp files are left out.
++UTILS = ("bit_reader_utils", "color_cache_utils", "filters_utils", "huffman_utils", "palette",
++         "quant_levels_dec_utils", "rescaler_utils", "random_utils", "thread_utils", "utils")
++ENCODER = ("cost", "enc", "lossless_enc", "ssim")
++
++
++def decoder_sources(source):
++    dsp = [path for path in sorted((source / "src/dsp").glob("*.c"))
++           if not any(path.stem == name or path.stem.startswith(name + "_") for name in ENCODER)]
++    return [*sorted((source / "src/dec").glob("*.c")), *dsp, *(source / "src/utils" / f"{name}.c" for name in UTILS)]

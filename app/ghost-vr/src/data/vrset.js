@@ -91,39 +91,39 @@ export const vrRow = key => VRSET.find(r => r.key === key);
 
 /** The picture settings' two columns: [heading, its settings]. */
 export const VR_GROUPS = [
-  [['DETAIL', ['sharpen', 'smooth', 'upscale', 'area', 'areasize']], ['OUTPUT', ['dither', 'tenbit']]],
-  [['COLOUR', ['brightness', 'contrast', 'gamma', 'saturation', 'warmth', 'darklift', 'black', 'highlights']]],
+  [['Detail', ['sharpen', 'smooth', 'upscale', 'area', 'areasize']], ['Output', ['dither', 'tenbit']]],
+  [['Colour', ['brightness', 'contrast', 'gamma', 'saturation', 'warmth', 'darklift', 'black', 'highlights']]],
 ];
 /** The upscaler a game's own DLSS, FSR or XeSS option runs on (upscaling.js, pc/upscale). */
 export const UPSCALE_GROUPS = [
   [['AI', ['upscaler']]],
-  [['WHERE', ['upwhere', 'uppart']]],
+  [['Where', ['upwhere', 'uppart']]],
 ];
 /** What gives more frames: the game's own clock (PS4 games), made pictures (`frames` for PC and Quest games, `double` for
  * PS4 games), one eye at a time (UEVR and REFramework games, data/eyes.js) and quad views. */
 export const FRAME_GROUPS = [
-  [['FRAMES', ['rate', 'frames', 'double', 'eyes', 'turbo']]],
-  [['TIMING', ['madeway', 'later']], ['QUAD VIEWS', ['quads', 'quaddetail']]],
+  [['Frames', ['rate', 'frames', 'double', 'eyes', 'turbo']]],
+  [['Timing', ['madeway', 'later']], ['Quad views', ['quads', 'quaddetail']]],
 ];
 /** What the game's own engine draws (Unreal and Unity, data/graphics.js). */
 export const GRAPHICS_GROUPS = [
-  [['LIGHT', ['shadows', 'shadowfar', 'occlusion', 'reflections', 'lumen']]],
-  [['DETAIL', ['detail', 'filtering', 'drawn']], ['EFFECTS', ['bloom', 'fog', 'lens', 'cleanup']]],
+  [['Light', ['shadows', 'shadowfar', 'occlusion', 'reflections', 'lumen']]],
+  [['Detail', ['detail', 'filtering', 'drawn']], ['Effects', ['bloom', 'fog', 'lens', 'cleanup']]],
 ];
 /** Rumble and triggers, in a panel of their own. */
 export const FEEL_GROUPS = [
-  [['RUMBLE', ['rumble', 'headrumble', 'rumblestop']]],
-  [['ADAPTIVE TRIGGERS', ['triggers', 'force']]],
+  [['Rumble', ['rumble', 'headrumble', 'rumblestop']]],
+  [['Adaptive triggers', ['triggers', 'force']]],
 ];
 /** Turning, blinders and the height of the view. */
 export const COMFORT_GROUPS = [
-  [['TURNING', ['turn', 'turnstep', 'turnspeed', 'turnback']]],
-  [['VIEW', ['blinders', 'neck', 'height', 'seated', 'wearcentre', 'firstperson']]],
+  [['Turning', ['turn', 'turnstep', 'turnspeed', 'turnback']]],
+  [['View', ['blinders', 'neck', 'height', 'seated', 'wearcentre', 'firstperson']]],
 ];
 /** The hands and the sticks; what each button does is the map beside them (data/buttons.js). */
 export const BUTTON_GROUPS = [
-  [['HANDS', ['hands', 'gripstay', 'aimstay', 'gamepad']]],
-  [['STICKS', ['crouch', 'movestick', 'deadzone', 'curve']]],
+  [['Hands', ['hands', 'gripstay', 'aimstay', 'gamepad']]],
+  [['Sticks', ['crouch', 'movestick', 'deadzone', 'curve']]],
 ];
 /** core/vrset.h's presets: several settings at once, a list for Comfort and one for Graphics. The first of each is every one
  * of its settings at its default. */

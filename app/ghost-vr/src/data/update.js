@@ -18,7 +18,7 @@ import {TGOVR_PAYLOADS} from './tgovr.js';
 import {showToast} from '../app/events.js';
 import {VERSION} from '../version.js';
 
-const REPO = 'theghostonline1/Ghost-VR';
+export const REPO = 'theghostonline1/Ghost-VR';
 const FEED = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
 const ATOM = `https://github.com/${REPO}/releases.atom`;
 const TITLE = 'PPSA99480';
@@ -73,22 +73,30 @@ async function releaseList() {
   return fromFeed(await feed.text());
 }
 
-async function newest() {
+/** The newest release on GitHub. */
+export async function newest() {
   const releases = await releaseList();
   releases.sort((a, b) => (isNewer(a.tag_name, b.tag_name) ? -1 : isNewer(b.tag_name, a.tag_name) ? 1 : 0));
   return releases[0] || null;
 }
+
+// Names the engine gives its own half-done files.
+const ENGINE_LEFTOVER = '.ps5-react-';
 
 async function fetchFile(asset, destination) {
   if (asset.size) needSpace(destination.slice(0, destination.lastIndexOf('/')) || DATA_DIR, asset.size, 'the Ghost VR update');
   await Downloads.enqueue({url: asset.url, destination, sha256: asset.sha256, expectedBytes: asset.size, rejectHtml: true}).done;
 }
 
-const entriesOf = dir => FileSystem.readDir(dir).filter(entry => !entry.name.startsWith('.ps5-react-'));
-const contentOf = dir => {
-  const entries = entriesOf(dir);
-  return entries.length === 1 && entries[0].isDirectory ? contentOf(`${dir}/${entries[0].name}`) : dir;
-};
+// Where the app is in an unpacked release: the zip may hold it in a folder of its own, or in folders inside one another.
+function unpackedApp(folder) {
+  while (!FileSystem.exists(`${folder}/sce_sys/param.json`)) {
+    const inside = FileSystem.readDir(folder).filter(({name}) => !name.startsWith(ENGINE_LEFTOVER));
+    if (inside.length !== 1 || !inside[0].isDirectory) break;
+    folder += `/${inside[0].name}`;
+  }
+  return folder;
+}
 
 /** Whether `target` takes the update: a file written there, given open modes, renamed and removed. Throws the step
  * that failed. Returns whether the drive keeps file modes (exFAT has none of its own: its files all have the
@@ -117,11 +125,15 @@ export function tryFolder(target) {
   return modes;
 }
 
-export function openUp(path) {
-  FileSystem.chmod(path, 0o777);
-  for (const entry of FileSystem.readDir(path)) {
-    if (entry.isDirectory) openUp(`${path}/${entry.name}`);
-    else FileSystem.chmod(`${path}/${entry.name}`, 0o777);
+/** Lets every program read and start everything below `top`, itself included. */
+export function openUp(top) {
+  FileSystem.chmod(top, 0o777);
+  const folders = [top];
+  for (const folder of folders) {   // grows as folders turn up
+    for (const {name, isDirectory} of FileSystem.readDir(folder)) {
+      FileSystem.chmod(`${folder}/${name}`, 0o777);
+      if (isDirectory) folders.push(`${folder}/${name}`);
+    }
   }
 }
 
@@ -141,36 +153,45 @@ function appFolder() {
   throw new Error(`no ${TITLE} folder`);
 }
 
-// Renames keep the running app's files alive until it closes; on any failure everything moved goes back.
-export function swapInto(staged, target, backup) {
-  FileSystem.mkdir(backup, {recursive: true});
-  const done = [];
+/** Puts everything in `fresh` into `folder`, and what was there under the same names into `old`. Only renames, so the
+ * running app keeps the files it has open. A step that fails takes back the ones before it, the last one first. */
+export function swapInto(fresh, folder, old) {
+  FileSystem.mkdir(old, {recursive: true});
+  const moves = [];
+  const move = (from, to) => {
+    FileSystem.rename(from, to);
+    moves.push([from, to]);
+  };
   try {
-    for (const {name} of entriesOf(staged)) {
-      const replaced = FileSystem.exists(`${target}/${name}`);
-      if (replaced) FileSystem.rename(`${target}/${name}`, `${backup}/${name}`);
-      done.push({name, replaced});
-      FileSystem.rename(`${staged}/${name}`, `${target}/${name}`);
+    for (const {name} of FileSystem.readDir(fresh)) {
+      if (name.startsWith(ENGINE_LEFTOVER)) continue;
+      const live = `${folder}/${name}`;
+      if (FileSystem.exists(live)) move(live, `${old}/${name}`);
+      move(`${fresh}/${name}`, live);
     }
   } catch (error) {
-    for (const {name, replaced} of done.reverse()) {
-      if (FileSystem.exists(`${target}/${name}`)) FileSystem.rename(`${target}/${name}`, `${staged}/${name}`);
-      if (replaced) FileSystem.rename(`${backup}/${name}`, `${target}/${name}`);
+    while (moves.length) {
+      const [from, to] = moves.pop();
+      try {
+        FileSystem.rename(to, from);
+      } catch (stuck) {
+        note(`update: ${to} didn't go back to ${from}: ${stuck.message}`);   // the others still do
+      }
     }
     throw error;
   }
 }
 
-/** The PS5's Home shows its own copy of the app's icon and pictures, made when the app was installed, and an update
+/** The PS5's Home shows its own copy of the app's icon, pictures and tune, made when the app was installed, and an update
  * only changes the app's folder: each version puts its own there once, as a game tile's new art goes in. */
 export async function refreshFace() {
   if (!ON_CONSOLE) return;
   const mark = `${DATA_DIR}/home-face`, shown = `/user/appmeta/${TITLE}`;
   try {
     if (!FileSystem.exists(`${shown}/icon0.png`) || (FileSystem.exists(mark) && FileSystem.readFile(mark).trim() === VERSION)) return;
-    await tool('copy', {from: `${appFolder()}/sce_sys`, to: shown, names: 'icon0.png pic0.png pic0.dds pic1.png pic1.dds'});
+    await tool('copy', {from: `${appFolder()}/sce_sys`, to: shown, names: 'icon0.png pic0.png pic0.dds pic1.png pic1.dds snd0.at9'});
     FileSystem.writeFile(mark, VERSION);
-    note(`home: ${VERSION}'s icon and pictures are in`);
+    note(`home: ${VERSION}'s icon, pictures and tune are in`);
   } catch (error) {
     note(`home: ${error.message}`);
   }
@@ -232,12 +253,12 @@ export async function updateInBackground() {
       FileSystem.mkdir(`${target}/${SIDE}`, {recursive: true});
       const extracted = `${target}/${SIDE}/app`;
       await Archives.extract({sources: [zip], destination: extracted, maxBytes: 1024 ** 3}).done;
-      const staged = contentOf(extracted);
+      const fresh = unpackedApp(extracted);
       for (const needed of ['eboot.bin', 'sce_sys/param.json']) {
-        if (!FileSystem.exists(`${staged}/${needed}`)) throw new Error(`${APP_ASSET} has no ${needed}`);
+        if (!FileSystem.exists(`${fresh}/${needed}`)) throw new Error(`${APP_ASSET} has no ${needed}`);
       }
-      if (modes) openUp(staged);
-      swapInto(staged, target, `${target}/${SIDE}/previous-app`);
+      if (modes) openUp(fresh);
+      swapInto(fresh, target, `${target}/${SIDE}/previous-app`);
     } catch (error) {
       tell(version, `Ghost VR ${version} couldn't be installed in ${target}: ${reason(error)}. It tries again next start.`);
       throw new Error(`${version} into ${target}: ${whole(error)}`);

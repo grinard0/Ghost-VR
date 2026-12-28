@@ -46,7 +46,7 @@ def main():
             errors.append(f"{where}: a mod needs a name, author and page")
         if game.get("s") == "parked" and not game.get("w"):
             errors.append(f"{where}: parked without a reason")
-        unknown = set(game) - set("kntmswcfqpyiavxl") - {"drm"}   # l: Steam's launch entry (build_catalog --launch)
+        unknown = set(game) - set("kntmswcfqpyiavxlgde") - {"drm"}   # l: Steam's launch entry (build_catalog --launch); g, d, e: steam_facts.py
         if "l" in game and not (isinstance(game["l"], list) and len(game["l"]) == 2 and game["l"][0]):
             errors.append(f"{where}: a launch entry is [program, arguments]")
         if unknown:
@@ -71,6 +71,16 @@ def main():
     for key in ("ps4:CUSA15080", "ps5:PPSA08255", "ps5:PPSA19611"):
         if "eac" in by_key[key].get("f", []):
             errors.append(f"{key}: a console version must not carry eac")
+    # genres, days and developers (steam_facts.py) and the ready-made orders (orders.py) fit the games
+    data = json.loads(path.read_text())
+    if any(set(g.get("g", "")) - set("ashvpmrfiotgcx") or len(g.get("g", "")) > 3 for g in games) or sum("g" in g for g in games) < 9000:
+        errors.append("genres missing or unknown")
+    if any(not 0 <= g["e"] < len(data["devs"]) for g in games if "e" in g) or any(not 0 < g["d"] < 7300 for g in games if "d" in g):
+        errors.append("a developer or a day out of range")
+    sys.path.insert(0, str(ROOT / "tools/catalog"))
+    from orders import orders
+    if data["orders"] != orders(heads):
+        errors.append("the orders are another catalog's: run tools/catalog/steam_facts.py --offline")
     text = path.read_text()
     if "demand" in text:
         errors.append("the private demand column leaked into the catalog")

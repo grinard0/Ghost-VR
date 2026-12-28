@@ -3,7 +3,7 @@
 // What every screen with mods shares: a mod's state icons, what can be done with it on this console (one hook, so the
 // Mods tab's banner and the mod's page offer the same), its maker's links as codes for a phone, and the rows a game's
 // page lists its mods in.
-import {memo, useCallback, useEffect, useState, useSyncExternalStore} from 'react';
+import {memo, useEffect, useState, useSyncExternalStore} from 'react';
 import {View, Text} from '@ps5-react/core';
 import {Button, COLOR, Icon} from './kit.jsx';
 import {GlassIcon} from './badges.jsx';
@@ -19,7 +19,6 @@ import {subscribeInstalled} from '../data/console.js';
 import {subscribeWorks} from '../data/works.js';
 import {consoleFirmware} from '../data/reports.js';
 import {enqueue, getJobs, subscribeJobs} from '../data/jobs.js';
-import {launch} from '../data/launch.js';
 import {uevrPack, uevrSetupBehind, uevrSetupLines} from '../data/uevr.js';
 import {PM_MISSING, firmwareMismatch, lastSession, lookNewest, modStatus, newerThan, pmState, supports} from '../data/payloadmods.js';
 import {appStatus} from '../data/apps.js';
@@ -28,7 +27,7 @@ import {modSetFor, removeMods, setIn, setMods} from '../data/titlemods.js';
 import {qrOf} from '../data/qr.js';
 import {note, subscribe} from '../data/state.js';
 import {showToast} from '../app/events.js';
-import {launch as launchSound, playLaunch} from '../../sounds.js';
+import {playGame} from './play.js';
 
 let firmware;
 /** This console's firmware, read once. */
@@ -96,13 +95,7 @@ export function useMod(mod, {look = false} = {}) {
     gameFiles(title5).then(found => { if (live) setFiles(found); }, error => note(`modinfo ${title5}: ${error.message}`));
     return () => { live = false; };
   }, [title5, settled]);
-  const play = useCallback(async game => {
-    try {
-      const online = await launch(game, line => showToast(line, {ms: 15000}));
-      playLaunch(launchSound);
-      showToast(online || `Starting ${game.n}`, online ? {error: true} : undefined);
-    } catch (error) { showToast(error.message, {error: true}); }
-  }, []);
+  const play = playGame;
   if (!mod || updates < 0 || tick < 0) return null;
 
   const {game, here, state} = stateOf(mod);
@@ -319,8 +312,8 @@ export const GameMods = memo(function GameMods({game}) {
   const fixes = mods.filter(mod => mod.kind === 'settings').sort((a, b) => b.works - a.works).slice(0, 6), real = mods.filter(mod => mod.kind !== 'settings').slice(0, 8);
   return (
     <View className="gap-[10px]">
-      {[[real, 'MOD', 'MODS'], [fixes, 'FIX FROM A PLAYER', 'FIXES FROM PLAYERS']].filter(([list]) => list.length).flatMap(([list, one, many]) => [
-        <Text key={one} className="font-heavy text-[13px] text-muted tracking-[1.5px]">{list.length === 1 ? one : many}</Text>,
+      {[[real, 'Mod', 'Mods'], [fixes, 'Fix from a player', 'Fixes from players']].filter(([list]) => list.length).flatMap(([list, one, many]) => [
+        <Text key={one} className="font-mid text-[14px] text-muted">{list.length === 1 ? one : many}</Text>,
         ...list.map(mod => <ModRow key={mod.id} mod={mod} choice={list === real && real.length > 1} onPress={() => nav.push('mod', {id: mod.id})} />)])}
     </View>
   );
@@ -334,7 +327,7 @@ const ModRow = memo(function ModRow({mod, choice, onPress}) {
   const {state} = stateOf(mod);
   return (
     <View focusKey={`gamemod-${mod.id}`} onPress={onPress}
-      className="flex-row items-center h-[62px] w-[620px] px-[18px] gap-[14px] rounded-2xl bg-gradient-to-b from-raised/90 to-panel/90 border-2 border-white/10 focused:border-snow focused:bg-raised">
+      className="flex-row items-center h-[62px] w-[620px] px-[18px] gap-[14px] rounded-2xl bg-raised/65 border-2 border-transparent focused:border-pane/70 focused:bg-lifted/90">
       {choice ? (
         // Which of several goes in with the game
         <View className="w-[22px] h-[22px] rounded-full border-2 items-center justify-center" style={{borderColor: goesIn(mod) ? color : '#6f6a92'}}>

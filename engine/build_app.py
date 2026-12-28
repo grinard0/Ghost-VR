@@ -17,7 +17,7 @@ built with the SDK every Ghost VR helper has (engine/helper_sdk.json): PS5 React
 firmware its helpers quit before main() ("native networking requires successful console filesystem elevation"). The
 eboot keeps PS5 React's SDK.
 
-  build_app.py    -> ps5-react/dist/PPSA99480 (needs engine/build_tool.sh and engine/build_kit.sh first)
+  build_app.py    -> <PS5 React>/dist/PPSA99480 (engine/ps5_react.py says which PS5 React; needs engine/build_tool.sh and engine/build_kit.sh first)
 """
 import subprocess, concurrent.futures
 import fcntl
@@ -27,7 +27,9 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parent
 APP = ENGINE.parent / 'app' / 'ghost-vr'
-REACT = Path(os.environ.get('PS5_REACT', Path.home() / 'ps5-react')).resolve()
+sys.path.insert(0, str(ENGINE))
+import ps5_react   # noqa: E402
+REACT = ps5_react.folder()
 INSTALL = '_Z26ps5_react_install_host_apiP9JSContext'   # ps5_react_install_host_api(JSContext*)
 PLAYDEN = ENGINE / 'playden'
 OBJECTS = ENGINE / 'out' / 'steam-objects'
@@ -42,10 +44,6 @@ import helper_sdk   # noqa: E402
 
 # The app's helpers, by the file each is built as.
 HELPERS = ('pkg-installer.elf', 'relauncher.elf', 'browser-capture.elf')
-# What PS5 React needs for a title on 14.x, each found on the console: sockets (fcntl refuses close-on-exec), files
-# (lstat refuses a title every path) and what the app makes being open to the payloads and games that share it.
-REACT_14 = ('native/ps5/fcntl_compat.c', 'native/ps5/lstat_compat.c', 'native/shared/shared_files.hpp')
-
 original = build_ps5.run
 bridge = {}
 # No build machine paths in the eboot (assert messages carry __FILE__): sources under PS5 React, this
@@ -142,10 +140,7 @@ build_ps5.build_rar_worker = build_rar_worker
 
 
 def main():
-    lacks = [name for name in REACT_14 if not (REACT / name).exists()]
-    if lacks:
-        raise SystemExit(f"build_app: {REACT} has no {', '.join(lacks)}: on 14.x the app would have no pictures, downloads or "
-                         "installs. Build with a PS5 React that has 5bec579 (PS5_REACT)")
+    ps5_react.check(REACT)
     # the TGOVR build this app ships with, so it can tell when another one is running (tools/tgovr_build.py)
     subprocess.run([sys.executable, '-I', str(ENGINE.parent / 'tools/tgovr_build.py')], check=True)
     (REACT / '.build').mkdir(exist_ok=True)

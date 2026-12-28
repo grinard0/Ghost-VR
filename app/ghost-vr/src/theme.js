@@ -85,6 +85,9 @@ function vivid(art) {
   return hi < 140 ? mix(art, '#ffffff', 0.35) : art;
 }
 
+/** The same six for one colour on its own: the accent a player fixed. */
+export const shadesOf = base => [base, mix(base, '#ffffff', 0.45), mix(base, '#000000', 0.3), mix(base, '#ffffff', 0.7), mix(base, '#000000', 0.35), base];
+
 /**
  * Six colours for the brand pieces (tab ring, mark, wordmark): shades of the focused game's band
  * colour with its art's colour woven in when that's vivid, starting and ending alike; the app icon's

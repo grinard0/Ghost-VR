@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 theghostonline
-// The top of every main screen: the mark and the wordmark, the tabs with their icons in a glass bar,
-// the open tab ringed by a slowly turning band, then the Steam account and the clock. The mark, the
-// wordmark's "VR" and the ring take shades of the focused game's colours (the VR type colours before
-// any game has focus) and fade smoothly to the next game's. Focusing a tab opens it, Cross or Down enters it;
-// L1/R1 switch tabs from anywhere. Settings shows how many installs are waiting or running, and while there are
-// any, entering it lands on its Downloads section (the list that was the Downloads tab). Mods shows how many mods here
-// have a newer version.
+// The top of every main screen: the mark and the wordmark, the tabs on one soft bar with the open one on a pale pane that
+// glides to it, then search, the Steam account and the clock. The mark, the wordmark's "VR" and the pane take shades of
+// the focused game's colours and fade smoothly to the next game's, or keep the accent chosen in Settings. Focusing
+// a tab opens it, Cross or Down enters it; L1/R1 switch tabs from anywhere. Downloads has the number that wait or run.
 import {memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
-import {View, Text, Image, FocusScope, Animated, Easing, useAnimatedValue, motion, transitions} from '@ps5-react/core';
+import {View, Text, Image, FocusScope, motion, transitions} from '@ps5-react/core';
 import {MARK, WORD_PARTS} from '../../art.js';
 import markVisor from '../../assets/mark-visor.png';
 import markRing from '../../assets/mark-ring.png';
@@ -18,33 +15,34 @@ import wordGhost from '../../assets/word-ghost.png';
 import wordVr from '../../assets/word-vr.png';
 import wordVrFade from '../../assets/word-vr-fade.png';
 import {ColorFade} from './fade.jsx';
-import {COLOR, Icon, px} from './kit.jsx';
+import {COLOR, Icon, px, unit} from './kit.jsx';
 import {focusKey} from './focus.jsx';
 import {ambient} from './backdrop.jsx';
-import {paletteFor} from '../theme.js';
-import {TABS} from './nav.jsx';
-import {useModUpdates} from './modparts.jsx';
-import {updatesHere} from '../data/community.js';
+import {PANE_INK, ownAccent, view} from './look.js';
+import {Pane} from './pane.jsx';
+import {paletteFor, shadesOf} from '../theme.js';
+import {TABS, useNav} from './nav.jsx';
 import {getJobs, subscribeJobs} from '../data/jobs.js';
 import {steamState, subscribeSteam} from '../data/steam.js';
-import {BetaTag} from '../../ui.jsx';
+import {BetaTag, KeyGlyph} from '../../ui.jsx';
 
-const LABELS = {home: 'Home', library: 'Library', mods: 'Mods', settings: 'Settings'};
-const ICONS = {home: 'home', library: 'library', mods: 'vr2', settings: 'settings'};
-const TAB_W = 136, GAP = 6;
-const STEP = TAB_W + GAP;
+const LABELS = {home: 'Home', catalog: 'Catalog', library: 'Library', downloads: 'Downloads', settings: 'Settings'};
+const ICONS = {home: 'home', catalog: 'globe', library: 'library', downloads: 'download', settings: 'settings'};
+const GAP = 2;
+// At size Large everything on the bar is wider and the screen isn't: narrower tabs, and no name beside the account's icon.
+const roomy = () => view.w > 1300;
+const tabW = () => (roomy() ? 126 : 114);
 
-const ring = colors => ({type: 'conic', width: 3, stops: colors.map((color, i) => ({color, offset: i / (colors.length - 1)}))});
 const AT = {position: 'absolute', left: 0, top: 0, width: MARK, height: MARK};
 
-// Home, Library and Mods follow the focused game; Settings has none, so it shows the app's colours instead of
+// These follow the focused game; Downloads and Settings have none, so they show the app's colours instead of
 // whichever game was focused last.
-const GAME_TABS = new Set(['home', 'library', 'mods']);
+const GAME_TABS = new Set(['home', 'catalog', 'library']);
 
 function usePalette(tab) {
   const {game, color} = useSyncExternalStore(ambient.subscribe, ambient.get);
-  const own = GAME_TABS.has(tab) ? game : null;
-  return useMemo(() => paletteFor(own, color), [own, color]);
+  const own = GAME_TABS.has(tab) ? game : null, accent = ownAccent();
+  return useMemo(() => (accent ? shadesOf(accent) : paletteFor(own, color)), [own, color, accent]);
 }
 
 /** The mark and the wordmark, coloured like the tab ring and fading with it: the lens behind the headset and the
@@ -65,7 +63,7 @@ function Brand({tab}) {
         <ColorFade value={palette} render={p => <Image source={markLine} style={{...AT, tintColor: p[2]}} />} />
       </View>
       <View style={{width: vrLeft + vr[0], height: ghost[1]}}>
-        <Image source={wordGhost} style={{position: 'absolute', left: 0, top: 0, width: ghost[0], height: ghost[1], tintColor: '#f4f7ff'}} />
+        <Image source={wordGhost} style={{position: 'absolute', left: 0, top: 0, width: ghost[0], height: ghost[1], tintColor: COLOR.snow}} />
         <ColorFade value={palette} style={{position: 'absolute', left: vrLeft, top: 0, width: vr[0], height: vr[1]}} render={p => (
           <>
             <Image source={wordVr} style={{position: 'absolute', left: 0, top: 0, width: vr[0], height: vr[1], tintColor: p[1]}} />
@@ -89,28 +87,7 @@ function Clock() {
     const id = setInterval(() => setNow(clockText()), 15000);
     return () => clearInterval(id);
   }, []);
-  return <Text className="font-semi text-[18px] text-snow">{now}</Text>;
-}
-
-/** The open tab's pill: a dark glass fill and the turning colour ring, fading to new colours. */
-function Pill({focused, tab}) {
-  const palette = usePalette(tab);
-  const angle = useAnimatedValue(0);
-  useEffect(() => {
-    const run = Animated.loop(Animated.timing(angle, {toValue: 360, duration: 9000, easing: Easing.linear}));
-    run.start();
-    return () => run.stop();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <View className="absolute inset-0">
-      <View className="absolute inset-0" style={{borderRadius: px(21), backgroundGradient: {type: 'linear', angle: 180,
-        stops: focused ? [{color: '#ffffff47'}, {color: '#ffffff1f'}] : [{color: '#ffffff26'}, {color: '#ffffff0d'}]}}} />
-      <ColorFade value={palette} render={p => (
-        <Animated.View pointerEvents="none" style={{position: 'absolute', left: 0, top: 0, right: 0, bottom: 0,
-          borderRadius: px(21), borderGradient: ring(p), borderGradientAngle: angle}} />
-      )} />
-    </View>
-  );
+  return <Text className="font-mid text-[17px] text-snow">{now}</Text>;
 }
 
 function useActiveJobs() {
@@ -118,16 +95,16 @@ function useActiveJobs() {
   return jobs.filter(job => job.state === 'queued' || job.state === 'running').length;
 }
 
-const Tab = memo(function Tab({name, open, onFocus, onBlur, badge, into}) {
-  const target = into || `screen-${name}`;
+const Tab = memo(function Tab({name, open, onFocus, onBlur, badge}) {
+  const target = `screen-${name}`;
   return (
     <View focusKey={`tab:${name}`} onFocus={() => onFocus(name)} onBlur={() => onBlur(name)}
       onPress={() => focusKey(target)} nextFocusDown={target}
-      className="h-[42px] flex-row items-center justify-center gap-[8px]" style={{width: px(TAB_W)}}>
-      <Icon name={ICONS[name]} size={18} color={open ? COLOR.white : COLOR.muted} />
-      <Text className={open ? 'font-semi text-[15px] text-white' : 'font-semi text-[15px] text-muted'}>{LABELS[name]}</Text>
+      className="h-[38px] flex-row items-center justify-center gap-[8px]" style={{width: px(tabW())}}>
+      {open && !badge ? <Icon name={ICONS[name]} size={16} color={PANE_INK} /> : null}
+      <Text className={open ? 'font-semi text-[15px]' : 'font-mid text-[15px]'} style={{color: open ? PANE_INK : COLOR.soft}}>{LABELS[name]}</Text>
       {badge ? (
-        <View className="min-w-[20px] h-[20px] px-[5px] rounded-full bg-accent items-center justify-center">
+        <View className="min-w-[20px] h-[20px] px-[5px] rounded-md items-center justify-center" style={{backgroundColor: open ? PANE_INK : COLOR.accent}}>
           <Text className="font-heavy text-[12px] text-white">{String(badge)}</Text>
         </View>
       ) : null}
@@ -137,10 +114,10 @@ const Tab = memo(function Tab({name, open, onFocus, onBlur, badge, into}) {
 
 export const TopBar = memo(function TopBar({tab, onSelect}) {
   const [focused, setFocused] = useState(null);
+  const [finding, setFinding] = useState(false);
   const active = useActiveJobs();
-  const changes = useModUpdates();
-  const newer = useMemo(() => updatesHere().length, [changes]); // eslint-disable-line react-hooks/exhaustive-deps
   const steam = useSyncExternalStore(subscribeSteam, steamState);
+  const nav = useNav();
   const enter = useCallback(key => { setFocused(key); onSelect(key); }, [onSelect]);
   const leave = useCallback(key => {
     setTimeout(() => setFocused(current => (current === key ? null : current)), 0);
@@ -148,27 +125,36 @@ export const TopBar = memo(function TopBar({tab, onSelect}) {
   const index = Math.max(0, TABS.indexOf(tab));
   return (
     <>
-      <View className="absolute left-0 right-0 top-0 h-[110px] bg-gradient-to-b from-ink/70 via-ink/30 to-transparent" pointerEvents="none" />
-      <View className="absolute left-[56px] right-[56px] top-[24px] h-[54px] flex-row items-center gap-[12px]">
+      <View className="absolute left-0 right-0 top-0 h-[90px] bg-gradient-to-b from-ink/70 via-ink/30 to-transparent" pointerEvents="none" />
+      <View className="absolute left-[48px] right-[48px] top-[16px] h-[50px] flex-row items-center gap-[10px]">
         <Brand tab={tab} />
-        <View className="w-[8px]" />
+        <View className="flex-1" />
+        <KeyGlyph name="l1" />
         <FocusScope focusKey="tabs" wrap>
-          <View className="relative flex-row p-[5px] rounded-full bg-gradient-to-b from-white/10 to-white/[0.03] border border-white/15" style={{gap: px(GAP)}}>
-            <motion.View className="absolute top-[5px] left-[5px] h-[42px]" style={{width: px(TAB_W)}}
-              initial={false} animate={{x: index * STEP}} transition={transitions.focus}>
-              <Pill focused={Boolean(focused)} tab={tab} />
+          <View className="relative flex-row p-[5px] rounded-[15px] bg-raised/60" style={{gap: px(GAP)}}>
+            <motion.View className="absolute top-[5px] left-[5px] h-[38px]" style={{width: px(tabW())}}
+              initial={false} animate={{x: unit(index * (tabW() + GAP))}} transition={transitions.focus}>
+              <Pane radius={10} focused={Boolean(focused)} follow={GAME_TABS.has(tab)} />
             </motion.View>
             {TABS.map(key => (
               <Tab key={key} name={key} open={key === tab} onFocus={enter} onBlur={leave}
-                badge={key === 'settings' ? active : key === 'mods' ? newer : 0} into={key === 'settings' && active ? 'setside:downloads' : undefined} />
+                badge={key === 'downloads' ? active : 0} />
             ))}
           </View>
         </FocusScope>
+        <KeyGlyph name="r1" />
         <View className="flex-1" />
+        <View focusKey="top-search" onPress={() => nav.search()} nextFocusDown={`screen-${tab}`} onFocus={() => setFinding(true)} onBlur={() => setFinding(false)}
+          className="flex-row items-center gap-[9px] h-[36px] px-[14px] rounded-[10px] bg-raised/60">
+          {finding ? <Pane radius={10} focused follow={GAME_TABS.has(tab)} /> : null}
+          <Icon name="search" size={16} color={finding ? PANE_INK : COLOR.soft} />
+          <Text className="font-mid text-[15px]" style={{color: finding ? PANE_INK : COLOR.soft}}>Search</Text>
+          <KeyGlyph name="triangle" />
+        </View>
         {steam.signedIn ? (
-          <View className="flex-row items-center gap-[8px] h-[34px] px-[12px] rounded-full bg-gradient-to-b from-white/10 to-white/[0.03] border border-white/15">
+          <View className="flex-row items-center gap-[8px] h-[36px] px-[12px] rounded-[10px] bg-raised/60">
             <Icon name="person" size={16} color={COLOR.soft} />
-            <Text numberOfLines={1} className="font-semi text-[14px] text-soft">{steam.account}</Text>
+            {roomy() ? <Text numberOfLines={1} className="font-mid text-[14px] text-soft">{steam.account}</Text> : null}
           </View>
         ) : null}
         <Clock />

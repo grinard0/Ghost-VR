@@ -118,6 +118,9 @@ export function modsFor(game) {
     ...versions.flatMap(version => current().byGame.get(version.k) || [])];
 }
 
+/** Whether there's a mod for a game, any version of it. */
+export const hasMods = game => { const {byGame} = current(); return familyOf(game).some(version => byGame.has(version.k)); };
+
 // --- order --------------------------------------------------------------------------------------
 
 // Before the site has counted anything, a mod for a whole game comes before one of 489 profiles.
@@ -161,10 +164,14 @@ export function modRows(now = new Date()) {
   return rows.filter(([, , list]) => list.length).map(([key, title, list]) => ({key, title, mods: list}));
 }
 
-/** The people behind the mods, the ones with most first: [{slug, name, avatar, links, mods}]. */
+/** The people behind the mods, the ones with most first: [{slug, name, avatar, links, mods}]. The same array until a mod changes. */
 export function makers() {
+  const now = current();
+  return (now.makers ??= peopleOf(now.list));
+}
+function peopleOf(list) {
   const bySlug = new Map();
-  for (const mod of allMods().filter(hasMaker)) {
+  for (const mod of list.filter(hasMaker)) {
     const known = feedMaker(mod.maker);
     const entry = bySlug.get(mod.maker) || {slug: mod.maker, name: known?.name || mod.by, avatar: known?.avatar || '', links: known?.links || {}, mods: []};
     entry.mods.push(mod);

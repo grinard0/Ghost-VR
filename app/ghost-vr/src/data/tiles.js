@@ -1462,6 +1462,8 @@ async function applyWininetFix() {
 // afterwards (about 800 MB each).
 const lineOf = (text, key) => new RegExp(`^${key}[ \\t]*=[ \\t]*(\\S+)`, 'm').exec(text)?.[1];
 const runtimeReady = name => FileSystem.exists(`${RUNTIMES}/${name}/win/wine/lib/wine/x86_64-unix/ntdll.prx`);
+/** Whether the runtime PC games use is all here. */
+export const runtimeHere = () => runtimeReady(RUNTIME.default);
 
 /** Tiles on a runtime other than the one their method is on now: {title, from, to}. */
 export function runtimeMoves(titles = gameTitles(), dataOf = gameData) {

@@ -14,15 +14,16 @@ import {View, Text, Image, motion, transitions} from '@ps5-react/core';
 import {coverOf} from '../art.js';
 import {bandOf, inkOf, inkOn, typeOf} from '../theme.js';
 import {statusOf} from '../catalog/index.js';
+import {hasMods} from '../data/community.js';
 import {FocusLight} from '../../ui.jsx';
 import {Icon, COLOR, px} from './kit.jsx';
 import {EacMark, GlassIcon, Logo, TYPE_LOGO} from './badges.jsx';
 import {eacOnCard} from '../data/console.js';
 import {isFavourite, subscribe} from '../data/state.js';
 
-export const CARD_W = 150, CARD_H = 225;
-const BAND_H = 22;
-const RADIUS = 12;
+export const CARD_W = 117, CARD_H = 176;
+const BAND_H = 20;
+const RADIUS = 11;
 
 const MARK = {works: 'check', fails: 'close', parked: 'warning'};
 
@@ -30,14 +31,14 @@ function Placeholder({game, width, height, color}) {
   return (
     <View className="absolute items-center justify-center px-[12px]"
       style={{left: 0, top: 0, width: px(width), height: px(height),
-        backgroundGradient: {type: 'linear', angle: 160, stops: [{color: `${color}66`}, {color: '#0e1428ff'}]}}}>
-      <Text numberOfLines={4} className="font-heavy text-[17px] leading-[21px] text-snow text-center">{game.n}</Text>
+        backgroundGradient: {type: 'linear', angle: 160, stops: [{color: `${color}66`}, {color: COLOR.panel}]}}}>
+      <Text numberOfLines={5} className="font-heavy text-[15px] leading-[18px] text-snow text-center">{game.n}</Text>
     </View>
   );
 }
 
 export const GameCard = memo(function GameCard({game, width = CARD_W, height = CARD_H, focusKey, autoFocus,
-  onFocus, onPress, installed, dormant, nextFocusUp}) {
+  onFocus, onPress, installed, dormant, nextFocusUp, rank, open}) {
   const [focused, setFocused] = useState(false);
   const [broken, setBroken] = useState(null);   // the picture that failed for good
   const [retry, setRetry] = useState(0);
@@ -48,7 +49,8 @@ export const GameCard = memo(function GameCard({game, width = CARD_W, height = C
   // A square or wide picture floats at the box's width; `gap` is the room above and below it.
   const aspect = cover?.square ? 1 : cover?.aspect || 0;
   const float = aspect >= 1;
-  const gap = float ? (height - width / aspect) / 2 : 0;
+  const spare = float ? height - width / aspect : 0;
+  const gap = float && focused ? BAND_H : spare / 2;   // in focus it moves up under the band, so the name has room
   const failed = useCallback(event => {
     // A full image table is no fault of the picture: try again once others have gone.
     if (String(event?.nativeEvent?.error).includes('registry is full')) setTimeout(() => setRetry(n => n + 1), 800);
@@ -58,9 +60,9 @@ export const GameCard = memo(function GameCard({game, width = CARD_W, height = C
   const favourite = useSyncExternalStore(subscribe, () => isFavourite(game.k));
   const box = {position: 'absolute', left: 0, top: 0, width: px(width), height: px(height)};
   return (
-    <motion.View focusKey={focusKey} autoFocus={autoFocus} onPress={onPress} nextFocusUp={nextFocusUp}
+    <motion.View focusKey={focusKey} autoFocus={autoFocus} onPress={onPress || (open ? () => open(game) : undefined)} nextFocusUp={nextFocusUp}
       onFocus={() => { setFocused(true); onFocus?.(game); }} onBlur={() => setFocused(false)}
-      whileFocus={{y: -8}} transition={transitions.focus}
+      whileFocus={{y: -6}} transition={transitions.focus}
       className={float ? 'rounded-xl overflow-hidden' : 'rounded-xl bg-gradient-to-br from-lifted to-panel overflow-hidden'}
       style={{width: px(width), height: px(height)}}>
       {float && focused ? (
@@ -70,11 +72,11 @@ export const GameCard = memo(function GameCard({game, width = CARD_W, height = C
         : dormant ? null
           : float ? (
             <Image key={retry} source={{uri: cover.uri}} resizeMode="cover" onError={failed}
-              style={{position: 'absolute', left: 0, top: px(gap), width: px(width), height: px(height - 2 * gap),
+              style={{position: 'absolute', left: 0, top: px(gap), width: px(width), height: px(height - spare),
                 borderRadius: px(RADIUS)}} />
           ) : (
             <Image key={retry} source={{uri: cover.uri}} resizeMode="cover" onError={failed}
-              style={{...box, backgroundColor: '#18213c', borderRadius: px(RADIUS)}} />
+              style={{...box, backgroundColor: COLOR.raised, borderRadius: px(RADIUS)}} />
           )}
       {installed ? (
         <View className="absolute right-[7px]" style={{top: px(float ? gap + 7 : focused ? BAND_H + 7 : 7)}}>
@@ -86,6 +88,14 @@ export const GameCard = memo(function GameCard({game, width = CARD_W, height = C
           <GlassIcon icon="star" color={COLOR.gold} size="sm" />
         </View>
       ) : null}
+      {!focused && hasMods(game) ? (
+        <View className="absolute left-[7px] rounded-full bg-ink/55" style={{bottom: px(float ? gap + 7 : 7)}}><GlassIcon icon="addon" size="sm" /></View>
+      ) : null}
+      {rank ? (
+        <View className="absolute left-0 items-center justify-center rounded-lg" style={{top: px(float ? gap : focused ? BAND_H : 0), width: px(rank > 9 ? 40 : 32), height: px(32), backgroundColor: type.color}}>
+          <Text className="font-heavy text-[19px]" style={{color: ink}}>{String(rank)}</Text>
+        </View>
+      ) : null}
       {eacOnCard(game) ? (
         <View className="absolute left-[7px]" style={{top: px(float ? gap + 7 : focused ? BAND_H + 7 : 7)}}>
           <EacMark />
@@ -94,12 +104,12 @@ export const GameCard = memo(function GameCard({game, width = CARD_W, height = C
       {focused ? (
         <>
           {cover && float ? (
-            <View className="absolute left-0 right-0 bottom-0 px-[9px] justify-center" style={{height: px(gap)}}>
-              <Text numberOfLines={2} className="font-semi text-[12px] leading-[15px] text-snow">{game.n}</Text>
+            <View className="absolute left-0 right-0 bottom-0 px-[9px] justify-center" style={{height: px(spare - gap)}}>
+              <Text numberOfLines={2} className="font-semi text-[12px] leading-[14px] text-snow">{game.n}</Text>
             </View>
           ) : cover ? (
             <View className="absolute left-0 right-0 bottom-0 h-[76px] px-[9px] pb-[9px] justify-end rounded-xl bg-gradient-to-t from-ink via-ink/80 to-transparent">
-              <Text numberOfLines={2} className="font-semi text-[13px] leading-[16px] text-snow">{game.n}</Text>
+              <Text numberOfLines={2} className="font-semi text-[12px] leading-[15px] text-snow">{game.n}</Text>
             </View>
           ) : null}
           <View className="absolute left-0 right-0 top-0 flex-row items-center px-[8px] gap-[6px]"
@@ -125,10 +135,10 @@ export const MoreCard = memo(function MoreCard({count, noun = 'games', color, fo
   const [focused, setFocused] = useState(false);
   return (
     <motion.View focusKey={focusKey} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      whileFocus={{y: -8}} transition={transitions.focus}
+      whileFocus={{y: -6}} transition={transitions.focus}
       className="rounded-xl items-center justify-center gap-[10px] border-2"
-      style={{width: px(width), height: px(height), borderColor: focused ? color : '#2c3a60', backgroundColor: `${color}1a`}}>
-      <View className="w-[48px] h-[48px] rounded-full items-center justify-center" style={{backgroundColor: color}}>
+      style={{width: px(width), height: px(height), borderColor: focused ? color : 'transparent', backgroundColor: `${color}${focused ? '33' : '1f'}`}}>
+      <View className="w-[42px] h-[42px] rounded-xl items-center justify-center" style={{backgroundColor: color}}>
         <Icon name="chevron" size={24} color={inkOn(color)} />
       </View>
       <Text className="font-heavy text-[15px] text-snow">See all</Text>

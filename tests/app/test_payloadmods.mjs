@@ -130,6 +130,7 @@ writeFileSync(join(stubs, 'fixes-real.mjs'), readFileSync(join(app, 'data/fixes.
   .replace("'./state.js'", `'${url('state.mjs')}'`));
 writeFileSync(join(stubs, 'catalog.mjs'), readFileSync(join(app, 'catalog/index.js'), 'utf8')
   .replace("import data from './catalog.json';", `import data from '${appUrl('catalog/catalog.json')}' with {type: 'json'};`)
+  .replace("'./order.js'", `'${appUrl('catalog/order.js')}'`)
   .replace("'../theme.js'", `'${url('theme.mjs')}'`)
   .replace("'../data/works.js'", `'${url('works.mjs')}'`)
   .replace("'../data/state.js'", `'${url('state.mjs')}'`));

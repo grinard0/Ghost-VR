@@ -10,6 +10,7 @@ import btnTriangle from './assets/btn-triangle.png';
 import btnSquare from './assets/btn-square.png';
 import {BUTTON} from './art.js';
 import {BETA} from './src/version.js';
+import {px} from './src/ui/look.js';
 
 export const rise = {
   hidden: {opacity: 0, y: 12},
@@ -21,53 +22,59 @@ export const rise = {
 export function BetaTag() {
   if (!BETA) return null;
   return (
-    <View className="h-[22px] px-[9px] rounded-full bg-white/10 border border-white/25 justify-center">
+    <View className="h-[22px] px-[9px] rounded-md bg-white/10 justify-center">
       <Text className="font-heavy text-[11px] text-snow tracking-[2px]">BETA</Text>
     </View>
   );
 }
 
-const shoulder = 'h-[22px] px-[5px] rounded-md border-2 border-soft justify-center';
+const shoulder = 'h-[20px] px-[5px] rounded-md bg-white/20 justify-center';
+const one = text => <View className={shoulder}><Text className="font-semi text-[11px] text-soft">{text}</Text></View>;
 const pair = (a, b) => (
-  <View className="flex-row gap-1">
-    <View className={shoulder}><Text className="font-semi text-[11px] text-soft">{a}</Text></View>
-    <View className={shoulder}><Text className="font-semi text-[11px] text-soft">{b}</Text></View>
-  </View>
+  <View className="flex-row gap-1">{one(a)}{one(b)}</View>
 );
+const face = source => <Image source={source} style={{width: Math.min(BUTTON, px(21)), height: Math.min(BUTTON, px(21))}} />;
+// made when drawn: the interface's size can change
 const GLYPHS = {
-  cross: <Image source={btnCross} style={{width: BUTTON, height: BUTTON}} />,
-  circle: <Image source={btnCircle} style={{width: BUTTON, height: BUTTON}} />,
-  triangle: <Image source={btnTriangle} style={{width: BUTTON, height: BUTTON}} />,
-  square: <Image source={btnSquare} style={{width: BUTTON, height: BUTTON}} />,
-  shoulders: pair('L1', 'R1'),
-  r2: <View className={shoulder}><Text className="font-semi text-[11px] text-soft">R2</Text></View>,
-  options: <View className={shoulder}><Text className="font-semi text-[11px] text-soft">OPTIONS</Text></View>,
-  r3: <View className={shoulder}><Text className="font-semi text-[11px] text-soft">R3</Text></View>,
+  cross: () => face(btnCross), circle: () => face(btnCircle), triangle: () => face(btnTriangle), square: () => face(btnSquare),
+  shoulders: () => pair('L1', 'R1'), triggers: () => pair('L2', 'R2'), l2: () => one('L2'), r2: () => one('R2'),
+  options: () => one('OPTIONS'), r3: () => one('R3'),
 };
 
 // A button's glyph small enough to sit on a key of an on-screen keyboard, so the key says which button does
 // the same (Discord suggestion 12-12: Triangle on the delete key instead of in the hints).
 const KEY_GLYPH = 26;   // render px, as BUTTON
-const keyPill = 'h-[18px] px-[4px] rounded-[5px] border-[1.5px] border-soft justify-center';
+const keyPill = 'h-[20px] px-[6px] rounded-md bg-white/15 justify-center';
 const KEY_GLYPHS = {
   triangle: btnTriangle, square: btnSquare, cross: btnCross, circle: btnCircle,
 };
-export function KeyGlyph({name}) {
-  if (KEY_GLYPHS[name]) return <Image source={KEY_GLYPHS[name]} style={{width: KEY_GLYPH, height: KEY_GLYPH}} />;
-  return <View className={keyPill}><Text className="font-semi text-[10px] text-soft">{name.toUpperCase()}</Text></View>;
+/** `color`: its own, on a pale key. */
+export function KeyGlyph({name, color}) {
+  if (KEY_GLYPHS[name]) return <Image source={KEY_GLYPHS[name]} style={color ? {width: KEY_GLYPH, height: KEY_GLYPH, tintColor: color} : {width: KEY_GLYPH, height: KEY_GLYPH}} />;
+  return <View className={keyPill} style={color ? {backgroundColor: `${color}24`} : undefined}><Text className="font-semi text-[11px] text-soft" style={color ? {color} : undefined}>{name.toUpperCase()}</Text></View>;
 }
 
-/** items: [glyph, label] pairs, glyph one of cross, circle, triangle, square, shoulders, r2, options, r3. */
+/** items: [glyph, label] pairs, glyph one of cross, circle, triangle, square, shoulders, triggers, l2, r2, options, r3. */
 export function Hints({items}) {
   return (
-    <View className="flex-row items-center gap-7">
+    <View className="flex-row items-center gap-[18px]">
       {items.map(([name, label]) => (
         <View key={name} className="flex-row items-center gap-2">
-          {GLYPHS[name]}
-          <Text className="font-inter text-[14px] text-soft">{label}</Text>
+          {GLYPHS[name]()}
+          <Text className="font-mid text-[14px] text-soft">{label}</Text>
         </View>
       ))}
     </View>
+  );
+}
+
+/** What the buttons do on this screen right now, in the bottom right corner over a soft fade. */
+export function HintBar({items}) {
+  return (
+    <>
+      <View pointerEvents="none" className="absolute left-0 right-0 bottom-0 h-[84px] bg-gradient-to-t from-ink via-ink/75 to-transparent" />
+      <View pointerEvents="none" className="absolute right-[48px] bottom-[14px]"><Hints items={items} /></View>
+    </>
   );
 }
 

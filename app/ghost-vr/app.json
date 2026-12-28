@@ -3,11 +3,12 @@
   "titleId": "PPSA99480",
   "contentId": "UP9000-PPSA99480_00-GHOSTVR000000000",
   "name": "Ghost VR",
-  "version": "01.417.000",
+  "version": "01.500.000",
   "render": {
     "width": 1920,
     "height": 1080
   },
+  "refreshRate": 120,
   "surface": {
     "width": 1920,
     "height": 1080
@@ -24,7 +25,8 @@
   ],
   "networking": true,
   "resources": [
-    "data/kit"
+    "data/kit",
+    "data/music"
   ],
   "filesystemAccess": "console"
 }

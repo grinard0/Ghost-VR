@@ -1,42 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 theghostonline
-// Home: the focused game up top (its art, its VR type, whether it works, what it needs), then the
-// shelves: what's on this console, favourites, what the community tested, then one shelf per VR type (VR mods
-// share UEVR's). A shelf shows its best games and ends with a box that opens the whole list. No Played recently
-// shelf (Discord suggestion 12-12: Favourites is where a game you go back to lives).
-import {memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+// Home: the focused game or mod up top (its art, its VR type, whether it works, what it needs), a bar of buttons, then
+// rows that mix games and mods (data/homerows.js), which Customize Home puts in order and hides. Up and Down go to the
+// nearest box on screen. A row ends with a box that opens its whole list.
+import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {View, Text, FocusScope, ScrollView, VirtualList} from '@ps5-react/core';
-import {CONTENT_X, SectionTitle, px} from '../ui/kit.jsx';
+import {COLOR, CONTENT_X, Icon, SectionTitle, px, unit} from '../ui/kit.jsx';
 import {Badges} from '../ui/badges.jsx';
 import {GameCard, MoreCard} from '../ui/card.jsx';
+import {LAND_H, LAND_W, MakerCard, ModCard} from '../ui/modcard.jsx';
+import {QuickBar} from '../ui/quickbar.jsx';
 import {lightFor} from '../ui/backdrop.jsx';
-import {openList, useNav} from '../ui/nav.jsx';
+import {useNav} from '../ui/nav.jsx';
 import {focusKey} from '../ui/focus.jsx';
-import {Hints} from '../../ui.jsx';
-import {gameByKey, gamesOfList, worksList} from '../catalog/index.js';
-import {CONTROLLERS, LIST_ORDER, TYPES, WHY} from '../theme.js';
-import {installedGames, isInstalled, subscribeInstalled} from '../data/console.js';
-import {getState, subscribe, toggleFavourite} from '../data/state.js';
-import {subscribeWorks} from '../data/works.js';
-import {showToast} from '../app/events.js';
+import {createStore, useStore} from '../ui/store.js';
+import {paleOf, view} from '../ui/look.js';
+import {HintBar} from '../../ui.jsx';
+import {GENRES} from '../catalog/filter.js';
+import {subscribeCharts} from '../data/charts.js';
+import {iconHere, modsFor, titleOf, creditOf} from '../data/community.js';
+import {homeRows} from '../data/homerows.js';
+import {isInstalled, subscribeInstalled} from '../data/console.js';
+import {subscribeFeed} from '../data/modfeed.js';
+import {subscribe} from '../data/state.js';
+import {subscribeWorks, worksCount} from '../data/works.js';
+import {CONTROLLERS, WHY} from '../theme.js';
+import {surprise} from './surprise.jsx';
+import {openCatalog} from './catalog.jsx';
 
-const SPOT_Y = 98, SPOT_H = 270;
-const ROWS_Y = SPOT_Y + SPOT_H + 26;
-const LIFT = 10;
-const W = 132, H = 198, GAP = 16;
-const ROW_H = 34 + 6 + H + 2 * LIFT + 18;
-const SHELF_MAX = 24;
-const SETTLE_MS = 140;
-
-function createStore(initial) {
-  let value = initial;
-  const listeners = new Set();
-  return {
-    get: () => value,
-    set(next) { value = next; for (const listener of listeners) listener(); },
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-  };
-}
+const SPOT_Y = 86, BAR_Y = 288, ROWS_Y = 340;
+const LIFT = 8, GAP = 14, W = 117, H = 176;
+const TITLE_H = 28;
+const ROW_H = TITLE_H + H + 2 * LIFT + 14;
+const SETTLE_MS = 120;
 
 export function storeOf(game) {
   if (game.t === 'psvr') return 'PS4';
@@ -48,8 +44,10 @@ export function storeOf(game) {
 export function factsOf(game) {
   const facts = [];
   if (game.y) facts.push(String(game.y));
+  if (game.g) facts.push(game.g.slice(0, 2).split('').map(letter => GENRES[letter]?.label).filter(Boolean).join(', '));
   const pads = (game.c || []).map(c => CONTROLLERS[c]).filter(Boolean);
   if (pads.length) facts.push(pads.slice(0, 2).join(', '));
+  if (game.f?.includes('free')) facts.push('Free');
   if (game.f?.includes('o')) facts.push('VR optional');
   if (game.f?.includes('v2')) facts.push('Also on PS VR2');
   if (game.f?.includes('h')) facts.push('Hand tracking');
@@ -57,130 +55,199 @@ export function factsOf(game) {
   return facts.join('  ·  ');
 }
 
-// --- spotlight ----------------------------------------------------------------------------------
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
+// --- the top ------------------------------------------------------------------------------------
+
+/** What's in focus: {game} or {mod}. */
 const Spotlight = memo(function Spotlight({store}) {
-  const game = useSyncExternalStore(store.subscribe, store.get);
-  if (!game) return null;
-  const facts = factsOf(game);
-  const here = isInstalled(game);
+  const at = useStore(store);
+  if (!at) return null;
+  const {game, mod} = at;
+  const title = mod ? titleOf(mod) : game.n;
+  const mods = mod ? 0 : modsFor(game).length, works = mod ? 0 : worksCount(game.k);
+  const more = mod ? mod.summary : game.w ? WHY[game.w]
+    : [works ? count(works, 'player says it works', 'players say it works') : '', mods ? count(mods, 'mod', 'mods') : ''].filter(Boolean).join('  ·  ');
   return (
-    <>
-      <View className="absolute w-[620px] gap-[12px]" style={{left: px(CONTENT_X), top: px(SPOT_Y + 22)}}>
-        <Badges game={game} here={here} />
-        <Text numberOfLines={2} className="font-heavy text-[46px] leading-[52px] text-snow tracking-[-0.5px]">{game.n}</Text>
-        {facts ? <Text numberOfLines={1} className="font-mid text-[16px] text-soft">{facts}</Text> : null}
-        {game.w ? <Text numberOfLines={1} className="font-mid text-[15px] text-warn">{WHY[game.w]}</Text> : null}
-      </View>
-    </>
-  );
-});
-
-// --- shelves ------------------------------------------------------------------------------------
-
-function Rail({children}) {
-  return (
-    <ScrollView horizontal revealAlign="start" revealMargin={LIFT} className="flex-row"
-      style={{marginLeft: px(CONTENT_X - LIFT), height: px(H + 2 * LIFT), paddingLeft: px(LIFT), paddingTop: px(LIFT),
-        paddingRight: px(1280 - CONTENT_X - W), gap: px(GAP)}}>
-      {children}
-    </ScrollView>
-  );
-}
-
-const Shelf = memo(function Shelf({row, rowIndex, first, dormant, onFocusGame, onOpen, onMore}) {
-  return (
-    <View scrollAnchor className="w-screen gap-[6px]" style={{height: px(ROW_H)}}>
-      <View style={{marginLeft: px(CONTENT_X)}}>
-        <SectionTitle title={row.title} count={row.total} color={row.color} />
-      </View>
-      <Rail>
-        {row.games.map((game, index) => (
-          <GameCard key={game.k} game={game} width={W} height={H} focusKey={`shelf-${rowIndex}-${index}`}
-            autoFocus={first && index === 0} installed={row.key !== 'console' && isInstalled(game)} dormant={dormant}
-            onFocus={onFocusGame} onPress={() => onOpen(game)} />
-        ))}
-        {row.more ? <MoreCard count={row.total} color={row.color} width={W} height={H}
-          focusKey={`shelf-${rowIndex}-more`} onPress={() => onMore(row.more)} /> : null}
-      </Rail>
+    <View className="absolute w-[760px] gap-[8px]" style={{left: px(CONTENT_X), top: px(SPOT_Y)}}>
+      <Badges game={game} here={isInstalled(game)} />
+      <Text numberOfLines={2} className={title.length > 40 ? 'font-heavy text-[32px] leading-[37px] text-snow tracking-[-0.5px]'
+        : 'font-heavy text-[42px] leading-[48px] text-snow tracking-[-0.5px]'}>{title}</Text>
+      <Text numberOfLines={1} className="font-mid text-[15px] text-soft">{mod ? `${creditOf(mod)}  ·  ${game.n}` : factsOf(game) || storeOf(game)}</Text>
+      {more ? <Text numberOfLines={1} className={!mod && game.w ? 'font-mid text-[15px] text-warn' : 'font-mid text-[15px] text-muted'}>{more}</Text> : null}
     </View>
   );
 });
 
-function buildRows() {
-  const rows = [];
-  const add = (key, title, games, extra = {}) => {
-    if (games.length) rows.push({key, title, games: games.slice(0, SHELF_MAX), total: games.length, ...extra});
-  };
-  const {favourites} = getState();
-  // Past SHELF_MAX a row ends with a card to the Library's list of the same name (minjushka, Discord
-  // 11-07: 28 games on the console, 24 on Home and no way to the rest from there).
-  const more = (key, games) => (games.length > SHELF_MAX ? key : null);
-  const installed = installedGames(), favs = favourites.map(gameByKey).filter(Boolean), works = worksList();
-  add('console', 'On this console', installed, {color: '#4cc38a', more: more('console', installed)});
-  add('favourites', 'Favourites', favs, {color: '#f5b82e', more: more('favourites', favs)});
-  add('works', 'Community tested', works, {color: '#4cc38a', more: more('works', works)});
-  for (const type of LIST_ORDER) {
-    const games = gamesOfList(type);
-    add(type, TYPES[type].section, games, {color: TYPES[type].color, more: games.length > SHELF_MAX ? type : null});
-  }
-  return rows;
+// --- rows ---------------------------------------------------------------------------------------
+
+const GenreTile = memo(function GenreTile({letter, width, height, focusKey: name, onPress, onFocus}) {
+  const [focused, setFocused] = useState(false);
+  const {label, icon, color} = GENRES[letter];
+  return (
+    <View focusKey={name} onPress={() => onPress(letter)} onFocus={() => { setFocused(true); onFocus?.(); }} onBlur={() => setFocused(false)}
+      className="rounded-xl overflow-hidden border-2 flex-row items-center px-[16px] gap-[10px]"
+      style={{width: px(width), height: px(height), borderColor: focused ? paleOf(color, 0.7) : 'transparent',
+        backgroundGradient: {type: 'linear', angle: 120, stops: [{color: `${color}${focused ? 'f2' : '73'}`}, {color: `${color}${focused ? '99' : '1f'}`}]}}}>
+      <View className="absolute right-[-10px] bottom-[-14px] opacity-15"><Icon name={icon} size={74} color={COLOR.white} /></View>
+      <Icon name={icon} size={24} color={COLOR.white} />
+      <Text numberOfLines={1} className="font-heavy text-[17px] text-white">{label}</Text>
+    </View>
+  );
+});
+
+/** Shows a row's boxes a few at a time, so a row that scrolls in never holds up a frame. */
+function useGradual(total, first = 5) {
+  const [shown, setShown] = useState(Math.min(first, total));
+  useEffect(() => {
+    if (shown >= total) return undefined;
+    const id = setTimeout(() => setShown(n => Math.min(total, n + 3)), 16);
+    return () => clearTimeout(id);
+  }, [shown, total]);
+  return Math.min(shown, total);
 }
+
+const Shelf = memo(function Shelf({row, first, dormant, actions}) {
+  const shown = useGradual(row.items.length, first ? 9 : 5);
+  const {onFocus, open, openMod, openMaker, more, genre} = actions;
+  const name = index => `home:${row.key}:${index}`;
+  return (
+    <View scrollAnchor className="w-screen" style={{height: px(ROW_H)}}>
+      <View style={{marginLeft: px(CONTENT_X), height: px(TITLE_H)}}>
+        <SectionTitle title={row.title} count={row.kind === 'genres' ? null : row.total} color={row.color} />
+      </View>
+      {row.kind === 'genres' ? <Genres row={row} name={name} genre={genre} onFocus={onFocus} /> : (
+        <ScrollView horizontal revealInsets={{left: CONTENT_X + W, right: CONTENT_X + W}} className="flex-row w-screen"
+          style={{height: px(H + 2 * LIFT), paddingLeft: px(CONTENT_X), paddingTop: px(LIFT), paddingRight: px(CONTENT_X), gap: px(GAP)}}>
+          {row.items.slice(0, shown).map((item, index) => (row.kind === 'mods'
+            ? <ModCard key={item.id} mod={item} on={iconHere(item)} focusKey={name(index)} dormant={dormant} onFocus={onFocus} open={openMod} />
+            : row.kind === 'makers' ? <MakerCard key={item.slug} maker={item} focusKey={name(index)} dormant={dormant} onFocus={onFocus} open={openMaker} />
+              : <GameCard key={item.k} game={item} width={W} height={H} focusKey={name(index)} autoFocus={first && index === 0}
+                rank={row.ranked ? index + 1 : 0} installed={row.key !== 'yours' && isInstalled(item)} dormant={dormant} onFocus={onFocus} open={open} />))}
+          {shown === row.items.length && row.more && row.total > row.items.length ? (
+            <MoreCard count={row.total} noun={row.kind === 'mods' ? 'mods' : row.kind === 'makers' ? 'creators' : 'games'} color={row.color}
+              width={row.kind === 'mods' ? LAND_W : W} height={row.kind === 'mods' ? LAND_H : H} focusKey={name('more')} onPress={() => more(row)} />
+          ) : null}
+        </ScrollView>
+      )}
+    </View>
+  );
+});
+
+function Genres({row, name, genre, onFocus}) {
+  const width = Math.floor((view.w - 2 * CONTENT_X - 6 * 12) / 7);
+  return (
+    <View className="flex-row flex-wrap gap-[12px]" style={{marginLeft: px(CONTENT_X), width: px(view.w - 2 * CONTENT_X + 4), paddingTop: px(LIFT)}}>
+      {row.items.map((letter, index) => <GenreTile key={letter} letter={letter} width={width} height={(H - 12) / 2} focusKey={name(index)} onPress={genre} onFocus={onFocus} />)}
+    </View>
+  );
+}
+
+/** The last row: the way to Customize Home. */
+const Customize = memo(function Customize({onPress}) {
+  return (
+    <View scrollAnchor className="w-screen" style={{height: px(ROW_H), paddingLeft: px(CONTENT_X), paddingTop: px(20)}}>
+      <View focusKey="home:customize" onPress={onPress}
+        className="self-start flex-row items-center h-[48px] px-[20px] gap-[10px] rounded-xl bg-raised/65 border-2 border-transparent focused:border-pane/70 focused:bg-lifted/90">
+        <Icon name="sliders" size={18} color={COLOR.soft} />
+        <Text className="font-semi text-[15px] text-snow">Customize Home</Text>
+      </View>
+    </View>
+  );
+});
+const LAST = {key: 'customize'};
 
 // --- screen -------------------------------------------------------------------------------------
 
-export function HomeScreen({hide, covered}) {
+export const HomeScreen = memo(function HomeScreen({hide, covered}) {
   const nav = useNav();
   const spot = useRef(createStore(null)).current;
   const timer = useRef(null);
   const focused = useRef(null);
   const [version, setVersion] = useState(0);
-  useEffect(() => subscribeInstalled(() => setVersion(v => v + 1)), []);
-  useEffect(() => subscribeWorks(() => setVersion(v => v + 1)), []);
-  useEffect(() => subscribe(() => setVersion(v => v + 1)), []);
-  const rows = useMemo(buildRows, [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const again = () => setVersion(v => v + 1);
+    const stops = [subscribeInstalled, subscribeWorks, subscribe, subscribeCharts, subscribeFeed].map(on => on(again));
+    return () => stops.forEach(stop => stop());
+  }, []);
+  const rows = useMemo(() => [...homeRows(), LAST], [version]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const onFocusGame = useCallback(game => {
-    focused.current = game;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => { spot.set(game); lightFor(game, {bright: true}); }, spot.get() ? SETTLE_MS : 0);
+  const light = useCallback(() => {
+    const at = spot.get();
+    if (at) lightFor(at.game, {banner: at.mod?.banner || '', bright: true});
   }, [spot]);
+  // What has focus: a game (it has a key), a mod, or nothing of either
+  const onFocus = useCallback(item => {
+    const at = !item ? null : item.k ? {game: item} : {game: item.game, mod: item};
+    focused.current = at;
+    clearTimeout(timer.current);
+    if (!at) return;
+    timer.current = setTimeout(() => { spot.set(at); light(); }, spot.get() ? SETTLE_MS : 0);
+  }, [spot, light]);
+  // Until something has had focus, the first game stands there: focus can start on a button.
+  useEffect(() => {
+    const first = rows.find(row => row.kind === 'games')?.items[0];
+    if (!spot.get() && first) spot.set({game: first});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Coming back from a tab or a page that lit the lens its own way: the game that had focus lights it again.
-  useEffect(() => { if (!covered && spot.get()) lightFor(spot.get(), {bright: true}); }, [covered, spot]);
-  const open = useCallback(game => nav.push('game', {key: game.k}), [nav]);
-  const more = useCallback(type => openList(nav, type), [nav]);   // the row's whole list in the Library
+  useEffect(() => { if (!hide) light(); }, [hide, light]);
+
+  const actions = useMemo(() => ({
+    onFocus,
+    open: game => nav.push('game', {key: game.k, from: rowKeys(game)}),
+    openMod: mod => nav.push('mod', {id: mod.id, from: rowKeys(mod)}),
+    openMaker: maker => nav.push('maker', {slug: maker.slug, from: rowKeys(maker)}),
+    genre: letter => nav.push('list', {title: GENRES[letter].label, icon: GENRES[letter].icon, color: GENRES[letter].color, filters: {genre: [letter]}}),
+    more: row => {
+      const {tab, ...list} = row.more;
+      if (tab) nav.enterTab(tab);
+      else if (list.section === 'mods') openCatalog(nav, list);
+      else nav.push('list', {title: row.title, color: row.color, ...list});
+    },
+  }), [nav, onFocus]);
+  const quick = useMemo(() => [
+    {key: 'search', label: 'Search', icon: 'search', color: '#8fb0ff', onPress: () => nav.search()},
+    {key: 'surprise', label: 'Surprise me', icon: 'shuffle', color: '#ff8a5c', onPress: () => surprise(nav)},
+    {key: 'new', label: 'What’s new', icon: 'bell', color: '#ffcb45', onPress: () => nav.push('news')},
+    {key: 'mods', label: 'Mods', icon: 'addon', color: '#c6e03a', onPress: () => openCatalog(nav, {section: 'mods'})},
+    {key: 'free', label: 'Free games', icon: 'gift', color: '#4cc38a', onPress: () => openCatalog(nav, {section: 'free'})},
+    {key: 'add', label: 'Add a game', icon: 'plus', color: '#18c6d0', onPress: () => nav.push('add', {mode: 'custom'})},
+    {key: 'stream', label: 'Streaming', icon: 'cast', color: '#a77bff', onPress: () => nav.push('stream')},
+    {key: 'check', label: 'Check this PS5', icon: 'shield', color: '#2bd46b', onPress: () => nav.push('check')},
+  ], [nav]);
 
   const onAction = useCallback(action => {
-    const game = focused.current;
-    if (action === 'square' && game) {
-      const on = toggleFavourite(game.k);
-      showToast(on ? `${game.n} is in Favourites` : `${game.n} left Favourites`);
-      return true;
-    }
-    if (action === 'options' && game) { open(game); return true; }
-    return false;
-  }, [open]);
-
-  const renderRow = useCallback(({item, index}) => (
-    <Shelf row={item} rowIndex={index} first={index === 0} dormant={hide} onFocusGame={onFocusGame} onOpen={open} onMore={more} />
-  ), [onFocusGame, open, more, hide]);
+    if (action !== 'square' || !focused.current) return false;
+    const {game, mod} = focused.current;
+    nav.push('options', mod ? {mod: mod.id} : {key: game.k});
+    return true;
+  }, [nav]);
+  const customize = useCallback(() => nav.push('customize'), [nav]);
+  const renderRow = useCallback(({item, index}) => (item === LAST ? <Customize onPress={customize} />
+    : <Shelf row={item} first={index === 0} dormant={hide} actions={actions} />), [actions, hide, customize]);
 
   return (
     <FocusScope autoFocus restoreFocus focusKey="screen-home" inert={covered} onAction={onAction}
       onBack={() => { focusKey('tab:home'); return true; }}>
-      <View className={hide ? 'hidden' : 'absolute inset-0'}>
+      <View className="absolute inset-0">
         <Spotlight store={spot} />
-        <ScrollView revealAlign="start" revealMargin={0} className="absolute left-0 w-screen" style={{top: px(ROWS_Y), bottom: 0}}>
-          <VirtualList data={rows} keyExtractor={row => row.key} renderItem={renderRow} itemHeight={ROW_H} rowGap={0} />
-          <View style={{height: px(720 - ROWS_Y - ROW_H)}} />
-        </ScrollView>
-        <View className="absolute left-0 bottom-0 w-screen h-[72px] bg-gradient-to-t from-ink/90 to-transparent" />
-        <View className="absolute right-[56px] bottom-[18px]">
-          <Hints items={[['square', 'Favourite'], ['shoulders', 'Tabs']]} />
-        </View>
+        <QuickBar items={quick} top={BAR_Y} />
+        <FocusScope autoFocus focusKey="home-rows">
+          <ScrollView revealAlign="start" revealMargin={0} className="absolute left-0 w-screen" style={{top: px(ROWS_Y), bottom: 0}}>
+            <VirtualList data={rows} keyExtractor={row => row.key} renderItem={renderRow} itemHeight={unit(ROW_H)} rowGap={0} overscan={1} />
+            <View style={{height: px(Math.max(0, view.h - ROWS_Y - 2 * ROW_H))}} />
+          </ScrollView>
+        </FocusScope>
+        <HintBar items={[['square', 'Options'], ['r3', 'Surprise me'], ['options', 'Downloads']]} />
       </View>
     </FocusScope>
   );
-}
+});
 
+/** The games of the row a game was opened from, for L1 and R1 on its page. */
+function rowKeys(item) {
+  const key = focusKey.at()?.split(':');
+  const row = key?.[0] === 'home' ? homeRows().find(one => one.key === key[1]) : null;
+  return row?.items.includes(item) ? row.items.map(one => one.k || one.id || one.slug) : null;
+}

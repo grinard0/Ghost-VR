@@ -9,7 +9,7 @@ import {Button, COLOR, Icon, Spinner, px} from './kit.jsx';
 import {QrCode} from './qr.jsx';
 import {useNav} from './nav.jsx';
 import {FocusLight} from '../../ui.jsx';
-import {cachedHero, wideOf} from '../art.js';
+import {cachedHero, coverOf, wideOf} from '../art.js';
 import {typeOf} from '../theme.js';
 import {canSignIn, nexusState, signInNexus, signInWithKey, stopNexusSignIn, subscribeNexus, takeKeyFile} from '../data/nexus.js';
 import {nexusGame, nexusModsIn} from '../data/nexusmods.js';
@@ -156,9 +156,9 @@ export const GameNexus = memo(function GameNexus({game}) {
   const inside = here ? nexusModsIn(game) : [];
   return (
     <View className="gap-[10px]">
-      <Text className="font-heavy text-[13px] text-muted tracking-[1.5px]">NEXUS MODS</Text>
+      <Text className="font-mid text-[14px] text-muted">Nexus Mods</Text>
       <View focusKey="game-nexus" onPress={() => nav.push('nexus', {key: game.k})}
-        className="flex-row items-center h-[62px] w-[620px] px-[18px] gap-[14px] rounded-2xl bg-panel/85 border-2 border-line focused:border-snow focused:bg-raised">
+        className="flex-row items-center h-[62px] w-[620px] px-[18px] gap-[14px] rounded-2xl bg-raised/65 border-2 border-transparent focused:border-pane/70 focused:bg-lifted/90">
         <Icon name="addon" size={24} color={inside.length ? NEXUS_COLOR : COLOR.soft} />
         <Text numberOfLines={1} className="font-semi text-[17px] text-snow">{rule.vr ? 'VR mods on Nexus Mods' : 'Mods on Nexus Mods'}</Text>
         <Text numberOfLines={1} className="flex-1 font-mid text-[15px] text-muted">{inside.length ? `${plural(inside.length, 'mod')} in it` : here ? 'Weapons, maps, fixes and more' : 'Add the game to use them'}</Text>
@@ -174,19 +174,21 @@ export const NexusGameCard = memo(function NexusGameCard({game, count, label, wi
   const [broken, setBroken] = useState(0);
   const type = typeOf(game);
   const uri = [wideOf(game), cachedHero(game)?.hero].filter(Boolean)[broken];
+  const cover = uri || dormant ? null : coverOf(game)?.uri;   // no wide picture: its cover, whole, over its colour
   return (
     <motion.View focusKey={focusKey} autoFocus={autoFocus} onPress={onPress} onFocus={() => { setFocused(true); onFocus?.(game); }} onBlur={() => setFocused(false)}
-      whileFocus={{y: -8}} transition={transitions.focus} className="rounded-xl bg-raised overflow-hidden" style={{width: px(width), height: px(height)}}>
+      whileFocus={{y: -5}} transition={transitions.focus} className="rounded-xl bg-raised overflow-hidden" style={{width: px(width), height: px(height)}}>
       {uri ? dormant ? null : (
         <Image key={broken} source={{uri}} resizeMode="cover" onError={() => setBroken(n => n + 1)}
-          style={{position: 'absolute', left: 0, top: 0, width: px(width), height: px(height), backgroundColor: '#1f1c36', borderRadius: px(12)}} />
+          style={{position: 'absolute', left: 0, top: 0, width: px(width), height: px(height), backgroundColor: COLOR.raised, borderRadius: px(12)}} />
       ) : (
         <View className="absolute inset-0 items-center justify-center px-[16px]"
-          style={{backgroundGradient: {type: 'linear', angle: 160, stops: [{color: `${type.color}66`}, {color: '#16142aff'}]}}}>
-          <Text numberOfLines={2} className="font-heavy text-[17px] leading-[21px] text-snow text-center">{fit(game.n, 120)}</Text>
+          style={{backgroundGradient: {type: 'linear', angle: 160, stops: [{color: `${type.color}66`}, {color: COLOR.panel}]}}}>
+          {cover ? <Image source={{uri: cover}} resizeMode="contain" style={{width: px(width), height: px(height)}} />
+            : <Text numberOfLines={2} className="font-heavy text-[17px] leading-[21px] text-snow text-center">{fit(game.n, 120)}</Text>}
         </View>
       )}
-      {count ? <View className="absolute right-[8px] top-[8px] h-[26px] px-[10px] justify-center rounded-full bg-ink/70"><Text className="font-heavy text-[12px]" style={{color: NEXUS_COLOR}}>{String(count)}</Text></View> : null}
+      {count ? <View className="absolute right-[8px] top-[8px] h-[26px] px-[10px] justify-center rounded-lg bg-ink/70"><Text className="font-heavy text-[12px]" style={{color: NEXUS_COLOR}}>{String(count)}</Text></View> : null}
       {focused ? (
         <>
           <View className="absolute left-0 right-0 bottom-0 h-[72px] px-[12px] pb-[10px] justify-end bg-gradient-to-t from-ink via-ink/80 to-transparent">

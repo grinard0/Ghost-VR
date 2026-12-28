@@ -248,6 +248,42 @@ try {
   run = await load('1.4.10');
   await run.updateInBackground();
   expect('swap fails, next start: tried again and in', text(`${usb}/eboot.bin`) === 'eboot 1.4.11' && toasts.length === 2 && /is installed/.test(toasts[1]));
+
+  // One of the files can't go back either: the others still do, and the log names it.
+  installApp(usb);
+  linkTo(usb);
+  let stopped = false;
+  FileSystem.rename = (from, to) => {
+    if (to === `${usb}/sce_sys` && from.includes('/app/')) { stopped = true; fail('rename', `${from} -> ${to}`, 'EPERM'); }
+    if (stopped && to === `${usb}/assets`) fail('rename', `${from} -> ${to}`, 'EPERM');
+    rename(from, to);
+  };
+  run = await load('1.4.10');
+  await run.updateInBackground();
+  FileSystem.rename = rename;
+  expect('one file stuck on the way back: the rest is back, the log names it', text(`${usb}/eboot.bin`) === 'eboot 1.4.10' && text(`${usb}/sce_sys/param.json`) === '{"contentVersion": "1.4.10"}'
+    && notes.some(line => /assets didn't go back/.test(line)));
+
+  // The zip holds the app in a folder, and that in another.
+  installApp(usb);
+  linkTo(usb);
+  const extract = Archives.extract;
+  Archives.extract = job => ({done: (async () => {
+    await extract(job).done;
+    const flat = `${job.destination}-flat`;
+    FileSystem.rename(job.destination, flat);
+    FileSystem.mkdir(`${job.destination}/Ghost-VR`, {recursive: true});
+    FileSystem.rename(flat, `${job.destination}/Ghost-VR/PPSA99480`);
+    FileSystem.rename(`${job.destination}/Ghost-VR/PPSA99480/.ps5-react-receipt`, `${job.destination}/.ps5-react-receipt`);
+  })()});
+  run = await load('1.4.10');
+  await run.updateInBackground();
+  Archives.extract = extract;
+  expect('the app in folders of the zip: found and in, every file open to all', text(`${usb}/eboot.bin`) === 'eboot 1.4.11' && text(`${usb}/assets/new.txt`) === 'new' && toasts.length === 1 && /is installed/.test(toasts[0]));
+  installApp(internal);
+  run = await load('1.4.10');
+  await run.updateInBackground();
+  expect('every file and folder of the update is open to all', ['', '/eboot.bin', '/sce_sys', '/sce_sys/param.json', '/assets', '/assets/new.txt'].slice(1).every(name => (statSync(real(internal + name)).mode & 0o777) === 0o777));
 } finally {
   if (image) {
     try { execFileSync('hdiutil', ['detach', image, '-quiet']); } catch { execFileSync('hdiutil', ['detach', image, '-force', '-quiet']); }

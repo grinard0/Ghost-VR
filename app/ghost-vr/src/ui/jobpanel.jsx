@@ -13,7 +13,7 @@ export function JobPanel({job, color}) {
   const step = job.steps[job.step];
   const whole = (job.step + job.progress) / job.steps.length;
   return (
-    <View className="flex-row items-center gap-[18px] h-[84px] px-[18px] rounded-2xl bg-gradient-to-b from-raised/90 to-panel/90 border border-white/10 w-[620px]">
+    <View className="flex-row items-center gap-[18px] h-[84px] px-[18px] rounded-2xl bg-raised/65 w-[620px]">
       <ProgressRing fraction={whole} color={color} size={60}>
         <Text className="font-heavy text-[14px] text-snow">{`${Math.round(whole * 100)}%`}</Text>
       </ProgressRing>
@@ -21,7 +21,7 @@ export function JobPanel({job, color}) {
         <Text numberOfLines={1} className="font-heavy text-[17px] text-snow">{job.state === 'queued' ? 'Waiting' : WAIT[job.wait] || STEP_LABEL[step]}</Text>
         <View className="flex-row gap-[6px]">
           {job.steps.map((s, i) => (
-            <View key={s} className="h-[22px] px-[8px] justify-center rounded-full"
+            <View key={s} className="h-[22px] px-[8px] justify-center rounded-md"
               style={{backgroundColor: i < job.step ? `${color}55` : i === job.step ? color : '#ffffff14'}}>
               <Text className="font-semi text-[11px]" style={{color: i === job.step ? inkOn(color) : '#ffffff'}}>{STEP_LABEL[s]}</Text>
             </View>

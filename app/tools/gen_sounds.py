@@ -10,20 +10,25 @@ is the quietest and far shorter than the D-pad repeat; Cross is short enough for
 slides down, a blocked move bumps and sags, a tab change flicks upward (the app pans it to the
 shoulder pressed); a finished job climbs the fifths, and a launch blooms up into all of them.
 
-  python3 app/tools/gen_sounds.py
+What opens or turns on goes up, what closes or turns off comes down, and the pairs are each other's
+mirror. The keyboard's keys are the driest of all: they are heard ten at a time. gen_music.mjs composes
+the menu music in the same tuning.
+
+  python3 app/tools/gen_sounds.py [folder]
 """
 import math
 import random
 import struct
+import sys
 import wave
 from pathlib import Path
 
 RATE = 48000
-OUT = Path(__file__).resolve().parent.parent / "ghost-vr" / "assets" / "sounds"
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "ghost-vr" / "assets" / "sounds"
 
 
 # The tuning: a stack of fifths from B4.
-B4, FS5, CS6, GS6 = 493.88, 739.99, 1108.73, 1661.22
+FS4, B4, CS5, FS5, B5, CS6, GS6 = 369.99, 493.88, 554.37, 739.99, 987.77, 1108.73, 1661.22
 
 # A struck bar's partials (ratio, level, how fast it dies against the fundamental): not harmonics,
 # which is what makes it a tine and not a bell.
@@ -145,6 +150,46 @@ def main():
     render("launch", 1.3, [sub(46, 98, 0, 0.85, 0.5), swish(160, 3400, 0.08, 0.8, 0.8, q=3.0, seed=11),
                            bloom(B4, 0.6, 0.7, 0.5, 0.03, 0.26), bloom(FS5, 0.63, 0.67, 0.42, 0.03, 0.26),
                            bloom(CS6, 0.66, 0.64, 0.34, 0.03, 0.24), bloom(GS6, 0.69, 0.6, 0.24, 0.03, 0.22)], -14, HALL)
+
+    # Moving: a row up or down is a step lower than a tile left or right; L2 and R2 jump a page.
+    render("row", 0.04, [pluck(620, 510, 0, 0.04, 1.0, 0.008, partials=TINE[:2]), tap(0, 0.35, 2000)], -25)
+    render("jump", 0.12, [swish(500, 1500, 0, 0.06, 1.0, seed=7), swish(700, 2100, 0.045, 0.06, 0.8, seed=8)], -23, SMALL)
+    # Sheets, menus and pages.
+    render("open", 0.26, [swish(380, 1900, 0, 0.13, 0.5), pluck(FS5, FS5, 0.03, 0.2, 0.6, 0.04), pluck(CS6, CS6, 0.075, 0.18, 0.8, 0.05)],
+           -20, SMALL)
+    render("close", 0.24, [swish(1900, 380, 0, 0.13, 0.5), pluck(CS6, CS6, 0.02, 0.18, 0.5, 0.035), pluck(FS5, FS5, 0.065, 0.17, 0.7, 0.045)],
+           -21, SMALL)
+    render("search", 0.34, [swish(700, 4200, 0, 0.2, 0.45, seed=13), pluck(FS5, CS6, 0.04, 0.28, 0.8, 0.07, slide=0.03)], -19, SMALL)
+    # Switches, sliders and filters.
+    render("on", 0.24, [pluck(FS5, FS5, 0, 0.22, 0.7, 0.04), pluck(CS6, CS6, 0.055, 0.18, 1.0, 0.05), tap(0, 0.4, 2800)], -18, SMALL)
+    render("off", 0.22, [pluck(CS6, CS6, 0, 0.2, 0.7, 0.035), pluck(FS5, FS5, 0.055, 0.16, 0.9, 0.04), tap(0, 0.4, 2000)], -19, SMALL)
+    render("slide", 0.024, [pluck(1180, 1090, 0, 0.024, 1.0, 0.004, partials=TINE[:1]), tap(0, 0.25, 3600)], -27)
+    render("filter", 0.15, [pluck(B5, B5, 0, 0.13, 0.7, 0.02), pluck(B5, B5, 0.05, 0.1, 1.0, 0.026), tap(0, 0.5, 3200)], -20, SMALL)
+    # Typing.
+    render("key", 0.042, [pluck(930, 840, 0, 0.042, 1.0, 0.008, partials=TINE[:2]), tap(0, 0.8, 3600, length=0.004)], -22)
+    render("space", 0.055, [pluck(600, 520, 0, 0.055, 1.0, 0.011, partials=TINE[:2]), tap(0, 0.8, 1700, length=0.006)], -21)
+    render("delete", 0.062, [pluck(760, 470, 0, 0.062, 1.0, 0.012, slide=0.016, partials=TINE[:2]), tap(0, 0.6, 2200)], -21)
+    render("shift", 0.09, [pluck(840, 1110, 0, 0.09, 1.0, 0.018, slide=0.014, partials=TINE[:2]), tap(0, 0.4, 3000)], -22)
+    # Choosing.
+    render("favourite", 0.6, [pluck(B5, B5, 0, 0.5, 0.7, 0.07), pluck(CS6, CS6, 0.06, 0.5, 0.8, 0.09), pluck(GS6, GS6, 0.12, 0.46, 0.8, 0.13),
+                              pluck(2 * CS6, 2 * CS6, 0.18, 0.4, 0.3, 0.1, partials=TINE[:1])], -17, SMALL)
+    render("grab", 0.13, [pluck(400, CS5, 0, 0.12, 1.0, 0.03, slide=0.02), tap(0, 0.5, 1500)], -19, SMALL)
+    render("drop", 0.15, [pluck(CS5, 390, 0, 0.13, 1.0, 0.03, slide=0.018), tap(0, 0.9, 1100, length=0.009)], -18, SMALL)
+    render("surprise", 1.15, [pluck(note, note, at, 0.6, 0.5 + 0.06 * i, 0.06 + 0.018 * i) for i, (at, note) in enumerate(
+        ((0, B4), (0.1, CS6), (0.19, FS5), (0.27, GS6), (0.34, B5), (0.4, FS5), (0.45, CS6), (0.51, 2 * CS6)))], -16, HALL)
+    # Jobs and messages.
+    render("queue", 0.55, [swish(2600, 420, 0, 0.26, 0.5, seed=17), pluck(CS6, CS6, 0.02, 0.2, 0.5, 0.05), pluck(FS5, FS5, 0.11, 0.3, 0.7, 0.07),
+                           pluck(B4, B4, 0.2, 0.34, 1.0, 0.11), sub(98, 62, 0.16, 0.36, 0.5)], -16, SMALL)
+    render("notice", 0.7, [pluck(CS6, CS6, 0, 0.6, 0.8, 0.13), pluck(FS5, FS5, 0.12, 0.55, 0.7, 0.16)], -19, HALL)
+    render("warn", 0.5, [pluck(B4, B4, 0, 0.4, 0.9, 0.08), pluck(FS4, FS4, 0.15, 0.34, 1.0, 0.1), tap(0, 0.5, 1200, length=0.008),
+                         tap(0.15, 0.5, 900, length=0.008)], -17, SMALL)
+    render("failed", 0.95, [pluck(CS6, CS6, 0, 0.6, 0.7, 0.14), pluck(FS5, FS5, 0.13, 0.7, 0.8, 0.17), pluck(FS4, 349.23, 0.27, 0.65, 0.9, 0.2, slide=0.08)],
+           -16, HALL)
+    # The app opens: the launch in miniature, unhurried, and left ringing for the music to come in under.
+    render("welcome", 2.7, [sub(44, 73, 0, 1.3, 0.45), swish(180, 1500, 0.1, 1.2, 0.22, q=3.0, seed=19),
+                            bloom(B4, 0.25, 2.3, 0.45, 0.12, 0.55), bloom(FS5, 0.45, 2.1, 0.4, 0.1, 0.55),
+                            bloom(CS6, 0.65, 1.9, 0.32, 0.09, 0.55), bloom(GS6, 0.85, 1.7, 0.2, 0.08, 0.6),
+                            pluck(2 * CS6, 2 * CS6, 1.05, 1.2, 0.1, 0.4, partials=TINE[:1])], -15, HALL)
     print("sounds ->", OUT)
 
 

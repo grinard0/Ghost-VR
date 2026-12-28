@@ -42,6 +42,8 @@ export const worksVersion = () => version;
 export const subscribeWorks = listener => { listeners.add(listener); return () => listeners.delete(listener); };
 /** Whether players say the game works: someone pressed It works for it. */
 export const playersSayWorks = key => Boolean(saved.games[key]) || saved.mine.includes(key);
+/** How many consoles pressed It works for it. */
+export const worksCount = key => Math.max(Number(saved.games[key]) || 0, saved.mine.includes(key) ? 1 : 0);
 /** Whether this console said so already; said again counts for a mod or a fix that has come in since. */
 export const sentWorks = (key, mods = []) => saved.mine.includes(key) && mods.every(id => (saved.mods[key] || []).includes(id));
 

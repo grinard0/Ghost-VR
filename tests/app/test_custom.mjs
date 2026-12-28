@@ -22,6 +22,7 @@ writeFileSync(join(temp, 'theme.mjs'), "export const TYPE_ORDER = ['openvr'], LI
 writeFileSync(join(temp, 'catalog.json'), JSON.stringify({games: [{k: 'steam:1', n: 'Listed', t: 'openvr', i: {steam: 1}}], built: 'x'}));
 writeFileSync(join(temp, 'index.mjs'), readFileSync(join(src, 'catalog/index.js'), 'utf8')
   .replace("import data from './catalog.json';", `import data from '${url('catalog.json')}' with {type: 'json'};`)
+  .replace("'./order.js'", `'${pathToFileURL(join(src, 'catalog/order.js')).href}'`)
   .replace("'../theme.js'", `'${url('theme.mjs')}'`).replace("'../data/works.js'", `'${url('works.mjs')}'`)
   .replace("'../data/state.js'", `'${url('state.mjs')}'`));
 const state = await import(url('state.mjs'));

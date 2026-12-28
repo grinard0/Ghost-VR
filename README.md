@@ -6,6 +6,8 @@ Play PS4 PS VR games, PC VR games, flat PC games in VR and Quest games on **Play
 jailbroken PS5. One app with your whole VR library: over 15,000 games with their art, installed, played
 and marked as working from the console.
 
+![The Home screen: the game you're on up top, one-press buttons, then rows of games and mods](https://theghostonline1.github.io/Ghost-VR/shots/home.webp)
+
 ## What it plays
 
 - **PS4 PS VR games, through TGOVR:** Superhot VR, Batman: Arkham VR, Star Wars: Squadrons, Farpoint,
@@ -17,7 +19,7 @@ and marked as working from the console.
   from Steam, a folder or a link. Each game gets its own Home tile with its cover and background.
 - **Flat PC games in VR:** UEVR games like Stray, and Resident Evil 7 and Resident Evil 2 through
   REFramework.
-- **Community mods:** the Mods tab has them all, with their makers' names and links, and installs, updates
+- **Community mods:** the Catalog has them all under Mods, with their makers' names and links, and installs, updates
   and removes them. [Add yours](https://theghostonline1.github.io/Ghost-VR/make-mods.html).
 - **Mods from Nexus Mods:** VR mods for 118 PC games, straight from Nexus Mods with your own account.
   Ghost VR puts each one in with the loader it needs (BepInEx, MelonLoader, UE4SS or Unity Mod Manager)
@@ -101,6 +103,8 @@ installing to playing, page by page, and explains how it all works under the hoo
 
 | | |
 |---|---|
+| Find a game | Triangle searches from anywhere. The Catalog has every game and mod, with filters |
+| Buttons | The line at the bottom of the screen says what they do. [All of them](https://theghostonline1.github.io/Ghost-VR/app.html#buttons) |
 | Play | PS4 games from the app or Home, with TGOVR running. PC games from their own Home tile |
 | How to play | On the game's page: how that kind of game plays and what to do if it doesn't |
 | It works | On the game's page, once it really plays in VR. It shows as working for everyone |
@@ -115,10 +119,11 @@ installing to playing, page by page, and explains how it all works under the hoo
 | Reports | [theghostonline.dev/gvr](https://theghostonline.dev/gvr/), every game players have marked or reported |
 | Hand tracking | Settings > PS VR games. Off by default: a few games crash the console with it on |
 | Show the resolution | Settings > In the headset. The game's size, what goes to the headset and the frame rate, in both eyes |
-| Mods | The Mods tab, or the list on a game's page |
+| Mods | Catalog > Mods, or the list on a game's page |
 | Share my fix | On a game's page, after you changed something that got it working |
-| Link Discord | Settings. A short code to type on Discord, for your name on your fixes and your role there |
-| What's in 1.0 | Settings > About |
+| Link Discord | Settings > Accounts. A short code to type on Discord, for your name on your fixes and your role there |
+| Themes, size, music and sounds | Settings > Look, and Settings > Sound and feel |
+| What's new | On Home, or Settings > About |
 
 ## Updates
 
@@ -159,8 +164,10 @@ run the jailbreak again.
 
 It builds on a Mac (Apple silicon) against the
 [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk). The app runs on
-[PS5 React](https://github.com/half144/ps5-react).
+[PS5 React](https://github.com/half144/ps5-react), with the changes in `engine/ps5-react/`: `engine/ps5_react.py get`
+puts it in a folder of your choice, and `PS5_REACT` tells the build where it is.
 
+    engine/ps5_react.py get ../ps5-react && export PS5_REACT=$PWD/../ps5-react
     make -C ps4                                   # tgovr.elf
     pc/deps.sh && pc/build.sh shell && pc/build.sh runtime && pc/build.sh runtime pw020 && pc/build.sh runtime kit012
     engine/build_tool.sh && engine/build_kit.sh && engine/build_app.py

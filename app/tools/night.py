@@ -3,7 +3,7 @@
 # Copyright (C) 2026 theghostonline
 """Ghost VR's backgrounds: night seen through a coated lens.
 
-A great lens stands off the right of the screen: its fine rings cross the whole picture, and light runs over its
+A great lens stands off the right of the screen: its fine rings cross the whole picture, barely there, and light runs over its
 coating in long slow sweeps. The same place is behind every screen, in pieces the app puts together (ui/backdrop.jsx):
 
   bg-night   the place itself, unlit: opaque, the bottom layer
@@ -69,7 +69,7 @@ def sweeps(x, y, seed=3):
     u = r / 1000 + 0.55 * (bend - 0.5)
     s = 0.5 + 0.5 * np.sin(2 * np.pi * (u * 1.9 + 0.12))
     s2 = 0.5 + 0.5 * np.sin(2 * np.pi * (u * 4.3 + 0.3 + 0.5 * np.sin(2 * np.pi * t)))
-    return (s ** 2.4 * 0.75 + s2 ** 5 * 0.42) * step(120, 620, r) + 0.20 * step(620, 120, r)
+    return (s ** 1.6 * 0.62 + s2 ** 3 * 0.22) * step(120, 620, r) + 0.20 * step(620, 120, r)
 
 
 def bloom(x, y, cx, cy, rx, ry, power=1.0):
@@ -79,15 +79,15 @@ def bloom(x, y, cx, cy, rx, ry, power=1.0):
 def near_light(x, y):
     """Low left, along the bottom."""
     r, t = polar(x, y)
-    place = bloom(x, y, 60, 1120, 1120, 560)
-    return place * (0.34 + 0.95 * sweeps(x, y, 3)) + rings(r, 1.7) * (place ** 0.6) * 0.40
+    place = bloom(x, y, 60, 1120, 1300, 720)
+    return place * (0.34 + 0.95 * sweeps(x, y, 3)) + rings(r, 2.4) * (place ** 0.6) * 0.07
 
 
 def far_light(x, y):
     """High right, round the lens."""
     r, t = polar(x, y)
-    place = bloom(x, y, 1640, 120, 900, 560)
-    return place * (0.36 + 0.95 * sweeps(x, y, 7)) + rings(r, 1.7) * (place ** 0.6) * 0.42
+    place = bloom(x, y, 1640, 120, 1080, 700)
+    return place * (0.36 + 0.95 * sweeps(x, y, 7)) + rings(r, 2.4) * (place ** 0.6) * 0.07
 
 
 def dither(a, seed=9):
@@ -102,7 +102,7 @@ def night(k=1):
     r, t = polar(x, y)
     shape = x.shape
     low = np.array((0.016, 0.022, 0.050), np.float32)
-    high = np.array((0.052, 0.072, 0.150), np.float32)
+    high = np.array((0.060, 0.084, 0.176), np.float32)
     lift = np.clip(0.18 + 0.75 * bloom(x, y, 1560, 250, 1150, 780) + 0.22 * bloom(x, y, 100, 1080, 900, 460), 0, 1)
     c = low + (high - low) * lift[..., None]
     cloud = noise(shape, 4, 5, 11)
@@ -111,7 +111,7 @@ def night(k=1):
     c = c + np.array((0.020, 0.030, 0.066), np.float32) * (s * (0.30 + 0.7 * lift))[..., None]
     # the rings, catching light on two sides of the lens
     caught = 0.22 + 0.78 * np.abs(np.cos(2 * np.pi * (t + 0.09))) ** 5
-    c = c + np.array((0.17, 0.22, 0.36), np.float32) * (rings(r, 1.0 * (1.5 if k > 1 else 1)) * caught * (0.16 + 0.84 * lift) * 0.34)[..., None]
+    c = c + np.array((0.17, 0.22, 0.36), np.float32) * (rings(r, 1.0 * (1.5 if k > 1 else 1)) * caught * (0.16 + 0.84 * lift) * 0.09)[..., None]
     # dust: a few hundred far points, none near the text's edge
     g = np.random.default_rng(21)
     dust = np.zeros(shape, np.float32)

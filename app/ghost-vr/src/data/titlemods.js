@@ -49,18 +49,27 @@ export function removeMods(id, root = ON_CONSOLE ? '' : null) {
   note(`mods: ${id} removed`);
 }
 
-function openUp(path) {
-  FileSystem.chmod(path, 0o777);
-  for (const entry of FileSystem.readDir(path)) {
-    if (entry.isDirectory) openUp(`${path}/${entry.name}`);
-    else FileSystem.chmod(`${path}/${entry.name}`, 0o777);
+// The set's folder in an unpacked download: the one that holds "data". A zip often wraps it in a folder or two.
+function setFolder(folder) {
+  while (!FileSystem.exists(`${folder}/data`)) {
+    const inside = FileSystem.readDir(folder).filter(({name}) => !name.startsWith('.ps5-react-'));
+    if (inside.length !== 1 || !inside[0].isDirectory) return null;
+    folder += `/${inside[0].name}`;
   }
+  return folder;
 }
 
-const contentOf = dir => {
-  const entries = FileSystem.readDir(dir).filter(entry => !entry.name.startsWith('.ps5-react-'));
-  return entries.length === 1 && entries[0].isDirectory && entries[0].name !== 'data' ? contentOf(`${dir}/${entries[0].name}`) : dir;
-};
+/** The game runs as another user: it may read everything in the set. */
+function letGameIn(top) {
+  FileSystem.chmod(top, 0o777);
+  const folders = [top];
+  for (const folder of folders) {   // grows as folders turn up
+    for (const {name, isDirectory} of FileSystem.readDir(folder)) {
+      FileSystem.chmod(`${folder}/${name}`, 0o777);
+      if (isDirectory) folders.push(`${folder}/${name}`);
+    }
+  }
+}
 
 async function download(set, root) {
   FileSystem.mkdir(`${root}${WORK}`, {recursive: true});
@@ -69,11 +78,11 @@ async function download(set, root) {
   const stage = `${root}${WORK}/${set.id}`;
   if (FileSystem.exists(stage)) FileSystem.remove(stage, {recursive: true});
   await Archives.extract({sources: [zip], destination: stage, maxBytes: 1024 ** 3}).done;
-  const content = contentOf(stage);
-  if (!FileSystem.exists(`${content}/data`)) throw new Error(`${set.id}: the download has no data folder`);
+  const content = setFolder(stage);
+  if (!content) throw new Error(`${set.id}: the download has no data folder`);
   FileSystem.mkdir(`${root}${MODS}`, {recursive: true});
   FileSystem.chmod(`${root}${MODS}`, 0o777);
-  openUp(content);
+  letGameIn(content);
   removeMods(set.id, root);   // the set that was there, once the new one is ready
   FileSystem.rename(content, `${root}${MODS}/${set.id}`);
   FileSystem.writeFile(recordOf(set.id, root), JSON.stringify({name: set.name, sha256: set.sha256}));

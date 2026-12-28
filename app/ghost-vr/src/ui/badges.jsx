@@ -52,7 +52,7 @@ export function StoreBadge({game, size = 'md'}) {
   const big = size === 'lg';
   if (STORE_LOGO[game.t]) {
     return (
-      <View className={big ? 'h-[34px] px-[10px] justify-center rounded-lg bg-ink/70 border border-white/20' : 'h-[28px] px-[9px] justify-center rounded-lg bg-ink/70 border border-white/20'}>
+      <View className={big ? 'h-[34px] px-[10px] justify-center rounded-lg bg-ink/60' : 'h-[28px] px-[9px] justify-center rounded-lg bg-ink/60'}>
         <Logo name={STORE_LOGO[game.t]} height={px(big ? 15 : 12)} />
       </View>
     );
@@ -61,7 +61,7 @@ export function StoreBadge({game, size = 'md'}) {
   const store = ids.steam ? 'steam' : ids.meta ? 'meta' : ids.vive ? 'vive' : ids.quest ? 'quest' : null;
   if (!store) return null;
   return (
-    <View className={big ? 'h-[34px] px-[11px] justify-center rounded-lg bg-ink/70 border border-white/20' : 'h-[28px] px-[9px] justify-center rounded-lg bg-ink/70 border border-white/20'}>
+    <View className={big ? 'h-[34px] px-[11px] justify-center rounded-lg bg-ink/60' : 'h-[28px] px-[9px] justify-center rounded-lg bg-ink/60'}>
       <Text className={big ? 'font-heavy text-[13px] text-snow tracking-[2px]' : 'font-heavy text-[11px] text-snow tracking-[2px]'}>{STORE[store]}</Text>
     </View>
   );
@@ -79,7 +79,7 @@ export const STATUS_ICON = {
 export function GlassIcon({icon, color = COLOR.white, size = 'md'}) {
   const d = size === 'lg' ? 34 : size === 'sm' ? 26 : 28;
   return (
-    <View className="rounded-full items-center justify-center border border-white/45 bg-gradient-to-b from-white/15 via-white/0 to-white/5"
+    <View className="rounded-full items-center justify-center bg-ink/50"
       style={{width: px(d), height: px(d)}}>
       <Icon name={icon} size={size === 'lg' ? 18 : size === 'sm' ? 14 : 15} color={color} />
     </View>

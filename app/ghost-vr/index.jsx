@@ -1,22 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 theghostonline
-// Ghost VR: every VR game for PS VR2 in one library. Ghost Play's splash, sounds and top bar over a
-// backdrop lit by the focused game, then Home, the Library (with its search), Mods and Settings (with Downloads).
+// Ghost VR: every VR game for PS VR2 in one app. The splash, then the shell: a backdrop lit by the focused game, the
+// tabs (Home, Catalog, Library, Downloads, Settings) and the pages over them. What the app does on its own at start
+// comes after its first screen is up, one thing at a time.
 import './src/data/netguard.js';
 import {useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
-import {AppRegistry, View, AnimatePresence, Sound, useController} from '@ps5-react/core';
+import {AppRegistry, View, AnimatePresence, useController} from '@ps5-react/core';
 import {Ground, Splash} from './splash.jsx';
-import {done as doneSound, useFeedback} from './sounds.js';
+import {applyVolumes, cue, sound, startMusic, useFeedback} from './sounds.js';
 import {Navigator, useNav} from './src/ui/nav.jsx';
 import {TopBar} from './src/ui/topbar.jsx';
 import {FocusBridge} from './src/ui/focus.jsx';
 import {Backdrop} from './src/ui/backdrop.jsx';
 import {Toast, useToast} from './src/ui/kit.jsx';
+import {lookVersion, subscribeLook} from './src/ui/look.js';
 import {HomeScreen} from './src/screens/home.jsx';
-import {LibraryScreen, openLibrarySearch} from './src/screens/library.jsx';
-import {DownloadSettingsScreen, SettingsScreen} from './src/screens/settings.jsx';
+import {CatalogScreen, ListScreen} from './src/screens/catalog.jsx';
+import {SortScreen} from './src/screens/sort.jsx';
+import {LibraryScreen} from './src/screens/library.jsx';
+import {DownloadsScreen} from './src/screens/downloads.jsx';
+import {SearchScreen} from './src/screens/search.jsx';
+import {OptionsScreen} from './src/screens/options.jsx';
+import {SurpriseScreen, surprise} from './src/screens/surprise.jsx';
+import {SettingsScreen} from './src/screens/settings.jsx';
+import {NewsScreen} from './src/screens/news.jsx';
+import {ShotsScreen} from './src/screens/shots.jsx';
+import {CheckScreen} from './src/screens/check.jsx';
+import {CustomizeScreen} from './src/screens/customize.jsx';
 import {GameScreen} from './src/screens/game.jsx';
-import {ModsScreen} from './src/screens/mods.jsx';
 import {ModScreen} from './src/screens/mod.jsx';
 import {NexusScreen} from './src/screens/nexus.jsx';
 import {NexusModScreen} from './src/screens/nexusmod.jsx';
@@ -38,6 +49,8 @@ import {VERSION} from './src/version.js';
 import {refreshFixes} from './src/data/fixes.js';
 import {refreshNexus} from './src/data/nexus.js';
 import {refreshFeed} from './src/data/modfeed.js';
+import {refreshCharts} from './src/data/charts.js';
+import {warmNames} from './src/data/find.js';
 import {finishFileMods} from './src/data/ps5files.js';
 import {modById, pulledHere, titleOf} from './src/data/community.js';
 import {checkSent} from './src/data/sharefix.js';
@@ -51,9 +64,10 @@ import {refreshFace, updateInBackground} from './src/data/update.js';
 const tiledGames = () => installedGames().map(game => ({game, title: installInfo(game)?.tile})).filter(one => one.title);
 
 const SCREENS = {
-  home: HomeScreen, library: LibraryScreen, mods: ModsScreen, settings: SettingsScreen,
-  game: GameScreen, mod: ModScreen, maker: MakerScreen, keyboard: KeyboardScreen, add: AddScreen, downloadSettings: DownloadSettingsScreen, beta: BetaScreen, stream: StreamScreen,
-  nexus: NexusScreen, nexusMod: NexusModScreen,
+  home: HomeScreen, catalog: CatalogScreen, library: LibraryScreen, downloads: DownloadsScreen, settings: SettingsScreen,
+  search: SearchScreen, list: ListScreen, sort: SortScreen, options: OptionsScreen, surprise: SurpriseScreen,
+  game: GameScreen, mod: ModScreen, maker: MakerScreen, keyboard: KeyboardScreen, add: AddScreen, beta: BetaScreen, stream: StreamScreen,
+  nexus: NexusScreen, nexusMod: NexusModScreen, news: NewsScreen, shots: ShotsScreen, check: CheckScreen, customize: CustomizeScreen,
 };
 
 // The welcome's short card (screens/beta.jsx), over Home on the app's first start only. An update no longer
@@ -142,15 +156,14 @@ function FixCheck() {
   return null;
 }
 
-// R3 opens a random game from this console; the touchpad opens the Library's search.
+// The buttons the navigator doesn't hear of: R3 picks a game at random, the touchpad searches.
 function Shortcuts() {
   const nav = useNav();
   useController(action => {
-    if (action === 'touchpad') openLibrarySearch();
-    else if (action === 'r3') {
-      const games = installedGames();
-      if (games.length) nav.push('game', {key: games[Math.floor(Math.random() * games.length)].k});
-    }
+    const top = nav.top();
+    if (top === 'keyboard') return;   // a question is being answered
+    if (action === 'touchpad') { if (nav.search()) sound('search'); }
+    else if (action === 'r3') { if (top !== 'surprise') sound('surprise'); surprise(nav); cue(undefined); }
   });
   return null;
 }
@@ -164,12 +177,13 @@ function JobWatch() {
       if (seen.current.has(job.id) || (job.state !== 'done' && job.state !== 'failed')) continue;
       seen.current.add(job.id);
       if (job.state === 'done') {
-        if (prefs.sounds) Sound.play(doneSound);
+        sound('done');
         // a job can bring its own words (a payload mod's Install VR and Remove VR, screens/game.jsx)
         showToast(job.detail?.done || (job.source === 'remove' ? `${job.name} is removed` : `${job.name} is ready`));
         refreshInstalled();
       } else if (job.error !== 'Cancelled') {
-        showToast(`${job.name}: ${job.error}`, {error: true});
+        showToast(`${job.name}: ${job.error}`, {error: true, quiet: true});
+        sound('failed');
       }
     }
   }, [jobs]);
@@ -197,25 +211,68 @@ function useStubChecks() {
   }, []);
 }
 
+// What the app does on its own once its first screen is up, in this order and one after the other, each starting when the
+// app has had a moment to draw. One that fails is written down and the next goes on.
+const CHORES = [
+  ['music', () => startMusic()],
+  ['crashes', async () => { await saveCrashes(); await applyRuntimeFix(); await refreshUpscaling(tiledGames()); }],
+  ['steam', () => restoreSteam()],
+  ['works', () => watchWorks()],
+  ['names', () => warmNames()],
+  ['swap', () => settleSwapDefaults()],
+  ['profiles', () => writeTgovrProfiles()],
+  ['autoload', () => applyAutoloadDefault()],
+  ['fixes', async () => { await refreshFixes(); writeTgovrProfiles(); }],
+  ['feed', () => refreshFeed()],
+  ['mods', () => { sayFileMods(); sayPulled(); }],
+  ['charts', () => refreshCharts()],
+  ['sent', () => saySent()],
+  ['nexus', () => refreshNexus()],
+  // The app updates itself out of the way (data/update.js); an eboot.bin a report was sending goes on (data/reports.js).
+  ['update', async () => { await refreshFace(); await updateInBackground(); }],
+  ['eboot', () => resumeEboot()],
+];
+const FIRST_MS = 900, BETWEEN_MS = 60;
+
+function useChores() {
+  useEffect(() => {
+    let stopped = false;
+    const wait = ms => new Promise(resolve => { setTimeout(resolve, ms); });
+    (async () => {
+      await wait(FIRST_MS);
+      for (const [name, run] of CHORES) {
+        if (stopped) return;
+        try { await run(); } catch (error) { note(`start ${name}: ${error?.message || error}`); }
+        await wait(BETWEEN_MS);
+      }
+    })();
+    return () => { stopped = true; };
+  }, []);
+}
+
+const START_TABS = new Set(['home', 'catalog', 'library']);
+
 function Shell() {
   const [toast, showToast] = useToast();
-  useFeedback();
   useStubChecks();
-  useEffect(() => { saveCrashes().then(applyRuntimeFix).then(() => refreshUpscaling(tiledGames())).catch(error => note(`upscaling: ${error?.message || error}`)); refreshInstalled(); restoreSteam(); watchWorks(); try { settleSwapDefaults(); } catch {} writeTgovrProfiles(); try { applyAutoloadDefault(); } catch {} refreshFixes().then(() => writeTgovrProfiles()).then(refreshFeed).then(() => sayFileMods()).then(sayPulled).then(saySent).then(() => refreshNexus()).catch(() => {}); }, []);
-  // The app updates itself out of the way, a little after start (data/update.js).
-  useEffect(() => { const id = setTimeout(() => refreshFace().then(updateInBackground), 6000); return () => clearTimeout(id); }, []);
-  // an eboot.bin a report began sending before the app was closed carries on (reports.js resumeEboot)
-  useEffect(() => { const id = setTimeout(resumeEboot, 20000); return () => clearTimeout(id); }, []);
-  useEffect(() => appEvents.on('toast', ({message, error}) => showToast(message, {error})), [showToast]);
+  useChores();
+  useEffect(() => appEvents.on('toast', ({message, ...options}) => {
+    if (!options.quiet) sound(options.error ? 'warn' : 'notice');
+    showToast(message, options);
+  }), [showToast]);
   const chrome = useCallback((tab, select) => <TopBar tab={tab} onSelect={select} />, []);
+  // A new theme or size draws everything again from here, back where it was.
+  const look = useSyncExternalStore(subscribeLook, lookVersion);
+  const last = useRef(START_TABS.has(prefs.startTab) ? prefs.startTab : 'home');
+  const keep = useCallback(tab => { last.current = tab; }, []);
   return (
-    <View className="absolute inset-0">
+    <View key={look} className="absolute inset-0">
       <Backdrop />
       <FocusBridge />
-      <Navigator screens={SCREENS} chrome={chrome}>
+      <Navigator screens={SCREENS} chrome={chrome} initialTab={last.current} onTabChange={keep}>
         <Shortcuts />
+        {look ? null : <WelcomeNotice />}
         <JobWatch />
-        <WelcomeNotice />
         <FixCheck />
         <TgovrCheck />
       </Navigator>
@@ -225,9 +282,11 @@ function Shell() {
 }
 
 function App() {
+  useFeedback();
   const [phase, setPhase] = useState('splash');
   const [ground, setGround] = useState(true);   // until the shell's own backdrop is up
   const done = useCallback(() => setPhase('main'), []);
+  useEffect(() => { applyVolumes(0); sound('welcome'); }, []);
   useEffect(() => {
     if (phase !== 'main') return undefined;
     const id = setTimeout(() => setGround(false), 600);

@@ -977,6 +977,7 @@ node --no-warnings tests/app/test_textures.mjs | tail -1; [ "${PIPESTATUS[0]}" =
 node --no-warnings tests/app/test_console.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_fixes.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_update.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+node --no-warnings tests/app/test_home_tune.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 python3 -I tests/app/test_compat_server.py | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # The community mods' feed, download counts and pages (tools/gvr_mods.py)
 python3 -I tests/app/test_gvr_mods.py | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
@@ -1010,6 +1011,10 @@ node --no-warnings tests/app/test_quest.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 
 # a Quest game's own data folders beside its APK, through kit012's link code (Port0r's Virtua Cop 647)
 node --no-warnings tests/app/test_quest_storage.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_custom.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# The interface's own logic, over the real catalog: orders and filters, typing and search, what the pages show, 1.4.16's saved state
+node --no-warnings tests/app/test_catalogviews.mjs | grep -E '^ℹ (pass|fail)' | xargs; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+node --no-warnings tests/app/test_typing.mjs | grep -E '^ℹ (pass|fail)' | xargs; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+node --no-warnings tests/app/test_pages.mjs | grep -E '^ℹ (pass|fail)' | xargs; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 tests/app/test_tool_copy.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # a PC game added and started on 14.23, where the app, gv-tool and the game are users who can't override one another
 # (tests/fw1423/owners.c): fails as the console did 12-24 before the fix; needs a built kit, else skipped (2)

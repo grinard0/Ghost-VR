@@ -69,12 +69,13 @@ class Forgejo(BaseHTTPRequestHandler):
 
 
 OWNER, REVIEW, PUBLIC, TICKETS = '1001', '2001', '2002', '2003'
+MOD = '1002'   # someone else who can see the review channel
 
 
 class FakeDiscord(BaseHTTPRequestHandler):
     """Just enough of Discord's REST API: messages, reactions, private threads."""
     messages, reactions, added = {}, {}, []
-    owner_reacts = set()
+    reacts = set()   # (message, emoji, user id) of people's reactions
 
     def log_message(self, *args):
         pass
@@ -99,7 +100,7 @@ class FakeDiscord(BaseHTTPRequestHandler):
                 self.reactions.setdefault(msg, set()).add(emoji)
                 return self.reply(204)
             if emoji:
-                return self.reply(200, [{'id': OWNER}] if (msg, emoji) in self.owner_reacts else [{'id': '9'}])
+                return self.reply(200, [{'id': '9', 'bot': True}] + [{'id': who} for m, e, who in self.reacts if (m, e) == (msg, emoji)])
             if self.command == 'GET':
                 return self.reply(200, {'id': msg, **self.messages[msg]})
             if self.command == 'PATCH':
@@ -178,7 +179,7 @@ def makers(base, expect):
     expect('without a mod, or without its log, it isn\'t', all(call(f'{base}/v1/report', json.dumps(one).encode(), headers=who)[0] == 422 for one in ({**report, 'mod': ''}, {**report, 'logs': {'note.txt': 'It crashes in the first mission'}})))
     rid = json.loads(body)['id']
     expect('its log is the owner\'s to read', call(f'{base}/v1/reports/{rid}/mod.log')[0] == 403 and 'x.x.x.x' in call(f'{base}/v1/reports/{rid}/mod.log', headers=AS_OWNER)[1])
-    pages = ['/', '/mods', '/mods/vivr', '/mods/submit', '/v1/mods.json', '/v1/reports.json', '/v1/works.json', '/v1/confirm.json', '/v1/games.json', '/v1/mods/submit?repo=thenayr/vivr',
+    pages = ['/', '/mods', '/mods/vivr', '/mods/submit', '/v1/mods.json', '/v1/reports.json', '/v1/works.json', '/v1/confirm.json', '/v1/charts.json', '/v1/games.json', '/v1/mods/submit?repo=thenayr/vivr',
              '/mods/vivr/mod.log', f'/mods/art/{rid}.json.gz', '/mods/art/../../logs/1.json.gz', '/mods/art/..%2f..%2flogs%2f1.json.gz', '/v1/mods/vivr/logs']
     expect('no other page or address says a word of it', not any('SECRET-LINE' in call(base + path, raw=True)[1].decode('utf-8', 'replace') or console in call(base + path, raw=True)[1].decode('utf-8', 'replace') for path in pages))
     call(f'{base}/v1/reports/{rid}?console={console}', method='DELETE')
@@ -280,6 +281,7 @@ def main():
         floor(expect)
         art_checks(expect)
         fixes_checks(expect, fake.server_port)
+        chart_checks(expect)
         cloud(expect, fake.server_port)
     finally:
         server.terminate()
@@ -542,6 +544,47 @@ def fixes_checks(expect, forgejo_port):
         shutil.rmtree(folder)
 
 
+def chart_checks(expect):
+    """charts.json: this week's presses in order, a release's fixes with their day, and nothing that says how many or who."""
+    spec = importlib.util.spec_from_file_location('compat_server', ROOT / 'tools/compat_server.py')
+    cs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cs)
+    folder = Path(tempfile.mkdtemp(prefix='gvr-charts-'))
+    now, day = 1_800_000_000, 86400
+
+    class Released:
+        releases = staticmethod(lambda: {'1.4.2': now - 9 * day, '1.4.9': now - 6 * day})
+        changed = staticmethod(lambda: {})
+    try:
+        store = cs.Store(folder)
+        expect('no presses and no reports: empty charts', cs.charts(store, Released, now) == {'schema': 1, 'trending': [], 'fixed': []})
+        press = lambda key, ages: [store.db.execute('INSERT INTO works (key, console, added, app) VALUES (?, ?, ?, ?)', (key, f'{key}-{n}', now - int(age * day), '1.4.9')) for n, age in enumerate(ages)]
+        press('steam:1', [1, 2])
+        press('steam:2', [1, 2, 3])
+        press('steam:3', [8, 9, 30, 40])      # last week's
+        press('steam:4', [6.9, 20, 21])       # one this week, more ever than steam:5
+        press('steam:5', [0.1])
+        for n in range(50):
+            press(f'steam:9{n:02}', [2])
+        said = cs.charts(store, Released, now)
+        expect('this week\'s presses, the most first', said['trending'][:4] == ['steam:2', 'steam:1', 'steam:4', 'steam:5'])
+        expect('an older week\'s are out, and it ends somewhere', 'steam:3' not in said['trending'] and len(said['trending']) == 40)
+        rows = [('steam:10', '1.4.2'), ('steam:11', '1.4.9'), ('steam:11', '1.4.2'), ('steam:12', '1.4.9'), ('steam:13', '1.5.0'), ('steam:14', None)]
+        for key, fixed in rows:
+            store.db.execute('INSERT INTO reports (key, name, type, problem, app, console, added, logs, fixed_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                             (key, key, 'openvr', 'crash', '1.4.1', 'c' * 32, now - 12 * day, '', fixed))
+        store.db.execute('INSERT INTO reports (key, name, type, problem, app, console, added, logs) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                         ('steam:12', 'x', 'openvr', 'crash', '1.4.9', 'c' * 32, now - day, ''))
+        said = cs.charts(store, Released, now)
+        expect('the newest fix of each game, one reported again or not out yet left out',
+               [row[:2] for row in said['fixed']] == [['steam:11', '1.4.9'], ['steam:10', '1.4.2']])
+        expect('with the day its release came out', said['fixed'][0][2] == cs.datetime.fromtimestamp(now - 6 * day, cs.timezone.utc).strftime('%Y-%m-%d'))
+        expect('an order and dates, nothing else', set(said) == {'schema', 'trending', 'fixed'} and all(isinstance(key, str) for key in said['trending'])
+               and all(len(row) == 3 for row in said['fixed']) and 'c' * 32 not in json.dumps(said))
+    finally:
+        shutil.rmtree(folder)
+
+
 def art_checks(expect):
     """A picture that is gone is passed over for the game's next one (a Steam capsule for its header), the games
     list's version moves with it, and art found by hand (gvr_art.json) is used as it says."""
@@ -597,6 +640,7 @@ def confirmed(base, data, cli, expect):
     expect('fixed: try it again before anyone confirms', 'Try it again' in row(page, 'Racer')
            and counts(page, 'fixed, try again') == before + 1)
     listed = json.loads(call(f'{base}/v1/confirm.json')[1])['games']
+    expect('the app\'s Home hears of the fix (charts.json)', ['steam:2', '0.9.4'] in [row[:2] for row in json.loads(call(f'{base}/v1/charts.json')[1])['fixed']])
     expect('the app is told to ask for it (confirm.json)', listed.get('steam:2') == {'state': 'fixed', 'since': '0.9.4'})
     works('f' * 32, '0.9.3')
     page = call(f'{base}/')[1]
@@ -742,9 +786,9 @@ def showcase(base, data, expect):
     expect('the review post has ✅ and ❌ on it', until(lambda: FakeDiscord.reactions.get(mid) == {'✅', '❌'}))
     public = lambda: next((m for m in FakeDiscord.messages.values() if m['channel'] == PUBLIC), None)
     time.sleep(0.3)
-    expect('nothing is public before the owner says so', public() is None)
-    FakeDiscord.owner_reacts.add((mid, '✅'))
-    expect('the owner’s ✅ posts it publicly', until(lambda: public() and f'/gvr/showcase/{sid}' in public()['content']))
+    expect('the bot’s own ✅ posts nothing', public() is None)
+    FakeDiscord.reacts.add((mid, '✅', MOD))
+    expect('a ✅ from someone else who sees the review channel (not the owner) posts it publicly', until(lambda: public() and f'/gvr/showcase/{sid}' in public()['content']))
     expect('the review post says it went out', until(lambda: review()['content'].startswith('✅ Posted')))
     status = json.loads(call(f'{base}/v1/showcase/{sid}', headers=auth)[1])
     expect('the sender sees it public', status['state'] == 'public' and status['page'].endswith(sid))
@@ -785,7 +829,7 @@ def previews(base, data, expect):
     expect('the preview is an mp4, in ranges', code == 206 and head[4:8] == b'ftyp')
     expect('the page gives Discord the preview', f'og:video" content="https://theghostonline.dev{preview}"'
            in call(f'{base}/showcase/{sid}')[1])
-    FakeDiscord.owner_reacts.add((next(k for k, m in FakeDiscord.messages.items() if m['channel'] == REVIEW), '✅'))
+    FakeDiscord.reacts.add((next(k for k, m in FakeDiscord.messages.items() if m['channel'] == REVIEW), '✅', OWNER))
     expect('the public post is the title and the video, no link shown',
            until(lambda: post(PUBLIC) and re.fullmatch(r'\*\*Racer\*\* on PS VR2 with Ghost VR \(PS4 · PS VR\), 0:02 '
                                                        r'\[\u2800\]\(https://\S+\.preview\.mp4\)', post(PUBLIC)['content'])))

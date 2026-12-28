@@ -27,7 +27,7 @@ const FAKE = {
 const write = (rel, text) => { const to = join(out, rel); mkdirSync(dirname(to), {recursive: true}); writeFileSync(to, text); };
 write('package.json', '{"type": "module"}');
 for (const [name, text] of Object.entries(FAKE)) write(name.startsWith('@') ? 'core.js' : name, text);
-for (const rel of ['theme.js', 'catalog/index.js', ...readdirSync(join(src, 'data')).filter(n => /^(fixes|modfeed|community|payloadmods|titlemods|ps5files|mods|uevr)\.js$/.test(n)).map(n => `data/${n}`)]) {
+for (const rel of ['theme.js', 'catalog/index.js', 'catalog/order.js', ...readdirSync(join(src, 'data')).filter(n => /^(fixes|modfeed|community|payloadmods|titlemods|ps5files|mods|uevr)\.js$/.test(n)).map(n => `data/${n}`)]) {
   const up = relative(dirname(join(out, rel)), join(out, 'core.js'));
   write(rel, readFileSync(join(src, rel), 'utf8').replace(/'@ps5-react\/core'/g, `'${up.startsWith('.') ? up : `./${up}`}'`)
     .replace(/(import \w+ from '[^']+\.json')/g, "$1 with {type: 'json'}"));

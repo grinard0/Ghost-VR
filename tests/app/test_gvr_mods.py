@@ -117,6 +117,8 @@ expect('a mod’s page has its maker, links, credits and licence', code == 200 a
 code, page = get('/gvr/mods/by/thenayr')
 expect('a maker’s page has their mods', code == 200 and page.count('class="mod"') == 1)
 expect('a mod that isn’t there says so', get('/gvr/mods/nope')[0] == 404 and get('/gvr/mods/../etc')[0] is None)
+nav = get('/gvr/mods')[1]
+expect('Get Ghost VR goes to its page', nav.count('href="https://github.com/theghostonline1/Ghost-VR"') == 2 and 're.compile' not in nav)
 evil = dict(ids['snowrunner-vr'], name='<script>x</script>', banner='https://theghostonline.dev/a.jpg");}</style><b>')
 mods.all = lambda: [evil]
 page = get('/gvr/mods/snowrunner-vr')[1]

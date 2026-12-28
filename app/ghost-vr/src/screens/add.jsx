@@ -10,24 +10,28 @@
 //   nexus   sign in to Nexus Mods for its mods (data/nexus.js): Nexus's page, from a code on a phone or in the browser
 import {memo, useCallback, useEffect, useMemo, useState} from 'react';
 import {View, Text, FocusScope, ScrollView, FileSystem} from '@ps5-react/core';
-import {Button, COLOR, Icon, Shade, Spinner, px} from '../ui/kit.jsx';
+import {Button, COLOR, CONTENT_X, Icon, Shade, Spinner, px} from '../ui/kit.jsx';
+import {view} from '../ui/look.js';
+import {HintBar} from '../../ui.jsx';
 import {TypeBadge} from '../ui/badges.jsx';
 import {QrCode} from '../ui/qr.jsx';
 import {useNav} from '../ui/nav.jsx';
 import {gameByKey} from '../catalog/index.js';
 import {typeOf} from '../theme.js';
 import {ON_CONSOLE} from '../data/console.js';
-import {DATA_DIR} from '../data/state.js';
+import {DATA_DIR, addCustomGame, customGames} from '../data/state.js';
 import {enqueue} from '../data/jobs.js';
 import {helperProgram} from '../data/detect.js';
-import {pollQrSignIn, startQrSignIn, stopQrSignIn} from '../data/steam.js';
-import {signInMeta} from '../data/meta.js';
+import {pollQrSignIn, startQrSignIn, steamState, stopQrSignIn} from '../data/steam.js';
+import {metaState, signInMeta} from '../data/meta.js';
 import {showToast} from '../app/events.js';
 import {NexusSignIn} from '../ui/nexus.jsx';
 import {askText} from './keyboard.jsx';
+import {openCatalog} from './catalog.jsx';
+import {Heading, Row} from './settings.jsx';
 import {LAUNCH_FILE, readLaunchFile} from '../data/launchfile.js';
 
-const LEFT = 56;
+const LEFT = CONTENT_X;
 
 // --- Steam ------------------------------------------------------------------------------------
 
@@ -61,7 +65,7 @@ function SteamSignIn({game, onDone}) {
     <View className="flex-row gap-[40px] items-start">
       <View className="w-[260px] h-[260px] rounded-2xl bg-snow items-center justify-center" style={{backgroundColor: '#ffffff'}}>
         {code ? <QrCode size={code.size} modules={code.modules} />
-          : error ? <Icon name="warning" size={40} color={COLOR.bad} /> : <Spinner color="#0e1428" />}
+          : error ? <Icon name="warning" size={40} color={COLOR.bad} /> : <Spinner color={COLOR.panel} />}
       </View>
       <View className="w-[520px] gap-[14px]">
         <Text className="font-heavy text-[26px] text-snow">Sign in to Steam</Text>
@@ -166,8 +170,8 @@ const FolderRow = memo(function FolderRow({name, onPress, autoFocus, index, icon
   const [focused, setFocused] = useState(false);
   return (
     <View onPress={onPress} autoFocus={autoFocus} focusKey={`folder-${index}`} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      className="flex-row items-center h-[50px] px-[16px] gap-[14px] rounded-xl bg-gradient-to-b from-raised/90 to-panel/90 border-2 border-white/10 focused:border-snow focused:bg-raised w-[760px]">
-      <Icon name={icon} size={20} color={focused ? COLOR.snow : COLOR.accent} />
+      className="flex-row items-center h-[50px] px-[16px] gap-[14px] rounded-xl bg-raised/65 border-2 border-transparent focused:border-pane/70 focused:bg-lifted/90 w-[760px]">
+      <Icon name={icon} size={20} color={focused ? COLOR.snow : COLOR.accentHi} />
       <Text numberOfLines={1} className="flex-1 font-semi text-[15px] text-snow">{name}</Text>
       <Icon name="chevron" size={18} color={COLOR.muted} />
     </View>
@@ -226,7 +230,7 @@ function FolderPicker({game, onPicked}) {
           </View>
         ) : null}
         {choosing ? <View className="flex-row"><Button icon="back" label="Back to the folder" onPress={() => setChoosing(false)} autoFocus={!exes.length} /></View> : null}
-        <ScrollView key={choosing ? `exe:${path}` : path || 'places'} style={{height: px(330)}}>
+        <ScrollView key={choosing ? `exe:${path}` : path || 'places'} style={{height: px(view.h - 320)}} revealInsets={{top: 40, bottom: 80}}>
           <View className="gap-[8px] pb-[20px]">
             {choosing ? exes.map((exe, i) => (
               <FolderRow key={exe} name={exe} index={i} icon="file" autoFocus={i === 0} onPress={() => pick(exe)} />
@@ -265,7 +269,7 @@ function LinkEntry({game, onDone}) {
       <Text className="font-inter text-[16px] leading-[24px] text-soft">
         A direct link to your own copy: zip, 7z or rar.
       </Text>
-      <View className="h-[56px] px-[18px] justify-center rounded-2xl bg-gradient-to-b from-raised/90 to-panel/90 border-2 border-white/10">
+      <View className="h-[56px] px-[18px] justify-center rounded-2xl bg-raised/65">
         <Text numberOfLines={1} className={url ? 'font-semi text-[16px] text-snow' : 'font-mid text-[16px] text-muted'}>{url || 'No link yet'}</Text>
       </View>
       {url && !ok ? <Text className="font-semi text-[14px] text-bad">That doesn’t look like a web link</Text> : null}
@@ -279,6 +283,33 @@ function LinkEntry({game, onDone}) {
 
 // --- screen -----------------------------------------------------------------------------------
 
+/** Add a game that isn't in the catalog, by its name. */
+const OWN_W = 720;
+/** Every way to a game that isn't on this PS5 yet, and the games added by name before. */
+function OwnGame({name = ''}) {
+  const nav = useNav();
+  const ask = async () => {
+    const words = await askText(nav, {title: 'The game’s name', value: name, placeholder: 'As you want it on Home'});
+    const game = words ? addCustomGame(words) : null;
+    if (game) nav.replace('game', {key: game.k});
+  };
+  const steam = steamState(), meta = metaState(), own = customGames();
+  return (
+    <View className="gap-[10px]">
+      <Text className="font-heavy text-[26px] text-snow mb-[8px]">Add a game</Text>
+      <Row width={OWN_W} autoFocus focusKey="own-name" icon="plus" label="A game that isn’t listed" detail="Name it, then add its files from a folder or a link on its page" onPress={ask} />
+      <Row width={OWN_W} focusKey="own-search" icon="search" label="Look for it first" detail="The Catalog has most VR games" onPress={() => nav.replace('search', {query: name})} />
+      <Row width={OWN_W} focusKey="own-steam" icon="person" label={steam.signedIn ? 'Your Steam games' : 'Sign in to Steam'} detail={steam.signedIn ? steam.account : 'Your games then download straight to this PS5'}
+        onPress={() => (steam.signedIn ? openCatalog(nav, {section: 'pc'}) : nav.replace('add', {mode: 'steam'}))} />
+      <Row width={OWN_W} focusKey="own-meta" icon="vr2" label={meta ? 'Your Quest games' : 'Sign in to Meta'} detail={meta ? meta.alias : 'Quest store games need it to start'}
+        onPress={() => (meta ? openCatalog(nav, {section: 'quest'}) : nav.replace('add', {mode: 'meta'}))} />
+      <Row width={OWN_W} focusKey="own-free" icon="gift" label="Free games" detail="They need no purchase" onPress={() => openCatalog(nav, {section: 'free'})} />
+      {own.length ? <Heading>Added by you</Heading> : null}
+      {own.slice(0, 5).map(game => <Row key={game.k} width={OWN_W} focusKey={`own-${game.k}`} icon="vr2" label={game.n} onPress={() => nav.replace('game', {key: game.k})} />)}
+    </View>
+  );
+}
+
 export function AddScreen({params, hide, covered}) {
   const nav = useNav();
   const game = gameByKey(params.key);
@@ -291,7 +322,7 @@ export function AddScreen({params, hide, covered}) {
     <FocusScope autoFocus trap restoreFocus focusKey={`add-${params.mode}`} inert={covered} onBack={() => { nav.pop(); return true; }}>
       <View className={hide ? 'hidden' : 'absolute inset-0'}>
         <Shade />
-        <View className="absolute gap-[24px]" style={{left: px(LEFT + 60), top: px(90)}}>
+        <View className="absolute gap-[24px]" style={{left: px(LEFT), top: px(70)}}>
           {game ? (
             <View className="flex-row items-center gap-[10px]">
               <TypeBadge game={game} />
@@ -302,8 +333,10 @@ export function AddScreen({params, hide, covered}) {
             : params.mode === 'meta' ? <MetaSignIn onDone={close} />
             : params.mode === 'nexus' ? <NexusSignIn onDone={close} />
             : params.mode === 'folder' ? <FolderPicker game={game} onPicked={close} />
+              : params.mode === 'custom' ? <OwnGame name={params.name} />
               : <LinkEntry game={game} onDone={close} />}
         </View>
+        <HintBar items={[['circle', 'Back']]} />
       </View>
     </FocusScope>
   );

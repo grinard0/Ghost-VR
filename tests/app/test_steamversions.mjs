@@ -17,7 +17,7 @@ const files = {
   'catalog.mjs': "export const gameByKey = key => ({k: key, n: 'Half-Life: Alyx', t: 'openvr', i: {steam: 546560}});",
   'console.mjs': 'export const ON_CONSOLE = true, addPreviewInstall = () => {}, refreshInstalled = () => {}, installInfo = () => null;',
   'install.mjs': 'export const folderFor = () => "steam-546560", runRemove = async () => {}, runInstall = async () => ({method: "openvr"});',
-  'state.mjs': "export const DATA_DIR = '/data/ghostvr', note = () => {}, setCustomType = () => {};",
+  'state.mjs': "export const DATA_DIR = '/data/ghostvr', note = () => {}, setCustomType = () => {}, prefs = {}, getState = () => ({prefs}), setPref = (key, value) => { prefs[key] = value; };",
   'steam.mjs': 'export const downloadApp = async (job, appid, path, report, options) => { globalThis.__calls.push({appid, path, options}); }, steamState = () => ({signedIn: true}), ownsApp = () => true, verifiedOwned = async () => null;',
   'drives.mjs': "export const drives = () => [], preferredDrive = () => ({base: '/mnt/ext1/ghostvr'});",
   'payloadmods.mjs': 'export const installPayloadMod = async () => ({}), removePayloadMod = async () => {};',
@@ -26,6 +26,7 @@ const files = {
 for (const [name, text] of Object.entries(files)) writeFileSync(join(stubs, name), text);
 const url = name => pathToFileURL(join(stubs, name)).href;
 const code = readFileSync(join(source, 'jobs.js'), 'utf8')
+  .replace("'./plainerror.js'", `'${pathToFileURL(join(source, 'plainerror.js')).href}'`)
   .replace("'@ps5-react/core'", `'${url('core.mjs')}'`).replace("'../catalog/index.js'", `'${url('catalog.mjs')}'`)
   .replace("'./console.js'", `'${url('console.mjs')}'`).replace("'./install.js'", `'${url('install.mjs')}'`)
   .replace("'./state.js'", `'${url('state.mjs')}'`).replace("'./steam.js'", `'${url('steam.mjs')}'`)

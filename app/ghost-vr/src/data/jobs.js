@@ -11,11 +11,12 @@ import {folderFor, runInstall, runRemove} from './install.js';
 import {installPayloadMod, removePayloadMod} from './payloadmods.js';
 import {installFileMod, removeFileMod} from './ps5files.js';
 import {installApp, removeApp} from './apps.js';
-import {DATA_DIR, note, setCustomType} from './state.js';
+import {DATA_DIR, getState, note, setCustomType, setPref} from './state.js';
 import {downloadApp} from './steam.js';
 import {drives, preferredDrive} from './drives.js';
 import {gameWantsNexus} from './modfeed.js';
 import {nexusState} from './nexus.js';
+import {plainError} from './plainerror.js';
 import {forgetUpscalers, installUpscaler, removeUpscaler} from './upscaling.js';
 import {holdMods, installNexusMod, releaseMods, removeNexusMod, removeNexusMods} from './nexusmods.js';
 
@@ -91,6 +92,21 @@ export function cancel(id) {
   pump();
 }
 
+/** What was finished lately, newest first: [{key, name, source, size, at}]. It outlives the app, unlike the jobs. */
+export const finishedJobs = () => getState().prefs.finished || [];
+function rememberJob({key, name, source, total}) {
+  setPref('finished', [{key, name, source, size: total || 0, at: Date.now()}, ...finishedJobs()].slice(0, 12));
+}
+export const forgetFinished = () => setPref('finished', []);
+
+/** Tries a job that failed again, from the start. */
+export function retry(id) {
+  const job = jobs.find(one => one.id === id && one.state === 'failed'), game = job && gameByKey(job.key);
+  if (!game) return null;
+  jobs = jobs.filter(one => one !== job);
+  return enqueue(game, job.source, job.detail);
+}
+
 export function clearFinished() {
   jobs = jobs.filter(job => job.state === 'queued' || job.state === 'running');
   emit();
@@ -105,12 +121,13 @@ function pump() {
   job.startedAt = Date.now();
   emit();
   (job.source === 'steam' ? runSteam(job) : runReal(job)).then(() => {
-    if (job.state === 'running') job.state = 'done';
+    if (job.state === 'running') { job.state = 'done'; rememberJob(job); }
   }, error => {
     if (job.state === 'running') {
       job.state = 'failed';
-      job.error = error?.message || String(error);
-      note(`job ${job.source} ${job.key}: ${job.error}`);
+      const raw = error?.message || String(error);
+      job.error = plainError(raw);
+      note(`job ${job.source} ${job.key}: ${raw}`);
     }
     job.detail.undo?.();   // a mod picked for this install that didn't go in (ui/modparts.jsx)
   }).finally(() => { refreshInstalled(); emit(); pump(); });

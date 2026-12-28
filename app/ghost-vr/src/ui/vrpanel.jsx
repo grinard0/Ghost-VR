@@ -73,7 +73,7 @@ export function VrPanel({place, color, kind = 'picture', pad = true, lead, hint,
             <View key={c} className="gap-[8px]" style={{width: px(COL)}}>
               {presets && c === 0 ? (
                 <View className="gap-[8px]">
-                  <Text className="font-heavy text-[13px] text-soft tracking-[2px] mt-[4px]">PRESET</Text>
+                  <Text className="font-mid text-[14px] text-muted mt-[4px]">Preset</Text>
                   <SettingRow framed width={COL} focusKey="vr-preset" autoFocus color={color} label={title}
                     value={preset < 0 ? 'your own' : presets[preset][0]} set={preset !== 0} dots={[presets.length, preset]}
                     onStep={by => save(vrPresetStep(values, by, presets))} onFocus={() => setAt(null)} />
@@ -83,7 +83,7 @@ export function VrPanel({place, color, kind = 'picture', pad = true, lead, hint,
               ) : null}
               {buttons && c === 0 ? (
                 <View className="gap-[8px]">
-                  <Text className="font-heavy text-[13px] text-soft tracking-[2px] mt-[4px]">BUTTONS</Text>
+                  <Text className="font-mid text-[14px] text-muted mt-[4px]">Buttons</Text>
                   <SettingRow framed width={COL} focusKey="vr-map" autoFocus color={color} label="What each button does" opens
                     value={changed ? `${changed} changed` : 'as it is'} set={changed > 0} onPress={() => setMapping(true)} onFocus={() => setAt(null)} />
                 </View>
@@ -92,7 +92,7 @@ export function VrPanel({place, color, kind = 'picture', pad = true, lead, hint,
                 const here = keys.filter(key => vrHas(key, place.side) && !without.includes(key));
                 return here.length ? (
                   <View key={heading} className="gap-[8px]">
-                    <Text className="font-heavy text-[13px] text-soft tracking-[2px] mt-[4px]">{heading}</Text>
+                    <Text className="font-mid text-[14px] text-muted mt-[4px]">{heading}</Text>
                     {here.map(key => {
                       const r = vrRow(key), steps = r.choices.map(([v]) => v).sort((a, b) => a - b);
                       return <SettingRow key={key} framed width={COL} focusKey={`vr-${key}`} autoFocus={key === first} color={color}

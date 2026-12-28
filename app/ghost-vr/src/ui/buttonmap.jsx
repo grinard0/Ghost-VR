@@ -15,9 +15,9 @@ import {showToast} from '../app/events.js';
 
 const COL = 324;
 const COLUMNS = [
-  ['LEFT HAND', ['l2', 'l1', 'l3', 'triangle', 'square', 'create']],
-  ['RIGHT HAND', ['r2', 'r1', 'r3', 'circle', 'cross', 'options']],
-  ['DUALSENSE', BUTTONS.filter(b => b.group === 'pad').map(b => b.key)],
+  ['Left hand', ['l2', 'l1', 'l3', 'triangle', 'square', 'create']],
+  ['Right hand', ['r2', 'r1', 'r3', 'circle', 'cross', 'options']],
+  ['DualSense', BUTTONS.filter(b => b.group === 'pad').map(b => b.key)],
 ];
 
 /** `values`: the game's settings (data/vrset.js); `pad`: whether it takes the DualSense's other buttons too. */
@@ -60,7 +60,7 @@ export function ButtonMap({place, color, values, pad, onClose}) {
           <View className="flex-row gap-[28px]">
             {COLUMNS.map(([heading, keys], c) => (
               <View key={heading} className="gap-[8px]" style={{width: px(COL)}}>
-                <Text className="font-heavy text-[13px] text-soft tracking-[2px] mt-[4px]">{heading}</Text>
+                <Text className="font-mid text-[14px] text-muted mt-[4px]">{heading}</Text>
                 {keys.map(key => {
                   const [value, changed] = says(key);
                   return <SettingRow key={key} framed width={COL} focusKey={`map-${key}`} autoFocus={c === 1 && key === 'cross'} color={color}

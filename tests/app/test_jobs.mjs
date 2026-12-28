@@ -26,13 +26,14 @@ const files = {
     removeFileMod = async (job, game, report) => { globalThis.__gvPayload.push(['remove files', job.detail.id, job.steps.join(' ')]); report('remove', 1); return {}; };`,
   'apps.mjs': `export const installApp = async (job, game, report) => { globalThis.__gvPayload.push(['install app', job.detail.mod, job.steps.join(' ')]); report('tile', 1); return {tag: 'v1'}; },
     removeApp = async (job, game, report) => { globalThis.__gvPayload.push(['remove app', job.detail.mod, job.steps.join(' ')]); report('remove', 1); return {}; };`,
-  'state.mjs': "export const DATA_DIR = '/data/ghostvr', note = () => {}, setCustomType = () => {};",
+  'state.mjs': "export const DATA_DIR = '/data/ghostvr', note = () => {}, setCustomType = () => {}, prefs = {}, getState = () => ({prefs}), setPref = (key, value) => { prefs[key] = value; };",
   'steam.mjs': 'export const downloadApp = async () => {}, steamState = () => ({signedIn: false}), ownsApp = () => true, verifiedOwned = async () => null;',
   'drives.mjs': "export const drives = () => [], preferredDrive = () => ({base: '/data/ghostvr'});",
 };
 for (const [name, text] of Object.entries(files)) writeFileSync(join(stubs, name), text);
 const url = name => pathToFileURL(join(stubs, name)).href;
 const code = readFileSync(join(source, 'jobs.js'), 'utf8')
+  .replace("'./plainerror.js'", `'${pathToFileURL(join(source, 'plainerror.js')).href}'`)
   .replace("'@ps5-react/core'", `'${url('core.mjs')}'`)
   .replace("'../catalog/index.js'", `'${url('catalog.mjs')}'`)
   .replace("'./console.js'", `'${url('console.mjs')}'`)

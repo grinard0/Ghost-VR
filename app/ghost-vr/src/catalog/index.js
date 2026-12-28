@@ -9,9 +9,12 @@ import data from './catalog.json';
 import {LIST_TYPES, TYPE_ORDER} from '../theme.js';
 import {playersSayWorks, worksVersion} from '../data/works.js';
 import {customGames} from '../data/state.js';
+import {createOrders} from './order.js';
 
 export const GAMES = data.games;
 export const BUILT = data.built;
+/** Developers with more than one game here; a game's `e` is its place in it. */
+export const DEVELOPERS = data.devs || [];
 /** Every version of every game. */
 export const VERSIONS = GAMES.flatMap(game => [game, ...(game.v || [])]);
 
@@ -96,8 +99,15 @@ const RANK = {works: 0, untested: 1, fails: 2, parked: 3};
 const UEVR_RANK = {well: 0, ok: 1, poor: 2};
 
 // A to Z by the name's first letter or digit: "!N1GHT TAGGERS!" and "(Demo) ..." don't head the list.
-const sortName = name => name.replace(/^[^A-Za-z0-9]+/, '') || name;
-const byName = (a, b) => sortName(a.n).localeCompare(sortName(b.n));
+// Capitals and accents don't count either. As tools/catalog/orders.py orders them, for games that join later.
+const plainName = name => {
+  const plain = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return plain.replace(/^[^a-z0-9]+/, '') || `\uffff${plain}`;
+};
+const text = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/** The letter a game stands under from A to Z, '#' for the ones that start with a number or anything else. */
+export const letterOf = game => { const first = plainName(game.n)[0]; return first >= 'a' && first <= 'z' ? first.toUpperCase() : '#'; };
+const byName = (a, b) => text(plainName(a.n), plainName(b.n)) || text(a.n, b.n);
 
 /** Library order: working games first, then the most played on Steam, then A to Z. */
 export function byStanding(a, b) {
@@ -105,53 +115,63 @@ export function byStanding(a, b) {
     ((UEVR_RANK[a.q] ?? 3) - (UEVR_RANK[b.q] ?? 3)) || byName(a, b);
 }
 
+/** The day a game came out, counted from 2010; the middle of its year when only that is known (tools/catalog/orders.py). */
+const dayOf = game => game.d || (game.y ? Math.trunc((game.y - 2010) * 365.25) + 182 : -9999);
+
 export const SORTS = {
   standing: byStanding,
   name: byName,
-  newest: (a, b) => (b.y || 0) - (a.y || 0) || byName(a, b),
+  newest: (a, b) => dayOf(b) - dayOf(a) || byName(a, b),
 };
 
-// Both lists follow the players' list: computed again when it changes.
+/** The catalog's ready-made orders (order.js): no list is sorted while the app runs. */
+const orders = createOrders(VERSIONS, data.orders, {status: statusOf, before: {
+  name: byName, newest: SORTS.newest,
+  popular: (a, b) => ((b.p || 0) - (a.p || 0)) || ((UEVR_RANK[a.q] ?? 3) - (UEVR_RANK[b.q] ?? 3)) || byName(a, b),
+}});
+
+// Every list follows the players' list: made again when it changes.
 let listsVersion = -1;
-const typeLists = new Map();
-let working = null;
+const lists = new Map();
 function current() {
   if (listsVersion === worksVersion()) return;
   listsVersion = worksVersion();
-  typeLists.clear();
-  working = null;
+  lists.clear();
+  orders.refresh();
+}
+function listed(key, test, order = 'standing') {
+  current();
+  const name = `${key}:${order}`;
+  if (!lists.has(name)) lists.set(name, orders.of(order, test));
+  return lists.get(name);
+}
+/** Any other list: `key` names it for as long as what works stays the same, `test` picks its games. */
+export const gamesWhere = (key, test, order) => listed(`where ${key}`, test, order);
+/** One entry per game, its best version. */
+export const allGames = order => listed('all', game => !game.head, order);
+/** Some games (favourites, what's installed) in an order. */
+export function inOrder(games, order = 'standing') {
+  current();
+  const wanted = new Set(games), found = orders.of(order, game => wanted.has(game));
+  if (found.length === wanted.size) return found;
+  const known = new Set(found);   // games the player added themselves aren't in the catalog
+  return [...games.filter(game => !known.has(game)), ...found];
 }
 
 /** Every game with a version of one type, as that version, in library order. The VR mods list also has the games a
  * mod is a second way into (m: a PS5 game a payload mod puts in PS VR2, as VIVR does GTA VI). */
 const ofType = (game, type) => game.t === type || (type === 'mod' && Boolean(game.m?.includes('mod')));
-export function gamesOfType(type) {
-  current();
-  if (!typeLists.has(type)) typeLists.set(type, VERSIONS.filter(game => ofType(game, type)).sort(byStanding));
-  return typeLists.get(type);
-}
+export const gamesOfType = (type, order) => listed(`type ${type}`, game => ofType(game, type), order);
 
 /** A Home shelf's or Library sidebar's list of a VR type (theme.js LIST_ORDER): the type's games, with UEVR's
  * list also holding the VR mods, in library order. */
-const listCache = new Map();
-export function gamesOfList(key) {
-  current();
+export function gamesOfList(key, order) {
   const types = LIST_TYPES[key];
-  if (!types) return gamesOfType(key);
-  if (listCache.get(key)?.version !== listsVersion) {
-    const seen = new Set(), games = [];
-    for (const type of types) for (const game of gamesOfType(type)) if (!seen.has(game.k)) { seen.add(game.k); games.push(game); }
-    listCache.set(key, {version: listsVersion, games: games.sort(byStanding)});
-  }
-  return listCache.get(key).games;
+  return types ? listed(key, game => types.some(type => ofType(game, type)), order) : gamesOfType(key, order);
 }
 
 /** What Ghost VR makes work, one version per game. */
-export function worksList() {
-  current();
-  working ??= GAMES.map(head => familyOf(head).find(worksNow)).filter(Boolean);
-  return working;
-}
+export const worksList = order => listed('works', game => worksNow(game) && familyOf(game).find(worksNow) === game, order);
 
 export function typeCounts() {
   const counts = {};

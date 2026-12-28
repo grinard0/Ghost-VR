@@ -5,7 +5,10 @@
 // Everything shown is asked of Nexus as the page opens (data/nexus.js), the code goes to its page there.
 import {memo, useCallback, useEffect, useMemo, useState} from 'react';
 import {View, Text, Image, FocusScope, ScrollView} from '@ps5-react/core';
-import {Button, COLOR, Icon, Spinner, px, size} from '../ui/kit.jsx';
+import {Button, COLOR, CONTENT_X, Icon, Shade, Spinner, px, size} from '../ui/kit.jsx';
+import {Tile, goBeside, hasBeside} from '../ui/pageparts.jsx';
+import {HintBar} from '../../ui.jsx';
+import {view} from '../ui/look.js';
 import {TypeBadge} from '../ui/badges.jsx';
 import {Dialog} from '../ui/dialog.jsx';
 import {JobPanel} from '../ui/jobpanel.jsx';
@@ -22,11 +25,11 @@ import {cancel, enqueue, modJob} from '../data/jobs.js';
 import {useJobs} from './downloads.jsx';
 import {note} from '../data/state.js';
 
-const LEFT = 56, TEXT_W = 700;
+const LEFT = CONTENT_X, TEXT_W = 760, PIC_W = 420, PIC_H = 236;
 const KIND = ['Main file', 'Update', 'Optional', 'More'];
 
 function Head({children}) {
-  return <Text className="font-heavy text-[13px] text-muted tracking-[1.5px]">{children}</Text>;
+  return <Text className="font-mid text-[14px] text-muted">{children}</Text>;
 }
 
 /** What the look inside said, as a line: [text, tone]. */
@@ -41,7 +44,7 @@ function lookLine(look, game, file) {
 const FileRow = memo(function FileRow({file, index, state, onPress}) {
   return (
     <View focusKey={`nexusmod-file-${index}`} onPress={() => onPress(file)}
-      className="flex-row items-center h-[62px] px-[18px] gap-[14px] rounded-2xl bg-panel/85 border-2 border-line focused:border-snow focused:bg-raised" style={{width: px(760)}}>
+      className="flex-row items-center h-[62px] px-[18px] gap-[14px] rounded-2xl bg-raised/65 border-2 border-transparent focused:border-pane/70 focused:bg-lifted/90" style={{width: px(760)}}>
       <Icon name={state === 'in' ? 'check' : state === 'newer' ? 'refresh' : 'file'} size={22} color={state ? NEXUS_COLOR : COLOR.soft} />
       <View className="flex-1 gap-[2px]">
         <Text numberOfLines={1} className="font-semi text-[16px] text-snow">{fit(file.name, 120)}</Text>
@@ -100,15 +103,18 @@ const About = memo(function About({about}) {
   if (!blocks.length) return null;
   return (
     <View className="gap-[10px]">
-      <Head>FROM ITS PAGE ON NEXUS MODS</Head>
+      <Head>From its page on Nexus Mods</Head>
       {blocks.map((block, index) => (
-        <View key={index} focusable focusKey={`nexusmod-about-${index}`} className="gap-[8px] p-[20px] rounded-2xl bg-panel/85 border border-line focused:border-snow" style={{width: px(760)}}>
+        <View key={index} focusable focusKey={`nexusmod-about-${index}`} className="gap-[8px] p-[20px] rounded-2xl bg-raised/65 border-2 border-transparent focused:border-pane/70" style={{width: px(760)}}>
           {block.map((one, n) => <Text key={n} className={one.head ? 'font-heavy text-[17px] leading-[24px] text-snow' : 'font-inter text-[15px] leading-[22px] text-soft'}>{one.text}</Text>)}
         </View>
       ))}
     </View>
   );
 });
+
+/** L1 and R1 to the mod before and after in the list, of the same game. */
+const goBesideMod = (nav, params, action) => goBeside({replace: (route, next) => nav.replace(route, {...next, key: params.key})}, 'nexusMod', params, 'id', action);
 
 export function NexusModScreen({params, hide, covered}) {
   const nav = useNav();
@@ -173,7 +179,7 @@ export function NexusModScreen({params, hide, covered}) {
   if (mod === undefined || mod === null) {
     return (
       <FocusScope autoFocus focusKey="nexusmod-wait" inert={covered} onBack={back}>
-        <View className={hide ? 'hidden' : 'absolute gap-[16px]'} style={{left: px(LEFT), top: px(120), width: px(TEXT_W)}}>
+        <View className={hide ? 'hidden' : 'absolute gap-[16px]'} style={{left: px(LEFT), top: px(96), width: px(TEXT_W)}}>
           {error || mod === null ? (
             <>
               <Text className="font-heavy text-[28px] text-snow">{mod === null ? 'This mod isn’t on Nexus Mods any more' : 'Nexus Mods didn’t answer'}</Text>
@@ -204,25 +210,26 @@ export function NexusModScreen({params, hide, covered}) {
   if (inside) actions.push(<ActionButton key="remove" prefix="nexusmod" autoFocus={!actions.length} action={{key: 'remove', icon: 'trash', label: 'Remove', sure: true, onPress: () => remove(null)}} />);
   if (!here) actions.push(<Button key="game" primary color={color} icon="library" label="Game page" autoFocus onPress={() => nav.push('game', {key: game.k})} />);
   actions.push(<Button key="page" focusKey="nexusmod-page" icon="globe" label="Its page" autoFocus={!actions.length} onPress={() => setLink(true)} />);
-  const facts = [mod.by && `by ${mod.by}`, mod.version && `v${mod.version.replace(/^v/i, '')}`, `${shortCount(mod.likes)} likes`, `${shortCount(mod.downloads)} downloads`, mod.updated && `updated ${mod.updated}`].filter(Boolean).join('  ·  ');
   const state = file => (inside?.files.some(had => had.id === file.id) ? 'in' : update?.id === file.id ? 'newer' : null);
   return (
-    <FocusScope autoFocus restoreFocus focusKey={`nexusmod-${mod.id}`} inert={covered} onBack={back}>
+    <FocusScope autoFocus restoreFocus focusKey={`nexusmod-${mod.id}`} inert={covered} onBack={back}
+      onAction={action => goBesideMod(nav, params, action)}>
       <View className={hide ? 'hidden' : 'absolute inset-0'}>
-        <ScrollView className="absolute inset-0">
-          <View style={{marginLeft: px(LEFT), width: px(1280 - 2 * LEFT)}}>
+        <Shade />
+        <ScrollView className="absolute inset-0" revealInsets={{top: 90, bottom: 74}}>
+          <View style={{marginLeft: px(LEFT), width: px(view.w - 2 * LEFT)}}>
             {mod.picture && !broken && !hide ? (
-              <View className="absolute right-0 rounded-2xl overflow-hidden bg-raised" style={{top: px(104), width: px(400), height: px(225)}}>
-                <Image source={{uri: mod.picture}} resizeMode="cover" onError={() => setBroken(true)} style={{width: px(400), height: px(225)}} />
+              <View className="absolute right-0 rounded-2xl overflow-hidden bg-raised" style={{top: px(70), width: px(PIC_W), height: px(PIC_H)}}>
+                <Image source={{uri: mod.picture}} resizeMode="cover" onError={() => setBroken(true)} style={{width: px(PIC_W), height: px(PIC_H)}} />
               </View>
             ) : null}
-            <View scrollAnchor className="gap-[14px]" style={{paddingTop: px(104), width: px(TEXT_W)}}>
+            <View scrollAnchor className="gap-[14px]" style={{paddingTop: px(70), width: px(TEXT_W)}}>
               <View className="flex-row items-center gap-[10px] h-[34px]">
                 <TypeBadge game={game} size="lg" />
                 <Text numberOfLines={1} className="font-semi text-[16px] text-soft">{fit(game.n, 120)}</Text>
               </View>
-              <Text numberOfLines={2} className="font-heavy text-[42px] leading-[48px] text-snow tracking-[-0.5px]">{fit(mod.name, 120)}</Text>
-              <Text numberOfLines={1} className="font-mid text-[16px] text-soft">{fit(facts, 200)}</Text>
+              <Text numberOfLines={2} className="font-heavy text-[38px] leading-[44px] text-snow tracking-[-0.5px]">{fit(mod.name, 120)}</Text>
+              {mod.by ? <Text numberOfLines={1} className="font-mid text-[16px] text-soft">{fit(`by ${mod.by}`, 200)}</Text> : null}
               {mod.summary ? <Text numberOfLines={3} className="font-mid text-[17px] leading-[24px] text-snow">{fit(mod.summary)}</Text> : null}
               {lines.map(([text, tone]) => (
                 <Text key={text} numberOfLines={3} className={tone === 'warn' ? 'font-mid text-[15px] leading-[21px] text-warn' : tone === 'soft' ? 'font-mid text-[15px] leading-[21px] text-soft' : 'font-semi text-[15px] leading-[21px]'}
@@ -232,18 +239,24 @@ export function NexusModScreen({params, hide, covered}) {
               {!running && job?.state === 'failed' && job.error !== 'Cancelled' ? <Text numberOfLines={3} className="font-semi text-[15px] text-bad">{fit(`Last try stopped: ${job.error}`)}</Text> : null}
               <View className="h-[4px]" />
               <FocusScope focusKey="nexusmod-actions" wrap>
-                <View className="flex-row flex-wrap gap-[12px]" style={{width: px(1280 - 2 * LEFT)}}>
+                <View className="flex-row flex-wrap gap-[12px]" style={{width: px(view.w - 2 * LEFT)}}>
                   {running ? <Button focusKey="nexusmod-stop" icon="close" label="Stop" autoFocus onPress={() => cancel(running.id)} /> : actions}
                 </View>
               </FocusScope>
             </View>
-            <View className="gap-[14px]" style={{marginTop: px(26)}}>
+            <View className="gap-[14px]" style={{marginTop: px(20)}}>
+              <View className="flex-row flex-wrap gap-[10px]">
+                <Tile icon="star" color="#ffcb45" title={shortCount(mod.likes)} line="likes" />
+                <Tile icon="download" color="#18c6d0" title={shortCount(mod.downloads)} line="downloads" />
+                {mod.version || mod.updated ? <Tile icon="clock" color="#8fb0ff" title={fit(mod.version ? `v${mod.version.replace(/^v/i, '')}` : mod.updated, 28)} line={mod.version && mod.updated ? `updated ${mod.updated}` : 'newest version'} /> : null}
+                {main?.size ? <Tile icon="drive" color="#ff8a5c" title={size(main.size)} line="main file" /> : null}
+              </View>
               {mod.needs.length ? (
                 <View className="gap-[8px]">
-                  <Head>IT NEEDS</Head>
+                  <Head>It needs</Head>
                   {mod.needs.map((need, index) => (
                     <View key={`${need.id}-${index}`} focusKey={`nexusmod-need-${index}`} onPress={need.id && need.here ? () => nav.push('nexusMod', {key: game.k, id: need.id}) : () => {}}
-                      className="flex-row items-center h-[56px] px-[18px] gap-[14px] rounded-2xl bg-panel/85 border-2 border-line focused:border-snow focused:bg-raised" style={{width: px(760)}}>
+                      className="flex-row items-center h-[56px] px-[18px] gap-[14px] rounded-2xl bg-raised/65 border-2 border-transparent focused:border-pane/70 focused:bg-lifted/90" style={{width: px(760)}}>
                       <Icon name={need.id && here && nexusModIn(game, mod.gid, need.id) ? 'check' : 'addon'} size={20} color={COLOR.soft} />
                       <Text numberOfLines={1} className="font-semi text-[15px] text-snow">{fit(need.name, 100)}</Text>
                       <Text numberOfLines={1} className="flex-1 font-mid text-[13px] text-muted">{fit(need.id && need.here ? need.why || 'On Nexus Mods' : need.why || 'Not on Nexus Mods', 150)}</Text>
@@ -254,16 +267,17 @@ export function NexusModScreen({params, hide, covered}) {
               ) : null}
               {mod.files.length ? (
                 <View className="gap-[8px]">
-                  <Head>{`FILES (${mod.files.length})`}</Head>
+                  <Head>{`Files (${mod.files.length})`}</Head>
                   {mod.files.slice(0, 30).map((file, index) => <FileRow key={file.id} file={file} index={index} state={state(file)} onPress={here && !why ? setOpen : () => setLink(true)} />)}
                 </View>
               ) : null}
               <About about={mod.about} />
               <Text className="font-mid text-[13px] leading-[19px] text-muted" style={{width: px(760)}}>The mod, its picture and its words are its maker’s, shown from Nexus Mods. Ghost VR only puts its files in the game.</Text>
-              <View className="h-[100px]" />
+              <View className="h-[90px]" />
             </View>
           </View>
         </ScrollView>
+        <HintBar items={[...(hasBeside(params, 'id') ? [['shoulders', 'Previous and next mod']] : []), ['circle', 'Back']]} />
         {open ? <FileDialog file={open} inside={state(open) === 'in'} look={fileLook} game={game} color={color} onClose={() => setOpen(null)}
           onInstall={() => install(open, fileLook)} onRemove={() => remove(open)} /> : null}
         {choose ? <ChooseDialog names={choose.names} color={color} onClose={() => setChoose(null)} onPick={name => install(choose.file, null, name)} /> : null}

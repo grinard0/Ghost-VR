@@ -28,7 +28,7 @@ export function FixSettings({fix, width = 600, rows = 7, box = true}) {
     <View className="gap-[4px]">
       {lines.map(([name, value], index) => (
         <View key={name} focusable={long} focusKey={long ? `fix-line-${index}` : undefined}
-          className="flex-row items-center min-h-[30px] px-[12px] py-[4px] gap-[14px] rounded-lg bg-ink/60 border-2 border-transparent focused:border-snow">
+          className="flex-row items-center min-h-[30px] px-[12px] py-[4px] gap-[14px] rounded-lg bg-ink/60 border-2 border-transparent focused:border-pane/70">
           <Text numberOfLines={1} className="font-mid text-[14px] leading-[18px] text-muted" style={{width: px(width * 0.46)}}>{name}</Text>
           <Text numberOfLines={3} className="flex-1 font-semi text-[14px] leading-[18px] text-snow">{value}</Text>
         </View>
@@ -39,7 +39,7 @@ export function FixSettings({fix, width = 600, rows = 7, box = true}) {
 }
 
 /** The code that links this console to a Discord name. It closes by itself once the code was typed there. */
-export function LinkDiscordDialog({color = COLOR.accent, onClose}) {
+export function LinkDiscordDialog({color = COLOR.accentHi, onClose}) {
   const [code, setCode] = useState(null);   // {code, until}
   const [error, setError] = useState('');
   const [round, setRound] = useState(0);

@@ -4,12 +4,13 @@
 // whatever game has focus. Two lights run over the lens: low left in the game's VR type colour, high right in the
 // most vivid colour of its art. Home, Mods and the game and mod pages show the game's art too, clear at the top
 // right and melting into the night on the left and below (bg-veil is the night with that corner cut away). With no
-// game in focus the lens has its own colours. New art fades in over the old; nothing else here moves: a moving
-// full-screen layer would repaint the whole frame on the PS5's software renderer. The controller's light bar
-// follows the type colour.
+// game in focus the lens has its own colours. The night and the art are layers the graphics chip draws under the rest,
+// so new art fades in over the old without repainting a pixel of what is over it; nothing else here moves. The
+// controller's light bar follows the type colour.
 import {memo, useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {View, Image, Controller, motion} from '@ps5-react/core';
 import night from '../../assets/bg-night.png';
+import black from '../../assets/bg-black.png';
 import coat from '../../assets/bg-coat.png';
 import near from '../../assets/bg-near.png';
 import far from '../../assets/bg-far.png';
@@ -17,16 +18,8 @@ import veil from '../../assets/bg-veil.png';
 import {coverOf, loadHero} from '../art.js';
 import {typeOf} from '../theme.js';
 import {prefs} from '../data/state.js';
-
-function createStore(initial) {
-  let value = initial;
-  const listeners = new Set();
-  return {
-    get: () => value,
-    set(next) { value = next; for (const listener of listeners) listener(); },
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-  };
-}
+import {theme} from './look.js';
+import {createStore} from './store.js';
 
 /** {game, color, hero, banner, bright}: the game the light comes from, its art colour, its hero art (or a mod's own
  * banner), and whether the screen shows the art itself or only its light. */
@@ -76,22 +69,25 @@ const FULL = {position: 'absolute', left: 0, top: 0, width: 1920, height: 1080};
 const ART = {position: 'absolute', right: 0, top: 0, width: 1500, height: 850};   // clear of what bg-veil covers
 const FADE = {type: 'tween', duration: 0.3, ease: 'easeOut'};
 
-/** The game's art: the next picture fades in over the last once it's there, then the last one goes. */
-function Art({uri}) {
+/** The night with the game's art over it: the next picture fades in over the last once it's there, then the last one goes.
+ * Each picture is a layer (PS5 React docs/IMAGES.md): it fades on its own only right over another one, so all of them are
+ * children of one view, the night first. */
+function Art({uri, base}) {
   const id = useRef(0);
   const [layers, setLayers] = useState([]);   // [{id, uri, ready}], at most the last one and the next
   useEffect(() => {
-    setLayers(now => (now[now.length - 1]?.uri === uri ? now
+    setLayers(now => (!uri ? (now.length ? [] : now) : now[now.length - 1]?.uri === uri ? now
       : [...now.filter(layer => layer.ready).slice(-1), {id: ++id.current, uri, ready: false}]));
   }, [uri]);
   const ready = done => setLayers(now => now.map(layer => (layer.id === done ? {...layer, ready: true} : layer)));
   const settled = done => setLayers(now => (now.length > 1 && now[now.length - 1].id === done ? now.slice(-1) : now));
   return (
-    <View style={ART} className="overflow-hidden">
+    <View className="absolute inset-0">
+      <Image layer source={base} resizeMode="stretch" style={FULL} />
       {layers.map(layer => (
-        <motion.View key={layer.id} className="absolute inset-0" initial={{opacity: 0}} animate={{opacity: layer.ready ? 1 : 0}}
+        <motion.View key={layer.id} style={ART} initial={{opacity: 0}} animate={{opacity: layer.ready ? 1 : 0}}
           transition={prefs.motion ? FADE : {duration: 0}} onAnimationComplete={() => { if (layer.ready) settled(layer.id); }}>
-          <Image source={{uri: layer.uri}} resizeMode="cover" onLoad={() => ready(layer.id)} onError={failedHero}
+          <Image layer source={{uri: layer.uri}} resizeMode="cover" onLoad={() => ready(layer.id)} onError={failedHero}
             style={{position: 'absolute', left: 0, top: 0, width: ART.width, height: ART.height}} />
         </motion.View>
       ))}
@@ -101,18 +97,20 @@ function Art({uri}) {
 
 export const Backdrop = memo(function Backdrop() {
   const {game, color, hero, bright} = useSyncExternalStore(ambient.subscribe, ambient.get);
-  const type = typeOf(game);
+  const type = typeOf(game), {night: starry, wash} = theme();
+  const art = hero && bright && prefs.art !== false;
   useEffect(() => () => { try { Controller.resetLightBar(); } catch { /* a nicety */ } }, []);
   return (
     <View className="absolute inset-0 bg-ink overflow-hidden" pointerEvents="none">
-      <Image source={night} style={FULL} />
-      {hero && bright ? <><Art uri={hero} /><Image source={veil} style={FULL} /></> : null}
+      <Art uri={art ? hero : null} base={starry ? night : black} />
+      {art ? <Image source={veil} style={starry ? FULL : {...FULL, tintColor: '#000000'}} /> : null}
+      {wash ? <View className="absolute inset-0" style={{backgroundColor: wash}} /> : null}
       {game ? (
         <>
-          <Image source={near} style={{...FULL, tintColor: type.color, opacity: (hero && bright ? 0.75 : 1) * (type.color === '#ffffff' ? 0.5 : 1)}} />
-          {hero && bright ? null : <Image source={far} style={{...FULL, tintColor: color || type.color}} />}
+          <Image source={near} style={{...FULL, tintColor: type.color, opacity: (art ? 0.75 : 1) * (type.color === '#ffffff' ? 0.5 : 1) * (starry ? 1 : 0.4)}} />
+          {art ? null : <Image source={far} style={{...FULL, tintColor: color || type.color, opacity: starry ? 1 : 0.4}} />}
         </>
-      ) : <Image source={coat} style={FULL} />}
+      ) : <Image source={coat} style={starry ? FULL : {...FULL, opacity: 0.3}} />}
     </View>
   );
 });
