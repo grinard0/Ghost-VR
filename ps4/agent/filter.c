@@ -199,7 +199,7 @@ void filter_frame(const struct vr_frame *f, u32 vw, u32 vh) {
   aniso_report(now);
   if (g_f.off)
     return;
-  const float sharp = setting(VRSET_SHARPEN), smooth = setting(VRSET_SMOOTH);
+  const float sharp = setting_now(VRSET_SHARPEN), smooth = setting_now(VRSET_SMOOTH);
   const int changed = sharp != g_f.sharp || smooth != g_f.smooth;
   g_f.sharp = sharp, g_f.smooth = smooth, g_f.fxaa = smooth > 1 ? 1 : smooth;
   if (sharp <= 0 && smooth <= 0)

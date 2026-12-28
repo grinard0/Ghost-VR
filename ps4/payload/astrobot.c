@@ -25,8 +25,10 @@ struct a_astro {
   uint32_t refresh_hz; /* 90, or 0 for 120 */
   uint32_t pads;       /* pad_options() */
   uint64_t game_base;  /* the eboot's image base */
+  uint32_t view;       /* 1: the water decals' and particles' changes are in, the game is told PS VR2's field of view */
+  uint32_t spare;
 };
-_Static_assert(sizeof(struct a_astro) == 24, "agent astro settings ABI");
+_Static_assert(sizeof(struct a_astro) == 32, "agent astro settings ABI");
 static struct a_astro *g_astro_mirror; /* in the agent's image before it goes in, NULL: not in */
 static uint64_t g_astro_at;            /* the same in the game */
 
@@ -910,18 +912,19 @@ static const struct code_change k_view_changes[] = {
     {0xf606ca, 0x00341ebe0d10f8c5ull, 0x00341eae0d10f8c5ull}, /* vmovups 0x12a2590 -> 0x12a2580 */
 };
 #define VIEW_NCHANGES (sizeof k_view_changes / sizeof k_view_changes[0])
-static void patch_view_fix(pid_t pid) {
+static int patch_view_fix(pid_t pid) {
   uint64_t base = astro_mapbase(pid), held;
   if (!base)
-    return;
+    return 0;
   /* both or neither: one alone would leave the rect half swapped */
   unsigned bad = patch_code(pid, base, k_view_changes, VIEW_NCHANGES, &held);
   if (bad < VIEW_NCHANGES) {
     say("water decals: 0x%x holds 0x%lx, not the stock build's: left alone",
         k_view_changes[bad].at, (unsigned long)held);
-    return;
+    return 0;
   }
   say("water decals: drawn over each eye's whole view (not the centre view's)");
+  return 1;
 }
 
 /* ---- particles in both eyes ----
@@ -956,18 +959,19 @@ static const struct code_change k_particle_changes[] = {
     {0xfbeba2, 0x808e1879c2c40000ull, 0x808e1879c2c4c116ull},
 };
 #define PARTICLE_NCHANGES (sizeof k_particle_changes / sizeof k_particle_changes[0])
-static void patch_particles(pid_t pid) {
+static int patch_particles(pid_t pid) {
   uint64_t base = astro_mapbase(pid), held;
   if (!base)
-    return;
+    return 0;
   /* all or none: a part would run half the old instructions, half the new */
   unsigned bad = patch_code(pid, base, k_particle_changes, PARTICLE_NCHANGES, &held);
   if (bad < PARTICLE_NCHANGES) {
     say("particles: 0x%x holds 0x%lx, not the stock build's: left alone",
         k_particle_changes[bad].at, (unsigned long)held);
-    return;
+    return 0;
   }
   say("particles: each eye's own view extents (were the other eye's)");
+  return 1;
 }
 
 static void patch_frame_rate(pid_t pid) {
@@ -1194,12 +1198,24 @@ static int patch_shadow_list(pid_t pid, unsigned list) {
 
 /* Astro Bot's scene files, copied with the distances and shadow sizes asked for, into the mods
  * overlay's folder (OUT_DIR/mods/CUSA12392/data/multi_platformer/spx), which the agent's mods.c opens
- * in place of the game's own. Made before the overlay is mounted (main.c, before mount_mods): the
- * overlay only mounts a folder that exists. Nothing asked for: the copies of an earlier run are
- * removed, so the game's own are read. g_scene_list: the shadow list to step up at the entry point
- * (-1 none); g_scene_more: the room the larger maps take in the render targets' pool. */
+ * in place of the game's own (it looks for a copy at each open, through the overlay).
+ * Two steps, as AstroBotVR2 does them (its patch_scenes, at the entry point):
+ *  - astro_scenes_prepare (main.c, before mount_mods): the settings read, an earlier run's copies
+ *    removed and the folder made, since the overlay only mounts a folder that exists. Milliseconds.
+ *  - astro_scenes_copy (astro_patch): the copies made while the game waits at its entry point, so
+ *    before it reads a scene. Copying the 100 files took 2 s on a console (758), and made before the
+ *    attach it let the game run past its entry point: "entry: not reached in 5000 ms (the game had
+ *    started ...)", the agent in through the traps, and none of the module's entry point changes in
+ *    (the eyes stayed 1440x1536 at 60 fps). Now a copy that isn't 1.00 gets no copies either.
+ * Nothing asked for: the copies of an earlier run are removed, so the game's own are read.
+ * g_scene_list: the shadow list to step up at the entry point (-1 none); g_scene_more: the room the
+ * larger maps take in the render targets' pool. */
 static int g_scene_list = -1;
 static uint64_t g_scene_more;
+static struct {
+  int wanted, list, shadows;
+  double lod, far;
+} g_spx;
 static void spx_remove(const char *dir, int depth) {
   DIR *d = opendir(dir);
   if (!d)
@@ -1222,6 +1238,7 @@ static void spx_remove(const char *dir, int depth) {
 }
 static void astro_scenes_prepare(int on) {
   g_scene_list = -1, g_scene_more = 0;
+  memset(&g_spx, 0, sizeof g_spx);
   double lod = on ? read_setting("lod.txt") : 1.0;
   lod = lod > 0 ? clampd(lod, SPX_LOD_MIN, SPX_LOD_MAX) : SPX_LOD_DEFAULT;
   double shadows_d = on ? read_setting("shadows.txt") : 0;
@@ -1242,23 +1259,33 @@ static void astro_scenes_prepare(int on) {
   mkdir(OUT_DIR "/mods", 0777), mkdir(OUT_DIR "/mods/" ASTRO_TID, 0777);
   mkdir(OUT_DIR "/mods/" ASTRO_TID "/data", 0777);
   mkdir(OUT_DIR "/mods/" ASTRO_TID "/data/multi_platformer", 0777);
+  g_spx.wanted = 1, g_spx.list = list, g_spx.shadows = shadows, g_spx.lod = lod, g_spx.far = far;
+}
+
+/* astro_patch, the game stopped at its entry point: the copies astro_scenes_prepare planned */
+static void astro_scenes_copy(void) {
+  if (!g_spx.wanted)
+    return;
+  g_spx.wanted = 0;
   time_t t0 = time(NULL);
   g_spx_files = g_spx_changed = 0;
-  if (spx_copy(SPX_GAME, SPX_OUT, lod, shadows, far, 0) != 0) {
+  if (spx_copy(SPX_GAME, SPX_OUT, g_spx.lod, g_spx.shadows, g_spx.far, 0) != 0) {
     spx_remove(SPX_OUT, 0);
     say("scenes: copying the game's files failed: the game's own");
     return;
   }
+  int list = g_spx.list;
   g_scene_list = list;
   if (list >= 0) {
     uint64_t size = k_shadow_lists[list].size;
     g_scene_more = k_shadow_lists[list].maps * (size * size - 2048 * 2048) * 4;
   }
   say("scenes: shadow maps %s%u, shadows reaching %.1f m (the game's 10), the first three detail "
-      "distances x%.2f: %u values in %u files, opened from the mods overlay (%lds)",
+      "distances x%.2f: %u values in %u files, opened from the mods overlay (%lds, the game waiting at "
+      "its entry point)",
       list >= 0 ? "a step up, the headset's 2048 -> " : "the game's, ",
-      shadows ? (unsigned)shadows : 2048, SPX_FAR_HMD * far, lod, g_spx_changed, g_spx_files,
-      (long)(time(NULL) - t0));
+      g_spx.shadows ? (unsigned)g_spx.shadows : 2048, SPX_FAR_HMD * g_spx.far, g_spx.lod, g_spx_changed,
+      g_spx_files, (long)(time(NULL) - t0));
 }
 
 /* ---- the module's entry points (main.c) ---- */
@@ -1283,6 +1310,7 @@ static int astro_wanted(const char *tid) {
 
 /* main.c, before the mods overlay is mounted for a game */
 static void astro_before_mount(const char *tid) {
+  g_spx.wanted = 0;
   if (!strcmp(tid, ASTRO_TID))
     astro_scenes_prepare(astro_wanted(tid));
 }
@@ -1324,6 +1352,7 @@ static void astro_settings(pid_t pid, const char *tid, uint64_t lo) {
 static void astro_patch(pid_t pid) {
   if (!g_astro_mirror)
     return;
+  astro_scenes_copy(); /* before the game reads a scene's settings */
   if (g_scene_list >= 0 && !patch_shadow_list(pid, (unsigned)g_scene_list))
     g_scene_more = 0; /* the copies' larger sizes then mean nothing to the game: its own */
   patch_resolution(pid, g_scene_more); /* before the game makes a render target */
@@ -1332,9 +1361,31 @@ static void astro_patch(pid_t pid) {
   else /* the agent has no 90/120 fps pacing (AstroBotVR2's hooks.c): the game's own 60, its budget for it */
     say("frame rate: 60 fps, reprojected to 120 Hz (this TGOVR has no 90/120 fps pacing yet)"),
         patch_budget(pid, 60);
-  patch_view_fix(pid);
-  patch_particles(pid);
+  /* PS VR2's lopsided field of view (1.84 out, 0.95 in), as AstroBotVR2 tells the game, only with both
+   * of the changes written for it: without them the water's puddles show in one eye and the particles
+   * vanish toward the nose. Before the game asks (sceHmdGetFieldOfView, hmd.c vr_title_fov). */
+  int water = patch_view_fix(pid), particles = patch_particles(pid);
+  if (water && particles && g_astro_at) {
+    uint32_t view = 1;
+    kernel_proc_copyin(pid, &view, g_astro_at + offsetof(struct a_astro, view), 4);
+    say("field of view: the game is told PS VR2's (out 1.8418 in 0.9472 up and down 1.3290), not PS VR's");
+  } else
+    say("field of view: PS VR's, as for every PS4 game (the water decals' and particles' changes aren't in)");
   patch_aniso(pid);
   patch_gadget(pid);
   patch_head(pid);
+}
+
+/* main.c, the agent in through the traps: the game ran past its entry point before TGOVR stopped it, so
+ * none of astro_patch's changes could go in (the eyes' size and the render targets' pools are set before
+ * the game makes them). The pads' and the motor's parts are the agent's and still act. */
+static void astro_entry_missed(void) {
+  if (!g_astro_mirror)
+    return;
+  g_spx.wanted = 0;
+  say("astro: the game ran past its entry point before TGOVR stopped it: its own 1440x1536 eyes, 60 fps and "
+      "PS VR's field of view this start, no scene copies, water, particles, anisotropic filtering, gadget or "
+      "head changes. Close it and start it again for the extras.");
+  notify("Astro Bot started before Ghost VR could stop it, so its extras (sharper picture, 120 fps, PS VR2's "
+         "field of view) are off this time. Close the game and start it again.");
 }

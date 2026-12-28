@@ -41,7 +41,10 @@ function vrdbArt(game, part, width) {
   return id ? `${VRDB_JPEG}${id}.webp&w=${width}` : null;
 }
 
-const tmdb = game => game.t === 'psvr' && game.a && !game.a.startsWith('~');
+// A PS4 tmdb folder: every PS4 game's own, and a community port of a PS4 game shows its Sony art too
+// (DRIVECLUB through DriveClub Recomp, tools/catalog/community.json art_ps4).
+const TMDB_FOLDER = /^[A-Z]{4}\d{5}_00\/\d+\/i_[0-9a-f]+$/;
+const tmdb = game => Boolean(game.a) && !game.a.startsWith('~') && (game.t === 'psvr' || TMDB_FOLDER.test(game.a));
 const storeText = game => (game.a || '').replace(/^~/, '');
 
 /** The card picture: a PS4 icon0 or Meta cover (square), a PS5 or Steam portrait capsule, a Viveport

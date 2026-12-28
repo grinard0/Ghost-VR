@@ -19,6 +19,9 @@
  * size eye at 1.3x, EASU 30.31 / 0.915, Catmull-Rom 30.19, one bilinear sample 29.21, and Hmd2
  * reading the game's texture itself (the old way) 29.42 / 0.901. filter 3: Catmull-Rom, for a player who picks it.
  *
+ * Frames whose layers all take Lanczos-3 (the default) go through strips.c instead, the same filter at a
+ * fraction of the reads; this one does the rest: another upscaler picked, a multisampled texture.
+ *
  * Built for the PS4's GPU (gfx701) by tools/gcn_cc.py into agent/compose_gcn.h; on the host,
  * tests/ps4/test_compose.c runs the same code.
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -47,13 +50,27 @@ struct ck_layer {
   float sx, ox, sy, oy; /* 48: u = tan x * sx + ox, v = tan y * sy + oy */
   float amul, aadd;     /* 64: alpha = a * amul + aadd */
   float cellx, celly;   /* 72: shown only where |tan x|, |tan y| are inside (a near picture's cell) */
-  float rmul, radd;     /* 80: a round edge: alpha times clamp(|tan| * rmul + radd) */
+  float rmul, radd;     /* 80: a round edge: alpha times clamp(|tan| * rmul + radd) (an inner picture, or the outer one it replaces) */
   float tw, th;         /* 88: the texture's size, texels */
   float x0, y0, x1, y1; /* 96: the texels this eye may read (its half of a shared texture) */
   int filter;           /* 112: 3 Catmull-Rom, 2 Lanczos-3, 1 EASU, 0 one bilinear sample */
   int filter0;          /* 116: the same, left of ck.split (the compare view) */
-  int pad[2];
+  int strip0, strip1;   /* 120: strips.c: the columns of strips it is in, the first and one past the last */
 };
+
+/* One row of the eye picture read from one layer by strips.c (agent/compose.c rows_build): Lanczos-3 over the
+ * six texel rows base - 2 to base + 3, whose weights add up to 1. base STRIP_NONE: the layer isn't on this row. */
+struct strip_row {
+  float w[6];
+  int base;
+  float ty; /* the row's view tangent */
+};
+#define STRIP_NONE (-0x10000)
+#ifdef __AMDGPU__
+#define ROWS __attribute__((address_space(4))) const struct strip_row
+#else
+#define ROWS const struct strip_row
+#endif
 
 /* One eye's dispatch (agent/compose.c struct cc: 224 bytes, then the layers) */
 struct ck {
@@ -69,19 +86,28 @@ struct ck {
   float gain[3], saturation; /* 160 */
   int look;                 /* 176: 1 when one of them is set */
   int menu;                 /* 180: 1 while the menu is open */
-  int pad1[2];
+  int hud;                  /* 184: a game's HUD on its own panel (agent/dc128_gpu.c): 1 blended in light, 2 in the encoded values */
+  float paper;              /* 188: the HDR look: what white is shown at, on display values (0: off), so that lamps and the sun stand out over it */
   float area[4];            /* 192: the cone the upscaler is kept to (look.h look_area, agent/gaze.c); n = 0: everywhere */
   float blind[2];           /* 208: the blinders (core/comfort.h): dark past this view tangent, times this; 0: none */
-  float pad2[2];
-  struct ck_layer layer[4]; /* 224 (a layer begins on 32 bytes, as its T# does) */
-  int8 panel;               /* 736: the settings menu in the headset (agent/menu.c), RGBA8, alpha not multiplied in */
-  int4 panels;              /* 768: its S# */
-  float prow[3][4];         /* 784: view tangent -> its u, v (core/vrmenu.h vrm_rows) */
+  float lights;             /* 216: how much more a light gets than that: 1 / paper - 1 */
+  float pad2;
+  struct ck_layer layer[8]; /* 224 (a layer begins on 32 bytes, as its T# does; agent/vr.h VR_MAX_LAYERS) */
+  int8 panel;               /* 1248: the settings menu in the headset (agent/menu.c), RGBA8, alpha not multiplied in */
+  int4 panels;              /* 1280: its S# */
+  float prow[3][4];         /* 1296: view tangent -> its u, v (core/vrmenu.h vrm_rows) */
+  int8 hudt;                /* 1344: the HUD: its colours with the alpha multiplied in, and how much it covers */
+  int4 huds;                /* 1376 */
+  float hrow[3][4];         /* 1392 */
+  float hudtexel[2];        /* 1440: a texel's width and height in u, v */
+  ROWS *rows[4];            /* 1448: strips.c: per layer, a strip_row for each row of the eye picture */
 };
 /* the agent writes these by its own struct: the two must agree */
 _Static_assert(sizeof(struct ck_layer) == 128, "a layer");
 _Static_assert(__builtin_offsetof(struct ck, area) == 192 && __builtin_offsetof(struct ck, layer) == 224 &&
-               __builtin_offsetof(struct ck, panel) == 736 && __builtin_offsetof(struct ck, prow) == 784, "agent/compose.c struct cc");
+               __builtin_offsetof(struct ck, panel) == 1248 && __builtin_offsetof(struct ck, prow) == 1296 &&
+               __builtin_offsetof(struct ck, hudt) == 1344 && __builtin_offsetof(struct ck, hrow) == 1392 &&
+               __builtin_offsetof(struct ck, rows) == 1448 && sizeof(struct strip_row) == 32, "agent/compose.c struct cc");
 
 #ifdef __AMDGPU__
 #define K __attribute__((address_space(4))) const struct ck
@@ -328,6 +354,21 @@ static inline __attribute__((always_inline)) float4 layer_colour(KL *l, int filt
   return c;
 }
 
+/* sRGB both ways (gpu/dc128.c has the same) */
+static inline __attribute__((always_inline)) float to_light(float v) { return v <= 0.04045f ? v * (1.0f / 12.92f) : LOOK_POW((v + 0.055f) * (1.0f / 1.055f), 2.4f); }
+static inline __attribute__((always_inline)) float from_light(float v) {
+  return v <= 0.0031308f ? mx(v, 0.0f) * 12.92f : mn(1.055f * LOOK_POW(v, 1.0f / 2.4f) - 0.055f, 1.0f);
+}
+/* the HUD's panel over what is there, as the game would have blended it */
+static inline __attribute__((always_inline)) float hud_over(float under, float hud, float cover, int light) {
+  float plain = hud + under * (1.0f - cover);
+  return light ? from_light(to_light(hud) + to_light(sat(under)) * (1.0f - cover)) : mn(plain, 1.0f);
+}
+
+#define HDR_KNEE 0.72f /* on display values: a bright road or a cloud stays below it */
+
+static inline __attribute__((always_inline)) void finish_pixel(K *k, float4 c, float tx, float ty, int plain, int x, int y);
+
 static inline void compose_pixel(K *k, int x, int y) {
   if (x >= k->w || y >= k->h)
     return;
@@ -339,7 +380,7 @@ static inline void compose_pixel(K *k, int x, int y) {
   float share = k->area[2] != 0 && !plain ? look_area(tx, ty, k->area[0], k->area[1], k->area[2], k->area[3]) : 1.0f;
   float4 c = layer_colour(&k->layer[0], FILTER(&k->layer[0]), share, tx, ty, 0);
   float r = SQRT(tx * tx + ty * ty);
-  for (int i = 1; i < 4; i++) {
+  for (int i = 1; i < 8; i++) {
     if (i >= k->nlayers)
       break;
     KL *l = &k->layer[i];
@@ -348,8 +389,21 @@ static inline void compose_pixel(K *k, int x, int y) {
       continue; /* outside the layer (or its cell): nothing */
     float4 s = layer_colour(l, FILTER(l), share, tx, ty, 1);
     float a = s.w * l->amul + l->aadd;
-    a *= sat(r * l->rmul + l->radd); /* a round layer's edge (a WideNear near picture) */
+    a *= sat(r * l->rmul + l->radd); /* a round layer's edge (a near or inner picture, or the outer one it replaces) */
     c.x += (s.x - c.x) * a, c.y += (s.y - c.y) * a, c.z += (s.z - c.z) * a;
+  }
+  finish_pixel(k, c, tx, ty, plain, x, y);
+}
+
+/* the layers' colour at view tangent (tx, ty) into the eye picture: the HDR look, the player's colours, the blinders, the
+ * game's HUD, the menu, the check grid. plain: the compare view's left side. */
+static inline __attribute__((always_inline)) void finish_pixel(K *k, float4 c, float tx, float ty, int plain, int x, int y) {
+  /* The HDR look: everything a little darker, but from HDR_KNEE on a light rises back to the panel's full white, along a
+   * curve with no kink at either end (as DriveClub Recomp's hdr_output.frag expands its highlights, GPL-2.0-or-later) */
+  if (k->paper > 0 && !plain) {
+    float t = sat((look_luma(c.x, c.y, c.z) - HDR_KNEE) * (1.0f / (1.0f - HDR_KNEE)));
+    float g = k->paper * (1.0f + k->lights * t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f));
+    c.x *= g, c.y *= g, c.z *= g;
   }
   /* the player's colour controls (the game's page or the menu) */
   if (k->look && !plain) {
@@ -361,9 +415,26 @@ static inline void compose_pixel(K *k, int x, int y) {
   }
   /* the blinders: the view's edges dark while the player is moved or turned */
   if (k->blind[1] > 0) {
-    float keep = sat(1.0f - (r - k->blind[0]) * k->blind[1]);
+    float keep = sat(1.0f - (SQRT(tx * tx + ty * ty) - k->blind[0]) * k->blind[1]);
     keep = keep * keep * (3.0f - 2.0f * keep);
     c.x *= keep, c.y *= keep, c.z *= keep;
+  }
+  /* the game's HUD, floating in front of the seat: four samples, as a texel of it is smaller than a pixel here */
+  if (k->hud) {
+    float w = k->hrow[2][0] * tx + k->hrow[2][1] * ty + k->hrow[2][2];
+    float u = k->hrow[0][0] * tx + k->hrow[0][1] * ty + k->hrow[0][2], v = k->hrow[1][0] * tx + k->hrow[1][1] * ty + k->hrow[1][2];
+    if (w > 0 && u >= 0 && u <= w && v >= 0 && v <= w) {
+      float a = 0.4f * k->hudtexel[0], b = 0.4f * k->hudtexel[1];
+      u /= w, v /= w;
+      float4 h = (SAMPLE(k->hudt, k->huds, u - a, v - b) + SAMPLE(k->hudt, k->huds, u + a, v - b) + SAMPLE(k->hudt, k->huds, u - a, v + b) +
+                  SAMPLE(k->hudt, k->huds, u + a, v + b)) * 0.25f;
+      if (k->paper > 0 && !plain)
+        h.x *= k->paper, h.y *= k->paper, h.z *= k->paper; /* no brighter than white paper in the scene */
+      if (h.x + h.y + h.z + h.w > 0) {
+        int light = k->hud == 1;
+        c.x = hud_over(c.x, h.x, h.w, light), c.y = hud_over(c.y, h.y, h.w, light), c.z = hud_over(c.z, h.z, h.w, light);
+      }
+    }
   }
   /* the settings menu: over everything, in its own colours */
   if (k->menu) {
@@ -397,7 +468,9 @@ static inline void compose_pixel(K *k, int x, int y) {
   STORE(c, k->out, x, y);
 }
 
-#ifdef __AMDGPU__
+#ifdef COMPOSE_PARTS
+/* strips.c has its own entry point */
+#elif defined(__AMDGPU__)
 /* the entry point (tools/gcn_cc.py makes it an amdgpu_cs function; 8x8 groups) */
 __attribute__((always_inline)) void compose_main(K *k, int gx, int gy, int tx, int ty) {
   compose_pixel(k, gx * 8 + tx, gy * 8 + ty);

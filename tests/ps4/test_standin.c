@@ -282,6 +282,22 @@ int main(int argc, char **argv) {
   memset(&ss, 0, sizeof ss);
   standin_hand(0, 1, &ss);
   EXPECT("stick", ss.stick[0] == 0.5f && ss.stick[1] == -1.0f);
+  /* a steering wheel in both hands, turned 40 degrees to the right, with the head turned 90 to the left */
+  const float side90[4] = {0, 0.70710678f, 0, 0.70710678f}, at[3] = {1, 1.5f, 2};
+  standin_head_seen(at, side90);
+  ask(s, "wheel 40", a, sizeof a, 0);
+  usleep(100000);
+  struct sense_state hl, hr;
+  memset(&hl, 0, sizeof hl), memset(&hr, 0, sizeof hr);
+  EXPECT("wheel: both hands are seen", !strcmp(a, "ok\n") && standin_hand(0, 0, &hl) == 1 && standin_hand(1, 0, &hr) == 1 && hl.tracked && hr.tracked);
+  /* that head looks along -x: its right is -z, and the wheel's up leans that way */
+  const float right = -(hr.pos[2] - hl.pos[2]), up = (hr.pos[1] - hl.pos[1]) * 0.9063078f - (hr.pos[0] - hl.pos[0]) * 0.4226183f;
+  EXPECT("wheel: 38 cm, turned right by 40 degrees", fabsf(hypotf(right, up) - 0.38f) < 1e-4f && fabsf(-atan2f(up, right) * 57.29578f - 40) < 0.01f);
+  EXPECT("wheel: ahead of the head and under it", fabsf((hl.pos[0] + hr.pos[0]) / 2 - 0.55f) < 1e-4f && fabsf((hl.pos[1] + hr.pos[1]) / 2 - 1.2f) < 1e-4f && fabsf((hl.pos[2] + hr.pos[2]) / 2 - 2) < 1e-4f);
+  ask(s, "wheel off", a, sizeof a, 0);
+  usleep(100000);
+  memset(&hl, 0, sizeof hl);
+  EXPECT("wheel off", standin_hand(0, 1, &hl) == 1 && !hl.tracked);
   ask(s, "press right jump", a, sizeof a, 0);
   EXPECT("an unknown button is refused", !strcmp(a, "ERR buttons\n"));
   ask(s, "press middle cross", a, sizeof a, 0);

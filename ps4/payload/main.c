@@ -58,6 +58,8 @@
 #include "out_dir.h"
 #include "eboot_keep.h"
 #include "kernel_end.h"
+#include "clocks.h"
+#include "promode.h"
 #include "move_tilt.h"
 #include "crash_look.h"
 #include "tile_ends.h"
@@ -108,7 +110,9 @@ struct a_header {
   uint64_t sisr_base;       /* the kernel's `SISR DMEM starts from` offset (kernel_sisr_say) */
   uint32_t hand_work;       /* libSceVrHand's work memory for this firmware (core/fw hand_work), 0 = 60 MB */
   uint32_t vo_layout, vo_lookup, vo_release, vo_flags[5]; /* VideoOut's addresses (core/fw, or found: fwfind.c) */
+  uint32_t module;          /* a flat game one of the agent's modules puts into VR (driveclub.c), 0 none */
 };
+_Static_assert(offsetof(struct a_header, module) == 220, "agent header");
 _Static_assert(offsetof(struct a_header, ue4_value) == 120, "agent header");
 _Static_assert(offsetof(struct a_header, unused) == 152, "agent header");
 _Static_assert(offsetof(struct a_header, hands) == 160, "agent header");
@@ -662,22 +666,29 @@ static long call_in_game(pid_t pid, uint64_t fn, uint64_t a0) {
   return call_in_game4(pid, fn, a0, 0, 0, 0);
 }
 
+/* Only a stop of the thread it runs on counts. With another thread's stop at the same time as the return, this thread
+ * is at 0 already while its own fault still waits: taken for the return, that fault killed the game once it was let go
+ * (DRIVECLUB, 12-28, whose agent started a thread in here). */
 static long call_in_game4(pid_t pid, uint64_t fn, uint64_t a0, uint64_t a1, uint64_t a2,
                           uint64_t a3) {
   struct reg bak, r;
+  const pid_t keep = pt_tid, me = pt_tid > 0 ? pt_tid : pt_event_lwp(pid);
+  if (me > 0)
+    pt_tid = me;
+  long ret = -1;
   if (pt_getregs(pid, &bak) != 0)
-    return -1;
+    goto out;
   r = bak;
   uint64_t sp = ((bak.r_rsp - 1024) & ~(uint64_t)0xf) - 8, zero = 0;
   if (pt_copyin(pid, &zero, sp, 8) != 0)
-    return -1;
+    goto out;
   r.r_rsp = sp;
   r.r_rip = fn;
   r.r_rdi = a0, r.r_rsi = a1, r.r_rdx = a2, r.r_rcx = a3;
   if (pt_setregs(pid, &r) != 0)
-    return -1;
-  long ret = -1;
-  for (int i = 0; i < 50; i++) {
+    goto out;
+  int stops = 0, others = 0;
+  for (; stops < 2000; stops++) {
     if (pt_continue(pid, 0) != 0)
       break;
     int st = 0, waited = 0;
@@ -695,14 +706,24 @@ static long call_in_game4(pid_t pid, uint64_t fn, uint64_t a0, uint64_t a1, uint
     }
     if (!WIFSTOPPED(st))
       break;
+    const pid_t who = pt_event_lwp(pid);
+    if (who > 0 && me > 0 && who != me) {
+      others++;
+      continue;
+    }
     pt_getregs(pid, &r);
     if (r.r_rip == 0) {
       ret = r.r_rax;
       break;
     }
-    say("call_in_game: stop with signal %d at 0x%lx, continuing", WSTOPSIG(st), (long)r.r_rip);
+    if (stops < 4)
+      say("call_in_game: stop with signal %d at 0x%lx, continuing", WSTOPSIG(st), (long)r.r_rip);
   }
+  if (stops > 4 || others)
+    say("call_in_game: %d stops on the way, %d of other threads", stops, others);
   pt_setregs(pid, &bak);
+out:
+  pt_tid = keep;
   return ret;
 }
 
@@ -766,6 +787,8 @@ static uint64_t g_btn_at;      /* g_buttons in the game */
 static prf_live g_perf;        /* for the performance view (agent perf.c): the sensors, and the app's switch */
 static uint64_t g_perf_at, g_perf_want_at; /* g_perf_in and g_perf_want in the game; 0 = an agent without it */
 static int g_dmem_marked;      /* the agent's log said the game's blocks fill its range (core/dmem_learn.h) */
+static void title_name(const char *tid, char *title, size_t n, char *ver, size_t vn);
+#include "driveclub.c" /* DRIVECLUB 1.28, a flat game a module of the agent's puts into VR */
 
 static int load_agent(pid_t pid) {
   const Elf64_Ehdr *eh = (const Elf64_Ehdr *)agent_elf;
@@ -835,6 +858,7 @@ static int load_agent(pid_t pid) {
     fclose(ipd);
   }
   hdr->profile = profile_for(g_title);
+  hdr->module = g_module;
   hdr->firmware = g_fw->version;
   hdr->vo_layout = g_fw->vo_layout, hdr->vo_lookup = g_fw->vo_lookup, hdr->vo_release = g_fw->vo_release;
   for (int i = 0; i < 5; i++)
@@ -872,6 +896,7 @@ static int load_agent(pid_t pid) {
   standin_settings(lo);
   engine_settings(lo);
   astro_settings(pid, g_title, lo);
+  driveclub_settings(pid, lo);
   if (hdr->gcn && g_gcn.magic == GCN_MAGIC) {
     uint32_t *dst = (uint32_t *)G2M(hdr->gcn);
     dst[0] = g_gcn.magic, dst[1] = g_gcn.dwords, dst[2] = g_gcn.rsrc1_vgprs,
@@ -1350,6 +1375,8 @@ static const struct {
     {"CUSA12307", 0x7}, {"CUSA11436", 0x7}, {"CUSA12308", 0x7},
     /* Star Wars Squadrons, every region: reserve off its pre-allocated block */
     {"CUSA15089", 0x40}, {"CUSA15080", 0x40}, {"CUSA20093", 0x40},
+    /* DRIVECLUB (driveclub.c): its pictures always composed (the HUD's panel), drawn for PS VR2's own field of view */
+    {"CUSA00003", 0x210}, {"CUSA00093", 0x210}, {"CUSA00064", 0x210}, {"CUSA00066", 0x210}, {"CUSA00879", 0x210},
 };
 
 /* What the payload found out about a title by itself (core/unity_learn.h), beside its profile: nearly every Unity game
@@ -1400,7 +1427,10 @@ static struct {
   pid_t pid;
   time_t first, checked;
   int verdict; /* 0 unknown, 1 VR, -1 flat so far (looked at again each second), -2 a PS5 title */
+  int module;  /* a flat game with a module (driveclub.c): 0 not looked at, 1 yes, -1 none, or for another version of it */
+  int before; /* it ran already when TGOVR started */
 } g_seen[8];
+static int g_looked_once;
 static unsigned g_seen_next;
 
 /* A PS VR game imports these from its eboot, and the kernel holds the eboot's imports from the
@@ -1441,7 +1471,8 @@ static pid_t find_game(pid_t skip, char tid_out[16]) {
       ;
     if (k == 8) {
       k = g_seen_next++ % 8;
-      g_seen[k].pid = pid, g_seen[k].first = time(NULL), g_seen[k].checked = 0, g_seen[k].verdict = 0;
+      g_seen[k].pid = pid, g_seen[k].first = time(NULL), g_seen[k].checked = 0, g_seen[k].verdict = 0, g_seen[k].module = 0;
+      g_seen[k].before = !g_looked_once;
     }
     if (g_seen[k].verdict == -2)
       continue;
@@ -1481,6 +1512,21 @@ static pid_t find_game(pid_t skip, char tid_out[16]) {
       continue;
     }
     uint32_t h = 0;
+    if (!g_seen[k].module) {
+      char title[128], ver[16], have[16];
+      const char *want = "";
+      g_seen[k].module = module_for(tid, have, &want) ? 1 : -1;
+      if (have[0]) {
+        title_name(tid, title, sizeof title, ver, sizeof ver);
+        if (g_seen[k].module > 0) {
+          say("flat game with a VR module: %s (%s, version %s), pid %d", title[0] ? title : "?", tid, have, pid);
+          g_seen[k].verdict = 1;
+        } else { /* said once; then it is any flat game */
+          say("%s (%s) is version %s, its VR module is for %s: it plays as it is", title[0] ? title : "?", tid, have, want);
+          notify("%s in VR needs version %s of the game, this one is %s. Update it and start it again.", title[0] ? title : tid, want, have);
+        }
+      }
+    }
     if (g_seen[k].verdict > 0 || kernel_dynlib_handle(pid, "libSceHmd.sprx", &h) == 0 ||
         eboot_imports_hmd(pid)) {
       if (!g_seen[k].verdict) {
@@ -1504,7 +1550,16 @@ static pid_t find_game(pid_t skip, char tid_out[16]) {
     }
   }
   free(buf);
+  g_looked_once = 1;
   return found;
+}
+
+/* A game this payload saw start. */
+static int just_started(pid_t pid) {
+  for (unsigned k = 0; k < 8; k++)
+    if (g_seen[k].pid == pid)
+      return !g_seen[k].before && time(NULL) - g_seen[k].first < 10;
+  return 0;
 }
 
 /* The system's AV control service lets an app switch the output to VR only when its app info
@@ -2882,6 +2937,7 @@ static int inject(pid_t pid) {
         return -1;
       if (er == 0) {
         astro_patch(pid); /* Astro Bot 1.00's changes, the game still stopped at its entry point */
+        driveclub_patch(pid); /* DRIVECLUB's, there too */
         pt_detach(pid, 0);
         say("agent in at the entry point");
         return 0;
@@ -2907,6 +2963,8 @@ static int inject(pid_t pid) {
     pt_tid = 0;
     if (rc == 0) {
       say("agent in through the traps (try %d)", tries);
+      astro_entry_missed(); /* Astro Bot's entry point changes couldn't go in: the log and the headset say so */
+      driveclub_entry_missed(pid);
       return 0;
     }
     usleep(20000);
@@ -3160,10 +3218,10 @@ static int serve(pid_t pid, intptr_t proc, int adopted) {
         g_dmem_marked = 1, dmem_learn();
       rpos = sh.log_wpos;
     }
-    if (sh.cmd >= 2 && sh.cmd <= 12 && sh.cmd_seq != sh.cmd_ack) {
-      static const char *const cmd_step[13] = {[2] = "late imports", [5] = "unbound imports", [6] = "an import override",
+    if (sh.cmd >= 2 && sh.cmd <= 13 && sh.cmd_seq != sh.cmd_ack) {
+      static const char *const cmd_step[14] = {[2] = "late imports", [5] = "unbound imports", [6] = "an import override",
                                                [7] = "staging a library", [10] = "a hand model", [11] = "the cameras",
-                                               [12] = "an import trace"};
+                                               [12] = "an import trace", [13] = "a change to the game"};
       step(cmd_step[sh.cmd] ? cmd_step[sh.cmd] : "an agent command");
       if (sh.cmd == 2)
         say("resolved %d late imports", resolve_missing(pid));
@@ -3202,6 +3260,10 @@ static int serve(pid_t pid, intptr_t proc, int adopted) {
         int64_t got = trace_imports(pid, sh.cmd_arg[0], letters, sh.cmd_arg[2]);
         kernel_proc_copyin(pid, &got, shared + offsetof(struct a_shared_head, cmd_arg), 8);
       }
+      else if (sh.cmd == 13) {
+        const int64_t got = patch_game(pid, sh.cmd_arg);
+        kernel_proc_copyin(pid, &got, shared + offsetof(struct a_shared_head, cmd_arg), 8);
+      }
       kernel_proc_copyin(pid, &sh.cmd_seq, shared + offsetof(struct a_shared_head, cmd_ack), 4);
     }
     if (sh.repatch) {
@@ -3213,6 +3275,11 @@ static int serve(pid_t pid, intptr_t proc, int adopted) {
     if (ticks % 25 == 24) {
       step("the game's VR settings");
       vr_settings_tick(pid);
+      if (ticks % 100 == 24) {
+        step("the console's clocks");
+        if (clocks_tick(g_set.v[VRSET_CLOCKS] != 0))
+          driveclub_slow();
+      }
       step("the performance view");
       perf_tick(pid);
       step("peek");
@@ -3235,12 +3302,21 @@ static int serve(pid_t pid, intptr_t proc, int adopted) {
     step("the stand-in headset");
     standin_loop(pid);
     g_step = NULL;
-    usleep(sh.repatch ? 1000 : 20000);
+    wheel_wait(pid, sh.repatch ? 1000 : 20000);
   }
 }
 
 /* Resident: waits for a PS VR game (launched from the home screen or anywhere else), puts the agent
  * in as the game starts, serves it until the game ends, then waits for the next one. */
+/* DRIVECLUB as on a PS4 Pro (its page's "Console"): only a game that has just started, never one being played. */
+static void vr_settings_open(pid_t pid, const char *tid);
+static int pro_wanted(pid_t pid) {
+  if (g_module != DC_MODULE || !just_started(pid) || pro_is(pid) != 0)
+    return 0;
+  vr_settings_open(pid, g_title);
+  return g_set.v[VRSET_PROMODE] != 0;
+}
+
 int main(void) {
   int shut = out_dir_ready(OUT_DIR);
   mkdir(OUT_DIR "/profiles", 0777);
@@ -3297,6 +3373,7 @@ int main(void) {
     build = (build ^ *p) * 16777619u;
   say("resident, agent %ld bytes, build %08x%s", (long)(agent_elf_end - agent_elf), build,
       g_ctl < 0 ? " (control port busy)" : "");
+  pro_heal();
   char tid[16];
   if (find_game(-1, tid) < 0) /* a re-send with a game open says nothing */
     notify("TGOVR is ready. Start a PS VR game.");
@@ -3328,15 +3405,22 @@ int main(void) {
       fclose(g_logf);
     g_logf = fopen(OUT_DIR "/agent.log", "a");
     memcpy(g_title, tid, sizeof g_title);
+    g_module = module_for(g_title, NULL, NULL);
     snprintf(g_title_dir, sizeof g_title_dir, OUT_DIR "/titles/%s", g_title);
     /* the build again at each game: the app's check (data/tgovr.js tgovrStale) reads only the log's end, and the
      * resident line is from the console's start, often megabytes back (724 ran 1.0.21's TGOVR on app 1.4.10 and the
      * app couldn't tell) */
     say("game pid %d (%s), agent %ld bytes, build %08x", pid, g_title, (long)(agent_elf_end - agent_elf), build);
     int adopted = adopt_agent(pid) == 0;
+    pro_heal();
+    if (!adopted && pro_wanted(pid) && pro_restart(pid, g_title)) {
+      done = pid;
+      reset_game_state();
+      continue;
+    }
     if (!adopted) {
       find_sandbox();
-      astro_before_mount(g_title); /* Astro Bot's scene copies into the overlay's folder first */
+      astro_before_mount(g_title); /* Astro Bot's scene settings and the overlay's folder (its copies at the entry point) */
       mount_mods();
       mark_vr2_app(pid);
       int ir = inject(pid);
@@ -3368,6 +3452,8 @@ int main(void) {
     }
     patch_av_service();
     int quit = serve(pid, proc, adopted);
+    wheel_usb_end();
+    clocks_end();
     restore_av_service();
     unmount_libs(1);
     unmount_mods();
@@ -3439,7 +3525,7 @@ static void vr_settings_open(pid_t pid, const char *tid) {
   old[VRSET_SHARPEN] = vrset_clamp(VRSET_SHARPEN, (float)title_setting(tid, "sharpen.txt"));
   old[VRSET_SMOOTH] = vrset_clamp(VRSET_SMOOTH, (float)title_setting(tid, "fxaa.txt"));
   snprintf(dir, sizeof dir, OUT_DIR "/titles/%s", tid);
-  vrf_open(&g_set, dir, VRSET_PS4, old);
+  vrf_open(&g_set, dir, VRSET_PS4 | (g_module == DC_MODULE ? VRSET_DRIVE : 0), old);
 }
 
 static void vr_settings(uint64_t lo) {

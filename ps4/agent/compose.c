@@ -10,7 +10,8 @@
  * less, measured on the panel in 7b), over PS VR2's own field of view and 5 degrees more each way
  * (reprojection of a 30 fps game must not run off its edge: past it Hmd2's table path draws black),
  * spread over angle as PS VR2's lens is (warp.h, the warp PS5XR hands Hmd2), and the game's picture
- * is upscaled into it once (gpu/compose.c: Lanczos-3 kept from ringing, chosen by measurement).
+ * is upscaled into it once (gpu/strips.c: Lanczos-3 kept from ringing, chosen by measurement; gpu/compose.c when
+ * the player picked another).
  * Hmd2 un-warps it with the per-eye tables registered with the buffers (vr2.c). The pictures hold the display-encoded values (sRGB textures
  * are read as UNORM: Hmd2's reprojection writes what it samples straight into the headset buffer),
  * in 2_10_10_10 like the headset buffer, half the memory of the old RGBA16F at more precision than
@@ -18,8 +19,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "vr2.h"
 #include "compose_gcn.h"
+#include "strips_gcn.h"
+#include "strips.h"
 #include "psvr1_optics.h"
 #include "warp.h"
+#include "screen_view.h"
 
 /* gpu/compose.c struct ck_layer */
 struct cc_layer {
@@ -31,7 +35,8 @@ struct cc_layer {
   float rmul, radd;
   float tw, th;
   float x0, y0, x1, y1;
-  u32 filter, filter0, pad[2];
+  u32 filter, filter0;
+  s32 strips[2];
 };
 /* gpu/compose.c struct ck */
 struct cc {
@@ -43,11 +48,15 @@ struct cc {
   float split;
   float contrast, inv_gamma, lift, black;
   float gain[3], saturation;
-  u32 look, menu, pad1[2];
-  float area[4], blind[2], pad2[2];
+  u32 look, menu, hud;
+  float paper;
+  float area[4], blind[2], lights, pad2;
   struct cc_layer layer[VR_MAX_LAYERS];
   u32 panel[8], panels[4];
   float prow[3][4];
+  u32 hudt[8], huds[4];
+  float hrow[3][4], hudtexel[2];
+  u64 rows[4];
 };
 _Static_assert(sizeof(struct cc_layer) == 128, "cc layer");
 _Static_assert(__builtin_offsetof(struct cc, w) == 96, "cc header");
@@ -56,8 +65,11 @@ _Static_assert(__builtin_offsetof(struct cc, gain) == 160, "cc header");
 _Static_assert(__builtin_offsetof(struct cc, look) == 176, "cc header");
 _Static_assert(__builtin_offsetof(struct cc, area) == 192, "cc header");
 _Static_assert(__builtin_offsetof(struct cc, layer) == 224, "cc header");
-_Static_assert(__builtin_offsetof(struct cc, panel) == 736, "cc panel");
-_Static_assert(__builtin_offsetof(struct cc, prow) == 784, "cc panel");
+_Static_assert(__builtin_offsetof(struct cc, panel) == 224 + 128 * VR_MAX_LAYERS, "cc panel");
+_Static_assert(__builtin_offsetof(struct cc, prow) == 224 + 128 * VR_MAX_LAYERS + 48, "cc panel");
+_Static_assert(__builtin_offsetof(struct cc, hudt) == 1344 && __builtin_offsetof(struct cc, hrow) == 1392, "cc hud");
+_Static_assert(__builtin_offsetof(struct cc, rows) == 1448, "cc rows");
+_Static_assert(VR_MAX_LAYERS == 8, "gpu/compose.c struct ck has 8 layers");
 
 #define WARP_K 1.3          /* the warp's strength (warp.h) */
 #define MARGIN_DEG 5.0      /* past PS VR2's field of view, each way */
@@ -72,10 +84,13 @@ _Static_assert(__builtin_offsetof(struct cc, prow) == 784, "cc panel");
  * (research/06 5a: +0.1-0.2 dB over 1.3x for 1.5x the memory and GPU time) */
 static const float k_scales[] = {1.6f, 1.3f, 1.15f, 1.0f, 0.85f, 0.7f};
 
-/* g_c.mem: the shader, then the two eyes' constants, the command buffer and the label */
-#define CONSTS_AT 0x8000
-#define CB_AT 0x9000
-#define LABEL_AT 0xa000
+/* g_c.mem: the shaders, then the two eyes' constants, the command buffer and the label */
+#define STRIPS_AT 0x4000 /* gpu/strips.c's, one after the other */
+#define CONSTS_AT 0x9000
+#define CONSTS_EYE 0x800 /* each eye's constants (struct cc: 8 layers, 1448 bytes) */
+#define CB_AT 0xa000
+#define LABEL_AT 0xb000
+#define BLACK_AT 0xc000 /* a black picture of 64 x 8: what is round a screen in the view */
 
 static struct {
   u8 *mem;      /* shader, 2 constant blocks, command buffer, label */
@@ -89,7 +104,36 @@ static struct {
   u32 col_t[2][8], row_t[2][8];
   int warp;
   u32 filter;
+  /* gpu/strips.c: per layer and eye, a cc_row for each row of the eye picture (in the GPU's sight), and what they were
+   * made for; the eyes' own tables of places, in the CPU's memory */
+  struct cc_row *rows;
+  struct strip_key row_key[STRIP_MAX_LAYERS][2];
+  int row_have[STRIP_MAX_LAYERS][2];
+  float place[2][2][TABLE_MAX]; /* eye, across/down */
+  int by_strips;                /* the last frame went that way */
 } g_c;
+
+/* the shaders in g_c.mem: 0 gpu/compose.c, 1 to 3 gpu/strips.c for that many layers */
+static const struct shader {
+  const u32 *code;
+  u32 size, vgprs, sgprs, group[2]; /* threads of a group, across and down */
+  u32 covers[2];                    /* the pixels it draws */
+} k_shader[1 + STRIP_MAX_LAYERS] = {
+    {k_compose_gcn, sizeof k_compose_gcn, K_COMPOSE_GCN_VGPRS, K_COMPOSE_GCN_SGPRS, {8, 8}, {8, 8}},
+    {k_strips_1, sizeof k_strips_1, K_STRIPS_1_VGPRS, K_STRIPS_1_SGPRS, {STRIP_COLS, 1}, {STRIP_COLS, STRIP_ROWS}},
+    {k_strips_2, sizeof k_strips_2, K_STRIPS_2_VGPRS, K_STRIPS_2_SGPRS, {STRIP_COLS, 1}, {STRIP_COLS, STRIP_ROWS}},
+    {k_strips_3, sizeof k_strips_3, K_STRIPS_3_VGPRS, K_STRIPS_3_SGPRS, {STRIP_COLS, 1}, {STRIP_COLS, STRIP_ROWS}},
+};
+#define CODE_ROOM(n) (((n) + 0xff + 256) & ~(size_t)0xff) /* 256 bytes past its end: the GPU fetches ahead */
+_Static_assert(sizeof k_compose_gcn + 256 <= STRIPS_AT, "the compose shader outgrew its space");
+_Static_assert(STRIPS_AT + CODE_ROOM(sizeof k_strips_1) + CODE_ROOM(sizeof k_strips_2) + CODE_ROOM(sizeof k_strips_3) <= CONSTS_AT,
+               "the strips' shaders outgrew their space");
+static u32 shader_at(u32 i) {
+  u32 at = i ? STRIPS_AT : 0;
+  for (u32 n = 1; n < i; n++)
+    at += (u32)CODE_ROOM(k_shader[n].size);
+  return at;
+}
 
 /* The player's upscaler (core/vrset.h `upscale`) as gpu/compose.c's filter; 0 (auto) = `own`, what TGOVR picks */
 static u32 compose_upscale(float set, u32 own) {
@@ -106,7 +150,7 @@ int compose_wanted(void) {
   float v[VRSET_N];
   for (int i = 0; i < VRSET_N; i++)
     v[i] = setting(i);
-  return vrset_look_of(v, &k) || v[VRSET_UPSCALE] >= 1 || v[VRSET_BLINDERS] != 0 || v[VRSET_DOUBLE] != 0;
+  return vrset_look_of(v, &k) || v[VRSET_UPSCALE] >= 1 || v[VRSET_BLINDERS] != 0 || v[VRSET_DOUBLE] != 0 || v[VRSET_HDR] != 0;
 }
 
 /* The upscale for the next passes (gpu/compose.c filter: 2 Lanczos-3 over 6x6 texels, 0 one bilinear sample).
@@ -114,7 +158,8 @@ int compose_wanted(void) {
  * light games) while a quarter of the refreshes showed a frame again: its 60 fps came out at 43. Once a pass takes
  * more than half a refresh and 10% or more of the refreshes go without a new frame, Lanczos-3's 36 reads a pixel
  * step down to one, once, for the rest of the game. A game that keeps its rate keeps Lanczos-3 however long a pass
- * takes (Statik: 6.5 ms, no frame missed), and a title profile's own filter choice stays. */
+ * takes (Statik: 6.5 ms, no frame missed), and a title profile's own filter choice stays. Lanczos-3 in strips
+ * (gpu/strips.c) stays too: it reads about as much as the one sample would. */
 static u32 compose_filter_next(u32 filter, int profile_chose, u64 avg_us, u32 refresh_hz, u32 again_pct) {
   u64 half_refresh = 500000u / (refresh_hz ? refresh_hz : 120);
   return filter == 2 && !profile_chose && avg_us > half_refresh && again_pct >= 10 ? 0 : filter;
@@ -166,7 +211,7 @@ static void make_table_gfx10(u32 t[8], u64 base, u32 n) {
  * frame. Here it goes to Hmd2 as an overlay layer, which Hmd2 doesn't reproject (vr2.c); drawn into
  * the picture, its black rim swung into view on a 30 fps game's head turns (Farpoint, 10-31).
  * MASK_TAN covers PS VR2's widest tangent (1.8418 outward), so nothing past PS VR's view shows.
- * Off with PROFILE_PSVR2_FOV, where the game draws PS VR2's own field of view (hmd.c). */
+ * Off where the game is told PS VR2's own field of view (hmd.c vr_title_fov_psvr2). */
 #define MASK_N 384
 #define MASK_TAN 1.9f
 static struct {
@@ -176,7 +221,7 @@ static struct {
 
 static void mask_init(void) {
   g_mask.tried = 1;
-  if (vr_profile() & PROFILE_PSVR2_FOV)
+  if (vr_title_fov_psvr2())
     return; /* the game draws PS VR2's own field of view: nothing of PS VR's to hide */
   u8 *mem = vr2_dalloc(MASK_N * MASK_N * 4 * 2, 0x10000);
   if (!mem) {
@@ -254,8 +299,13 @@ int compose_init(const float hmd2_fov[4], struct compose_target *t, u32 n) {
     g_c.mem = vr2_dalloc(0x10000, 0x10000);
     if (!g_c.mem)
       return -1;
-    _Static_assert(sizeof k_compose_gcn <= CONSTS_AT, "the compose shader outgrew its space");
-    memcpy(g_c.mem, k_compose_gcn, sizeof k_compose_gcn);
+    for (u32 i = 0; i <= STRIP_MAX_LAYERS; i++)
+      memcpy(g_c.mem + shader_at(i), k_shader[i].code, k_shader[i].size);
+    memset(g_c.mem + BLACK_AT, 0, 64 * 8 * 4);
+  }
+  if (!g_c.rows) { /* without it: gpu/compose.c, which needs no tables */
+    strip_weights_init();
+    g_c.rows = vr2_dalloc(sizeof *g_c.rows * TABLE_MAX * STRIP_MAX_LAYERS * 2, 0x10000);
   }
   if (!g_c.tables) {
     g_c.tables = vr2_dalloc(2 * 4 * TABLE_MAX * 4, 0x10000);
@@ -297,6 +347,7 @@ int compose_init(const float hmd2_fov[4], struct compose_target *t, u32 n) {
     }
   }
   g_c.w = w, g_c.h = h, g_c.scale = scale;
+  memset(g_c.row_have, 0, sizeof g_c.row_have);
   /* per eye, 4 tables of TABLE_MAX floats: Hmd2's across and down, our column and row */
   for (int e = 0; e < 2; e++) {
     float *tab = (float *)g_c.tables + (size_t)e * 4 * TABLE_MAX;
@@ -304,6 +355,8 @@ int compose_init(const float hmd2_fov[4], struct compose_target *t, u32 n) {
     warp_hmd2_table(&g_c.axis[e][1], tab + TABLE_MAX, h);
     warp_pixel_table(&g_c.axis[e][0], tab + 2 * TABLE_MAX, w);
     warp_pixel_table(&g_c.axis[e][1], tab + 3 * TABLE_MAX, h);
+    memcpy(g_c.place[e][0], tab + 2 * TABLE_MAX, w * sizeof(float));
+    memcpy(g_c.place[e][1], tab + 3 * TABLE_MAX, h * sizeof(float));
     make_table_gfx10(g_c.hmd2_t[e][0], (u64)tab, w);
     make_table_gfx10(g_c.hmd2_t[e][1], (u64)(tab + TABLE_MAX), h);
     make_table_gcn(g_c.col_t[e], (u64)(tab + 2 * TABLE_MAX), w);
@@ -349,7 +402,7 @@ int compose_hmd2_tables(u32 t[2][2][8]) {
   return 1;
 }
 
-static u32 build(u32 *cb, u64 shader, const u64 consts[2], const u32 groups[2][2], u64 label,
+static u32 build(u32 *cb, u64 shader, const struct shader *s, const u64 consts[2], const u32 groups[2][2], u64 label,
                  u32 seq) {
   u32 n = 0;
   /* ACQUIRE_MEM (gfx7 compute form): the constants were written by the CPU */
@@ -357,9 +410,9 @@ static u32 build(u32 *cb, u64 shader, const u64 consts[2], const u32 groups[2][2
   cb[n++] = (1u << 22) | (1u << 23) | (1u << 27) | (1u << 29);
   cb[n++] = 0xffffffffu, cb[n++] = 0xff, cb[n++] = 0, cb[n++] = 0, cb[n++] = 0x0a;
   cb[n++] = pm4(0x76, 4), cb[n++] = 0x204, cb[n++] = 0, cb[n++] = 0, cb[n++] = 0;
-  cb[n++] = pm4(0x76, 4), cb[n++] = 0x207, cb[n++] = 8, cb[n++] = 8, cb[n++] = 1;
+  cb[n++] = pm4(0x76, 4), cb[n++] = 0x207, cb[n++] = s->group[0], cb[n++] = s->group[1], cb[n++] = 1;
   cb[n++] = pm4(0x76, 3), cb[n++] = 0x20c, cb[n++] = (u32)(shader >> 8), cb[n++] = (u32)(shader >> 40);
-  u32 rsrc1 = ((K_COMPOSE_GCN_VGPRS - 1) / 4) | (((K_COMPOSE_GCN_SGPRS - 1) / 8) << 6) |
+  u32 rsrc1 = ((s->vgprs - 1) / 4) | (((s->sgprs - 1) / 8) << 6) |
               (0xc0u << 12) | (1u << 21);
   u32 rsrc2 = (2u << 1) | (1u << 7) | (1u << 8) | (1u << 11);
   cb[n++] = pm4(0x76, 3), cb[n++] = 0x212, cb[n++] = rsrc1, cb[n++] = rsrc2;
@@ -422,13 +475,20 @@ static void layer_consts(struct cc_layer *c, const struct vr_frame *f, u32 i, in
   /* A WideNear near picture is round: the game renders a circle in its square cell (Bravo Team:
    * cell +-0.5051, range 0.3789 0.5051, the corners black, a tester's photo 11-04), whole inside
    * range[0] and blended into the wide picture by range[1], so its corners never show */
-  float r0 = f->near_range[0], r1 = f->near_range[1];
+  /* A multilayer type 1 layer's inner picture the same way (hmd.c multilayer), over the scene or an overlay; an
+   * overlay's outer picture gives way to its inner one there (`outside`). The first layer isn't rounded (the
+   * shader draws it whole). */
+  float r0 = l->range[0], r1 = l->range[1];
   c->rmul = 0.0f, c->radd = 1.0f;
-  if (l->kind == LAYER_NEAR && r1 > 0.0f) {
+  if (i > 0 && r1 > 0.0f) {
     float width = r1 - r0 > 1e-4f ? r1 - r0 : 1e-4f;
-    c->rmul = -1.0f / width, c->radd = r1 / width;
+    if (l->outside)
+      c->rmul = 1.0f / width, c->radd = -r0 / width;
+    else
+      c->rmul = -1.0f / width, c->radd = r1 / width;
     static u32 m;
-    LOG_FIRST(m, 1, "compose: near picture round, whole to tan %f, gone by %f", r0, r1);
+    LOG_FIRST(m, 4, "compose: layer %u round, %s tan %f, gone by %f", i, l->outside ? "gives way inside" : "whole to",
+              r0, r1);
   }
   static u32 n;
   if (l->kind == LAYER_NEAR)
@@ -460,28 +520,80 @@ static void layer_consts(struct cc_layer *c, const struct vr_frame *f, u32 i, in
    * 10 type 14`) composed black with a pixel row while the TV mirror, which samples the same T#, showed it.
    * Such a layer takes the sampling path (filter 0), the same read as the mirror. */
   const u32 ttype = c->tsharp[3] >> 28;
-  c->filter = ttype == 14 || ttype == 15 ? 0 : compose_upscale(setting(VRSET_UPSCALE), g_c.filter);
+  c->filter = ttype == 14 || ttype == 15 ? 0 : compose_upscale(l->kind == LAYER_SCREEN ? setting(VRSET_UPSCALE) : setting_now(VRSET_UPSCALE), g_c.filter);
   c->filter0 = ttype == 14 || ttype == 15 ? 0 : g_c.filter;
   static u32 nmsaa;
   if (ttype == 14 || ttype == 15)
     LOG_FIRST(nmsaa, 1, "compose: layer %u is a multisampled texture (T# type %u): sampled, not loaded", i, ttype);
 }
 
+/* Eye e's layers' tables for gpu/strips.c, made again only where a layer moved or changed size; 0 when the frame has
+ * to go through gpu/compose.c: another upscaler than Lanczos-3 or only in the sharp area, a multisampled texture, more layers than there are
+ * shaders for. */
+static int strips_ready(struct cc *c, int e) {
+  if (!g_c.rows || !c->nlayers || c->nlayers > STRIP_MAX_LAYERS || c->area[2] != 0 || (vr_profile() & PROFILE_NO_STRIPS))
+    return 0;
+  for (u32 i = 0; i < c->nlayers; i++)
+    if (c->layer[i].filter != 2 || c->layer[i].filter0 != 2)
+      return 0;
+  for (u32 i = 0; i < c->nlayers; i++) {
+    struct cc_layer *l = &c->layer[i];
+    const struct strip_key key = {c->ty0, c->tdy, l->sy, l->oy, l->th, l->celly, (s32)c->h, i > 0};
+    int from = e; /* both eyes' layers mostly lie at the same height: one table then */
+    if (e && g_c.row_have[i][0] && !memcmp(&key, &g_c.row_key[i][0], sizeof key) &&
+        !memcmp(g_c.place[0][1], g_c.place[1][1], c->h * sizeof(float)))
+      from = 0;
+    struct cc_row *rows = g_c.rows + (size_t)TABLE_MAX * (i * 2 + (u32)from);
+    if (from == e && !(g_c.row_have[i][e] && !memcmp(&key, &g_c.row_key[i][e], sizeof key))) {
+      strip_rows(rows, g_c.place[e][1], &key);
+      g_c.row_key[i][e] = key, g_c.row_have[i][e] = 1;
+    }
+    c->rows[i] = (u64)rows;
+    strip_span(l->strips, g_c.place[e][0], (int)c->w, c->tx0, c->tdx, l->sx, l->ox, l->cellx);
+  }
+  return 1;
+}
+
+
 /* 2D VR: the picture on a virtual screen; its field of view is the screen's */
-#define SCREEN_HALF_TAN_X 0.40f /* a 16:9 screen 2 m away, 1.6 m wide */
+#define SCREEN_HALF_TAN_X 0.40f /* a 16:9 screen 2 m away, 1.6 m wide; the player's `screen` times that */
+#define SCREEN_DC128 1.5f       /* DRIVECLUB's menus, with a television's small print: 62 degrees wide, not 44 */
+
+/* what white is shown at with the HDR look, on display values: 80 % and 62 % of the panel's light */
+static float compose_paper(float set) { return set < 0.5f ? 0.0f : set < 1.5f ? 0.904f : 0.805f; }
+
+/* a flat screen drawn into the eyes' whole view (screen_view.h) */
+static int screen_in_view(const struct vr_frame *f) { return f->layer[0].kind == LAYER_SCREEN && tgovr_hdr.module == MODULE_DC128; }
+static float screen_half(void) { return SCREEN_HALF_TAN_X * (tgovr_hdr.module == MODULE_DC128 ? SCREEN_DC128 : 1) * setting(VRSET_SCREEN); }
+
+/* the screen (the frame's only layer, in layer[0]) over a black picture that is everywhere */
+static struct screen_view screen_layers(struct cc *c, int eye) {
+  const struct screen_view v = screen_view_of(screen_half(), c->layer[0].tw, c->layer[0].th, (eye ? 0.5f : -0.5f) * g_vr.ipd);
+  struct cc_layer *const under = &c->layer[0], *const l = &c->layer[1];
+  *l = *under;
+  l->sx = v.sx, l->ox = v.ox, l->sy = v.sy, l->oy = v.oy;
+  l->amul = 0, l->aadd = 1;
+  make_tsharp_fmt(under->tsharp, (u64)g_c.mem + BLACK_AT, 64, 8, 64, 10, 0);
+  under->tw = 64, under->th = 8, under->x0 = under->y0 = 0, under->x1 = 64, under->y1 = 8;
+  under->sx = under->sy = 0.01f, under->ox = under->oy = 0.5f;
+  c->nlayers = 2;
+  return v;
+}
 
 /* The eye windows a frame goes to Hmd2 with: the whole eye picture, over PS VR2's view (with the
  * margin), or the screen's for 2D VR. */
 void compose_windows(const struct vr_frame *f, const struct compose_target *t, struct eye_window out[2]) {
   for (int e = 0; e < 2; e++) {
     out[e].x = out[e].y = 0, out[e].w = t->w, out[e].h = t->h;
-    if (f->layer[0].kind == LAYER_SCREEN) {
+    if (f->layer[0].kind == LAYER_SCREEN && !screen_in_view(f)) {
       u32 tw = tsharp_width(f->layer[0].tsharp[0]), th = tsharp_height(f->layer[0].tsharp[0]);
-      out[e].left = out[e].right = SCREEN_HALF_TAN_X;
-      out[e].up = out[e].down = SCREEN_HALF_TAN_X * (float)th / (float)(tw ? tw : 1);
+      const float half = screen_half();
+      out[e].left = out[e].right = half;
+      out[e].up = out[e].down = half * (float)th / (float)(tw ? tw : 1);
     } else {
-      out[e].left = g_c.fov[e][0], out[e].right = g_c.fov[e][1];
-      out[e].up = g_c.fov[e][2], out[e].down = g_c.fov[e][3];
+      const float part = screen_in_view(f) ? screen_view_part(screen_half(), g_c.fov[e][e ? 0 : 1]) : 1;
+      out[e].left = g_c.fov[e][0] * part, out[e].right = g_c.fov[e][1] * part;
+      out[e].up = g_c.fov[e][2] * part, out[e].down = g_c.fov[e][3] * part;
     }
   }
 }
@@ -491,14 +603,16 @@ int compose_frame(const struct vr_frame *f, const struct compose_target *t,
   static int broken; /* a pass that never finished: no more passes this session */
   if (broken || !g_c.mem || !f->nlayers || !gen1_queue_ready())
     return -1;
-  struct cc *k[2] = {(struct cc *)(g_c.mem + CONSTS_AT), (struct cc *)(g_c.mem + CONSTS_AT + 0x400)};
-  _Static_assert(sizeof(struct cc) <= 0x400, "compose constants");
+  struct cc *k[2] = {(struct cc *)(g_c.mem + CONSTS_AT), (struct cc *)(g_c.mem + CONSTS_AT + CONSTS_EYE)};
+  _Static_assert(sizeof(struct cc) <= CONSTS_EYE && 2 * CONSTS_EYE <= CB_AT - CONSTS_AT, "compose constants");
   u32 *cb = (u32 *)(g_c.mem + CB_AT);
   volatile u32 *label = (volatile u32 *)(g_c.mem + LABEL_AT);
   u64 consts[2];
   u32 groups[2][2];
+  int strips = 1;
   compose_windows(f, t, out);
   const struct vr_layer *base = &f->layer[0];
+  const int in_view = screen_in_view(f);
   vrset_look look;
   float set[VRSET_N];
   for (int i = 0; i < VRSET_N; i++)
@@ -523,7 +637,10 @@ int compose_frame(const struct vr_frame *f, const struct compose_target *t,
       c->minc[i] = g_vr.min_color[i];
     for (u32 i = 0; i < c->nlayers; i++)
       layer_consts(&c->layer[i], f, i, e);
-    if (base->kind == LAYER_SCREEN) {
+    struct screen_view sv;
+    if (in_view)
+      sv = screen_layers(c, e);
+    if (base->kind == LAYER_SCREEN && !in_view) {
       /* the "tangent" is the picture's own u, v */
       c->tx0 = 0, c->tdx = 1, c->ty0 = 0, c->tdy = 1;
       c->layer[0].sx = 1, c->layer[0].ox = 0, c->layer[0].sy = 1, c->layer[0].oy = 0;
@@ -532,21 +649,36 @@ int compose_frame(const struct vr_frame *f, const struct compose_target *t,
       c->ty0 = -out[e].up, c->tdy = out[e].up + out[e].down;
     }
     c->menu = (u32)menu_panel(f, e, c->panel, c->panels, c->prow);
+    if (c->menu && in_view)
+      screen_view_rows(c->prow, &sv);
+    if (tgovr_hdr.module == MODULE_DC128 && (c->hud = (u32)dc128_panel(f, e, c->hudt, c->huds, c->hrow)))
+      c->hudtexel[0] = 1.0f / (float)tsharp_width(c->hudt), c->hudtexel[1] = 1.0f / (float)tsharp_height(c->hudt);
     memcpy(c->area, area, sizeof c->area);
     memcpy(c->blind, blind, sizeof c->blind);
     c->look = (u32)graded;
+    c->paper = compose_paper(set[VRSET_HDR]), c->lights = c->paper > 0 ? 1.0f / c->paper - 1.0f : 0;
     c->contrast = look.contrast, c->inv_gamma = look.inv_gamma, c->lift = look.lift, c->black = look.black;
     memcpy(c->gain, look.gain, sizeof c->gain);
     c->saturation = look.saturation;
     if (set[VRSET_COMPARE] != 0) { /* the sides change straight ahead (the middle of a flat screen) */
-      double ahead = base->kind == LAYER_SCREEN ? 0.5 : (double)out[e].left / (double)(out[e].left + out[e].right);
+      double ahead = base->kind == LAYER_SCREEN && !in_view ? 0.5 : (double)out[e].left / (double)(out[e].left + out[e].right);
       c->split = (float)((g_c.warp ? warp_w(&g_c.axis[e][0], ahead) : ahead) * t->w);
     }
     consts[e] = (u64)c;
-    groups[e][0] = (t->w + 7) / 8, groups[e][1] = (t->h + 7) / 8;
+    strips &= strips_ready(c, e);
+  }
+  const u32 way = strips ? k[0]->nlayers : 0;
+  const struct shader *s = &k_shader[way];
+  for (int e = 0; e < 2; e++)
+    for (int a = 0; a < 2; a++)
+      groups[e][a] = ((a ? t->h : t->w) + s->covers[a] - 1) / s->covers[a];
+  if (strips != g_c.by_strips || g_c.seq == 0) {
+    static u32 n;
+    LOG_FIRST(n, 6, "compose: %u layer(s), %s", k[0]->nlayers, strips ? "Lanczos-3 in strips" : "each pixel on its own");
+    g_c.by_strips = strips;
   }
   u32 seq = ++g_c.seq;
-  u32 ndw = build(cb, (u64)g_c.mem, consts, groups, (u64)label, seq);
+  u32 ndw = build(cb, (u64)g_c.mem + shader_at(way), s, consts, groups, (u64)label, seq);
   __asm__ volatile("mfence" ::: "memory");
   u64 t0 = now_us();
   int rc = gen1_submit_acb(cb, ndw);
@@ -569,7 +701,7 @@ int compose_frame(const struct vr_frame *f, const struct compose_target *t,
   /* how long a pass takes, submit to done (an upper bound: the CPU polls every 50 us), every 10 s */
   static u64 sum, worst, n, at;
   if (rc == 0 && done) {
-    u64 d = now_us() - t0;
+    const u64 t1 = now_us(), d = t1 - t0;
     perf_ours((u32)d);
     perf_sizes(f, t->w, t->h);
     sum += d, n++, worst = d > worst ? d : worst;
@@ -578,7 +710,7 @@ int compose_frame(const struct vr_frame *f, const struct compose_target *t,
     if (t0 - at >= 10000000) {
       LOG("compose: %lu passes, %lu us each (worst %lu) for 2 x %ux%u", (unsigned long)n,
           (unsigned long)(sum / n), (unsigned long)worst, t->w, t->h);
-      u32 next = compose_filter_next(g_c.filter, (vr_profile() & (PROFILE_BILINEAR | PROFILE_EASU)) != 0 ||
+      u32 next = compose_filter_next(g_c.filter, (vr_profile() & (PROFILE_BILINEAR | PROFILE_EASU)) != 0 || strips ||
                                                        set[VRSET_UPSCALE] >= 1, sum / n,
                                      g_vr.refresh_hz, g_frames_again_pct);
       if (next != g_c.filter) {

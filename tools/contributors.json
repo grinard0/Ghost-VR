@@ -18,7 +18,10 @@
   {"name": "AMD FidelityFX SDK", "licence": "MIT", "for": "the interface our upscaler speaks, in PC games with AI upscaling"},
   {"name": "FXAA 3.11 by Timothy Lottes, NVIDIA", "licence": "BSD 3-clause", "for": "smoothing edges, in every game"},
   {"name": "Inter by Rasmus Andersson", "licence": "SIL Open Font License 1.1", "for": "the letters of the menu in the headset"},
-  {"name": "ps5-hwinfo by drakmor and ps5upload by phantomptr", "licence": "GPL-3.0", "for": "how the console's sensors are read, in the performance view"}
+  {"name": "ps5-hwinfo by drakmor and ps5upload by phantomptr", "licence": "GPL-3.0", "for": "how the console's sensors are read, in the performance view"},
+  {"name": "DriveClub Recomp by OverkillLabs3 and its contributors", "licence": "GPL-2.0-or-later", "for": "DRIVECLUB's VR follows its VR mode: the cameras, the seat, the horizon lock and the forces from the tyres"},
+  {"name": "NeoEnabler by gasb07, with TheaCriminal", "licence": "GPL-3.0", "for": "the console's higher clocks, in every PS4 game"},
+  {"name": "VIVR by thenayr", "licence": "GPL-3.0-or-later", "for": "a racing wheel's forces over USB, in DRIVECLUB"}
  ],
  "firmware": {
   "5.50": ["HeadsetHero5.50", "rmznoky"], "7.20": ["Vincenzo", "tertiumndatur"], "7.40": ["PRINC3 ALI"], "7.61": ["tvk-source (TVK)"], "8.40": ["Vorenu5"],

@@ -38,7 +38,7 @@ import {isFavourite, note, prefs, setPref, toggleFavourite, isSwapped, toggleSwa
 import {handsOn, setHands, staleLine, writeGameProfiles} from '../data/tgovr.js';
 import {ASTRO_EXTRAS, ASTRO_ID, ASTRO_OPTIONS, HAND_ANGLE, HAND_TURN, nextTitleSetting, settingLabel, settingWords, titleSetting} from '../data/titlesettings.js';
 import {buttonsChanged, gameButtons, takesPad} from '../data/buttons.js';
-import {BUTTON_GROUPS, COMFORT_GROUPS, FEEL_GROUPS, VR_PRESETS, setVrValues, vrCount, vrHas, vrPlace, vrPreset, vrRow, vrStep, vrValues, vrWords} from '../data/vrset.js';
+import {BUTTON_GROUPS, COMFORT_GROUPS, DRIVE_GROUPS, FEEL_GROUPS, TRACK_GROUPS, VR_PRESETS, setVrValues, vrCount, vrHas, vrPlace, vrPreset, vrRow, vrStep, vrValues, vrWords} from '../data/vrset.js';
 import {steamState, subscribeSteam} from '../data/steam.js';
 import {metaState, subscribeMeta} from '../data/meta.js';
 import {sendWorks, sentWorks} from '../data/works.js';
@@ -154,7 +154,8 @@ function payloadGuide(recipe) {
 }
 /** A mod that's an app of its own (data/apps.js): it goes in by itself, and the rest is its maker's. */
 const appGuide = recipe => ({play: [`Press Install ${recipe.mod} once.`, ...(recipe.play || [])], fix: [...(recipe.fix || []), STUCK]});
-const guideFor = game => (appFor(game) ? appGuide(appFor(game)) : payloadMod(game) && game.t === 'ps5vr' ? payloadGuide(payloadMod(game)) : null) || (GUIDE[game.t] && game.f?.includes('h')
+// A game added by hand gives its own steps (catalog gp, gf: tools/catalog/community.json).
+const guideFor = game => (game.gp ? {play: game.gp, fix: game.gf || PC_FIX} : appFor(game) ? appGuide(appFor(game)) : payloadMod(game) && game.t === 'ps5vr' ? payloadGuide(payloadMod(game)) : null) || (GUIDE[game.t] && game.f?.includes('h')
   ? {...GUIDE[game.t], play: [...GUIDE[game.t].play, HANDS_PLAY]}
   : GUIDE[game.t]) || (game.t === 'other' ? null
   : {play: PC_EXTRA[game.t] ? [...PC_PLAY, PC_EXTRA[game.t]] : PC_PLAY, fix: PC_FIX});
@@ -435,6 +436,26 @@ function PlayGuide({game, color, how, where}) {
           <Steps title="IF IT DOESN’T WORK" steps={guide.fix} color={COLOR.warn} />
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** Everyone behind a community port or mod (catalog cr: role, who, page). Focusable like the guide, so Down from the
+ * buttons scrolls the page to it. */
+function Credits({credits, color}) {
+  return (
+    <View focusable focusKey="credits" className="gap-[14px] p-[22px] rounded-2xl bg-gradient-to-b from-raised/90 to-panel/90 border border-white/10 focused:border-snow w-[740px]">
+      <View className="flex-row items-center gap-[10px]">
+        <View className="w-[4px] h-[18px] rounded-full" style={{backgroundColor: color}} />
+        <Text className="font-heavy text-[16px] text-snow">Credits</Text>
+      </View>
+      {credits.map(([role, who, page]) => (
+        <View key={role} className="gap-[3px]">
+          <Text className="font-heavy text-[12px] leading-[18px] text-muted tracking-[1.5px]">{role.toUpperCase()}</Text>
+          <Text className="w-[696px] font-inter text-[14px] leading-[20px] text-soft">{who}</Text>
+          {page ? <Text className="font-mid text-[13px] leading-[18px]" style={{color}}>{page}</Text> : null}
+        </View>
+      ))}
     </View>
   );
 }
@@ -779,7 +800,10 @@ export function GameScreen({params, hide, covered}) {
   // What the game's own engine draws: shadows, reflections, far detail (data/graphics.js), for Unreal and Unity on PS4 and
   // Unreal on PC. With UEVR the rest is its highest (Ghost VR's default) or what the player sets in the game.
   const inTile = tiled ? graphicsWay(info) : null, engine = vrAt && game.t === 'psvr' && here ? engineOf(info.id) : inTile ? 'unreal' : 'other';
-  if (vrAt && engine !== 'other') {
+  if (vrAt && vrHas('horizon', vrAt.side)) {   // DRIVECLUB's own (ps4/agent/dc128_look.c)
+    const set = settingTick >= 0 ? vrCount(vrValues(vrAt), TRACK_GROUPS) : 0;
+    row(picture, 'graphics', {icon: 'image', label: 'Graphics', value: set ? `${set} set` : 'as they are', set: Boolean(set), opens: true, onPress: () => setVrOpen('track')});
+  } else if (vrAt && engine !== 'other') {
     const own = inTile === 'uevr' && ownGraphics(info.tile), words = settingTick >= 0 ? graphicsWords(vrValues(vrAt), vrAt.side, graphicsWithout(engine)) : '';
     row(picture, 'graphics', {icon: 'image', label: 'Graphics', value: words || (inTile !== 'uevr' ? 'as they are' : own ? 'set in the game' : 'highest'), set: own || Boolean(words), opens: true,
       onPress: () => setVrOpen('graphics')});
@@ -807,6 +831,11 @@ export function GameScreen({params, hide, covered}) {
     // The game's rumble in the headset and the triggers, its strength, and rumble that got stuck (core/haptics.h).
     const felt = settingTick >= 0 ? vrCount(vrValues(vrAt), FEEL_GROUPS) : 0;
     row(playing, 'feel', {icon: 'rumble', label: 'Rumble and triggers', value: felt ? `${felt} set` : 'as it is', set: Boolean(felt), opens: true, onPress: () => setVrOpen('feel')});
+    // DRIVECLUB: the seat, the horizon, the HUD, Sense steering and wheels (ps4/agent/dc128.c).
+    if (vrHas('horizon', vrAt.side)) {
+      const driven = settingTick >= 0 ? vrCount(vrValues(vrAt), DRIVE_GROUPS) : 0;
+      row(playing, 'driving', {icon: 'wheel', label: 'Driving', value: driven ? `${driven} set` : 'as it is', set: Boolean(driven), opens: true, onPress: () => setVrOpen('driving')});
+    }
     // Pictures between the game's own (xr_frames.c; made.c for PS4 games), and quad views (core/quads.h).
     const gen = settingTick >= 0 ? vrValues(vrAt) : {}, made = vrHas('frames', vrAt.side) ? 'frames' : 'double';
     const faster = [gen.rate ? `${gen.rate} a second` : null, gen.later ? 'less delay' : null, gen[made] ? `${vrWords(made, gen[made])} made` : null, gen.eyes ? 'eyes in turns' : null, gen.turbo ? 'turbo' : null, gen.quads ? 'quad views' : null].filter(Boolean);
@@ -829,7 +858,7 @@ export function GameScreen({params, hide, covered}) {
     row(playing, 'pchandturn', {icon: 'sliders', label: 'Hand turn', value: handTurnWords(turn), set: turn !== null,
       onStep: by => change(() => nextHandTurn(info.tile, by))});
   }
-  if (here && game.t === 'psvr' && info.id) {
+  if (here && game.t === 'psvr' && info.id && !vrHas('horizon', vrAt?.side)) {   // (DRIVECLUB has no Moves)
     // The Move controllers' angle in the hand (Creed 477), up or down and to the side (w29).
     for (const setting of [HAND_ANGLE, HAND_TURN]) {
       const value = settingTick >= 0 ? titleSetting(info.id, setting) : null;
@@ -937,7 +966,8 @@ export function GameScreen({params, hide, covered}) {
   }
   const panels = [['Picture', picture], ['Playing', playing], ['This copy', copy]].filter(([, rows]) => rows.length);
 
-  const how = app ? `A PS5 app, ${app.mod} by ${app.by}.`
+  const how = game.ab ? game.ab   // a game added by hand says how it runs itself (tools/catalog/community.json)
+    : app ? `A PS5 app, ${app.mod} by ${app.by}.`
     : recipe ? `PS5 game, in VR with ${recipe.mod} by ${recipe.by}.`
     : game.t === 'other' ? OTHER_HOW[game.w] || HOW.other
     : game.t === 'uevr' && uevrPack(game) ? `${HOW.uevr}${!info && uevrPack(game).says ? `\n${uevrPack(game).says}` : ''}` : HOW[game.t];
@@ -1022,6 +1052,8 @@ export function GameScreen({params, hide, covered}) {
             <GameMods game={game} />
             <GameNexus game={game} />
             {prefs.howTo ? <PlayGuide game={game} color={type.color} how={how} where={where} /> : null}
+            {/* shown with the guide on or off: the people behind a community port are always named */}
+            {game.cr?.length ? <Credits credits={game.cr} color={type.color} /> : null}
             <GameAbout game={game} head={game.head || game} color={type.color} hide={hide} />
             <View className="h-[90px]" />
           </View>

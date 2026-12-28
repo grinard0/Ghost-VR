@@ -65,6 +65,7 @@ import tv from './assets/i/tv.png';
 import upscale from './assets/i/upscale.png';
 import usb from './assets/i/usb.png';
 import warning from './assets/i/warning.png';
+import wheel from './assets/i/wheel.png';
 import addonBig from './assets/ib/addon.png';
 import audioBig from './assets/ib/audio.png';
 import backBig from './assets/ib/back.png';
@@ -130,6 +131,7 @@ import tvBig from './assets/ib/tv.png';
 import upscaleBig from './assets/ib/upscale.png';
 import usbBig from './assets/ib/usb.png';
 import warningBig from './assets/ib/warning.png';
+import wheelBig from './assets/ib/wheel.png';
 import vr2 from './assets/i/vr2.png';
 import ps5 from './assets/i/ps5.png';
 import question from './assets/i/question.png';
@@ -208,4 +210,5 @@ export const ICONS = {
   upscale: [upscale, upscaleBig],
   usb: [usb, usbBig],
   warning: [warning, warningBig],
+  wheel: [wheel, wheelBig],
 };

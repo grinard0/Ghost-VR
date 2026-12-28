@@ -819,7 +819,10 @@ void vr_eye_window(const struct vr_layer *l, int eye, struct eye_window *o) {
   float L = eye ? f->tan_in : f->tan_out, R = eye ? f->tan_out : f->tan_in;
   float ua = ox - L * sx, ub = ox + R * sx, va = oy - f->tan_top * sy, vb = oy + f->tan_bottom * sy;
   float u0 = ua < ub ? ua : ub, u1 = ua < ub ? ub : ua, v0 = va < vb ? va : vb, v1 = va < vb ? vb : va;
-  int shared = !memcmp(l->tsharp[0], l->tsharp[1], 32);
+  /* one picture for both eyes, each with a half of it. The same place in it for both is one view for both, all of it
+   * (DRIVECLUB's frames without depth, 12-28: the left half was the middle's column, stretched) */
+  const float apart = l->uv[1].offset_x - l->uv[0].offset_x;
+  int shared = !memcmp(l->tsharp[0], l->tsharp[1], 32) && (apart > 0.1f || apart < -0.1f);
   float lo = 0.0f, hi = 1.0f;
   if (shared) /* side by side: this eye's half holds its centre (u at tan 0) */
     lo = ox < 0.5f ? 0.0f : 0.5f, hi = lo + 0.5f;
@@ -1088,7 +1091,7 @@ int vr2_tracker_result(const void *gp, void *out, size_t n) {
 /* Head pose in VrTracker2 space at `time` (process time, us; 0 = now). Called by the game's
  * tracker hooks (vr.c) on game threads. */
 static volatile u32 g_tracking_live;
-int vr2_tracking_live(void) { return g_tracking_live; }
+int vr2_tracking_live(void) { return g_tracking_live || standin_head_on(); } /* a console run's head counts */
 
 int vr2_head_pose(u64 time, float pos[3], float quat[4]) {
   if (!g_tracker_ok)
@@ -1405,7 +1408,7 @@ static void pace(u64 now) {
   since = now, frames0 = g_vr.frames_in;
   u32 half = g_vr.refresh_hz == 120 && fps < 85;
   g_half_rate = half; /* what the game is told */
-  u32 n = g_made.on && !g_made.off && !made_off() && setting(VRSET_DOUBLE) != 0 ? made_refreshes(g_vr.refresh_hz, fps) : 0;
+  u32 n = g_made.on && !g_made.off && !made_off() && setting_now(VRSET_DOUBLE) != 0 ? made_refreshes(g_vr.refresh_hz, fps) : 0;
   if (n != g_made.n) {
     LOG("vr2: made pictures: %s (%u fps at %u Hz)", n ? "one for each of the game's frames" : "none", fps, g_vr.refresh_hz);
     g_made.n = n;
@@ -1744,10 +1747,11 @@ static void game_loop(void) {
           since > 100 ? "it still runs: the game stopped" : "it stopped too: the GPU or the headset's output");
       waitprof_stalls(500000, "no frame from the game for 4 s");
     }
-    if (g_vr_mode && t > lf && t - lf > (g_vr.vr_active ? 10000000u : 3000000u)) {
+    /* (a module's game never says it is in VR: its frames come from its flips, which stop while it loads) */
+    if (g_vr_mode && t > lf && t - lf > (g_vr.vr_active || tgovr_hdr.module ? 10000000u : 3000000u)) {
       /* where the game's threads are when its frames stop, and again if it stays silent: a game
        * that died here (Squadrons' first menu, report 33) left nothing else to go on */
-      waitprof_stalls(1000000, g_vr.vr_active ? "no frame from the game for 10 s"
+      waitprof_stalls(1000000, g_vr.vr_active || tgovr_hdr.module ? "no frame from the game for 10 s"
                                               : "no frame for 3 s since the game ended its reprojection");
       stall_again = lf;
       vr_mode_off();
@@ -1778,6 +1782,11 @@ static void game_loop(void) {
       continue; /* a 1x1 black "paused" picture: the headset keeps the last frame */
     VR_AT("the wait for the game's GPU work (its frame label)");
     wait_label(&f);
+    if (tgovr_hdr.module == MODULE_DC128) {
+      VR_AT("the other eye");
+      if (dc128_frame(&f) < 0)
+        continue; /* a newer one is there already */
+    }
     perf_frame(w, f.handed_us);
     menu_frame(&f); /* the settings menu in the headset: a change shows in this frame */
     VR_AT("the eye pictures' filter");
@@ -1825,6 +1834,8 @@ static void game_loop(void) {
         VR_AT("compose");
         if (compose_frame(&f, t, win) != 0)
           continue;
+        if (tgovr_hdr.module && standin_shot_wanted())
+          mirror_shot_composed(&f, t);
       }
       made_frame(COPY_FIRST + pair, &f, win);
       rate_frame(f.render_time, !g_made.n);
@@ -1881,7 +1892,8 @@ static void *vr2_thread(void *arg) {
     LOG("vr2: the headset output could not be started");
     return 0;
   }
-  mirror_start();
+  if (!tgovr_hdr.module) /* a flat game flips its own picture on the TV (dc128.c) */
+    mirror_start();
   game_loop();
   return 0;
 }
@@ -1913,4 +1925,11 @@ int vr2_hand_memory(void) {
   LOG("mem: the %lu MB held for hand tracking freed for it -> 0x%x", HAND_HOLD >> 20, rc);
   g_res.hand_keep = 0, g_res.hand_used = rc == 0;
   return rc == 0;
+}
+
+/* The reserve now, for a heap report (heapwhere.c), and how much of its bottom went back to the game (right below it,
+ * reserve_give_step); 0 without one */
+u64 vr2_reserve_range(u64 *size, u64 *given) {
+  *size = g_res.size, *given = g_res.given;
+  return (u64)g_res.va;
 }

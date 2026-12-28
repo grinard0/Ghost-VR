@@ -31,6 +31,10 @@ static struct {
   s32 display_count, display_index[4];
   u64 *labels[16]; /* labels of frames not yet released (zeroed when a newer one is shown) */
   u32 nlabels;
+  /* VR starts (a first frame after the reprojection started or stopped): No Heroes Allowed! VR 772 started twice and
+   * its second start's frames were never in the log (only the run's first three were) */
+  u32 starts, frames_at_start;
+  u64 start_us;
   u32 nop_cb_dw;
   u32 *nop_cb; /* GPU-visible NOP command buffer handed out for the distortion commands */
 } g_hmd;
@@ -119,9 +123,13 @@ s32 h_sceHmdGetDeviceInformationByHandle(s32 handle, struct hmd_device_informati
 /* PS VR2's own field of view (sceHmd2GetFieldOfView), for comparison */
 static const struct hmd_fov k_psvr2_fov = {1.8418f, 0.9472f, 1.3290f, 1.3290f};
 
-const struct hmd_fov *vr_title_fov(void) {
-  return vr_profile() & PROFILE_PSVR2_FOV ? &k_psvr2_fov : &g_vr.title_fov;
-}
+/* PS VR's field of view by default (research/03, rule 1). PS VR2's with PROFILE_PSVR2_FOV, and for
+ * Astro Bot 1.00 with its extras once their changes for it are in at the entry point (astrobot.c
+ * astro_patch: g_astro.view), as AstroBotVR2 tells it: its picture then fills PS VR2's view (758: "smaller
+ * fov" with the extras on, told PS VR's 1.2074 1.1813 1.2629 1.2629). */
+int vr_title_fov_psvr2(void) { return (vr_profile() & PROFILE_PSVR2_FOV) || (g_astro.on && g_astro.view); }
+
+const struct hmd_fov *vr_title_fov(void) { return vr_title_fov_psvr2() ? &k_psvr2_fov : &g_vr.title_fov; }
 
 s32 h_sceHmdGetFieldOfView(s32 handle, struct hmd_fov *fov) {
   if (!fov)
@@ -261,10 +269,16 @@ s32 h_sceHmdReprojectionInitialize(const struct hmd_reprojection_resource *res, 
   return 0;
 }
 
+void hmd_vr_start_info(u32 *starts, u64 *start_us, u32 *frames_at_start) {
+  *starts = g_hmd.starts, *start_us = g_hmd.start_us, *frames_at_start = g_hmd.frames_at_start;
+}
+
 static void release_labels(volatile u64 *keep) {
   for (u32 i = 0; i < g_hmd.nlabels; i++)
-    if (g_hmd.labels[i] && g_hmd.labels[i] != keep)
+    if (g_hmd.labels[i] && g_hmd.labels[i] != keep) {
       *(volatile u64 *)g_hmd.labels[i] = 0;
+      heap_where_label(g_hmd.labels[i], g_vr.frames_in);
+    }
   g_hmd.nlabels = 0;
   if (keep)
     g_hmd.labels[g_hmd.nlabels++] = (u64 *)keep;
@@ -275,6 +289,7 @@ s32 h_sceHmdReprojectionFinalize(void) {
   release_labels(0);
   g_vr.reproj_initialized = 0;
   g_vr.vr_active = 0;
+  g_hmd.reproj_started = 0; /* a game that finalizes without a Stop starts anew too */
   return 0;
 }
 
@@ -433,7 +448,16 @@ static s32 submit(struct vr_frame *f, u64 *label, s64 flip_arg, const char *what
   f->flip_arg = flip_arg;
   f->label = label;
   f->label_at_start = label ? *(volatile u64 *)label : 0;
-  if (n < 3 || (n % 7200) == 0) {
+  const int first = !g_hmd.reproj_started;
+  if (first)
+    g_hmd.starts++, g_hmd.frames_at_start = n, g_hmd.start_us = f->handed_us;
+  for (u32 i = 0; i < f->nlayers; i++) {
+    heap_where_texture(f->layer[i].tsharp[0], n, i, 0);
+    if (memcmp(f->layer[i].tsharp[0], f->layer[i].tsharp[1], 32))
+      heap_where_texture(f->layer[i].tsharp[1], n, i, 1);
+  }
+  /* the first three frames of every VR start, not of the run only */
+  if (n - g_hmd.frames_at_start < 3 || (n % 7200) == 0) {
     LOG("hmd: %s #%u flip_arg %ld layers %u label %p (now 0x%lx)", what, n, flip_arg, f->nlayers,
         label, f->label_at_start);
     for (u32 i = 0; i < f->nlayers; i++) {
@@ -441,6 +465,9 @@ static s32 submit(struct vr_frame *f, u64 *label, s64 flip_arg, const char *what
           f->layer[i].uv[0].scale_x, f->layer[i].uv[0].scale_y, f->layer[i].uv[0].offset_x,
           f->layer[i].uv[0].offset_y, f->layer[i].uv[1].scale_x, f->layer[i].uv[1].scale_y,
           f->layer[i].uv[1].offset_x, f->layer[i].uv[1].offset_y);
+      if (f->layer[i].range[1] > 0)
+        LOG("  round: %s %f, gone by %f", f->layer[i].outside ? "gives way inside" : "whole inside",
+            f->layer[i].range[0], f->layer[i].range[1]);
       log_tsharp("L", f->layer[i].tsharp[0]);
       if (memcmp(f->layer[i].tsharp[0], f->layer[i].tsharp[1], 32))
         log_tsharp("R", f->layer[i].tsharp[1]);
@@ -455,9 +482,9 @@ static s32 submit(struct vr_frame *f, u64 *label, s64 flip_arg, const char *what
   release_labels(label);
   g_vr.vr_active = 1;
   g_vr.last_frame_us = now_us();
-  if (!g_hmd.reproj_started) {
+  if (first) {
     g_hmd.reproj_started = 1;
-    LOG("hmd: VR frames start (%s)", what);
+    LOG("hmd: VR frames start (%s), start %u, frame %u of the run", what, g_hmd.starts, n);
   }
   agent_tick();
   return 0;
@@ -539,7 +566,7 @@ static s32 widenear(const struct hmd_widenear_param *p, const struct hmd_tracker
   const struct hmd_eye_uv wide[2] = {p->uv[0], p->uv[2]}, near[2] = {p->uv[1], p->uv[3]};
   set_layer(&f.layer[0], LAYER_EYES, p->texture[0], p->texture[2], p->sampler, wide);
   set_layer(&f.layer[1], LAYER_NEAR, p->texture[1], p->texture[3], p->sampler, near);
-  f.near_range[0] = p->range[0], f.near_range[1] = p->range[1];
+  f.layer[1].range[0] = p->range[0], f.layer[1].range[1] = p->range[1];
   static u32 n;
   LOG_FIRST(n, 2, "hmd: %s range %f %f, latency %u us, time mode %u, flags 0x%lx", what, p->range[0],
             p->range[1], p->latency_us, p->time_mode, p->flags);
@@ -582,16 +609,30 @@ s32 h_sceHmdReprojectionStart2dVr(const struct hmd_2dvr_param *p, s64 flip_arg,
   return submit(&f, p->frame_label, flip_arg, "Start2dVr");
 }
 
-/* Multilayer: up to 4 layers of 0xa8 bytes (libSceHmd sub_12960): textures at +0 (L, R, and for
- * types 1 and 3 a second pair), sampler +0x20, uv L +0x28, uv R +0x38, type +0x78. The first is
- * the scene, the others are drawn over it. Common part: label, latency, ?, mode, flags. */
+/* Multilayer: up to 4 layers of 0xa8 bytes (libSceHmd sub_12960 copies them, sub_12c60 checks them, sub_bf60 hands
+ * them to the shader). The first is the scene, the others are drawn over it. Type +0x78:
+ *  - bit 0 (types 1 and 3): an inner picture in each eye, the second texture pair (+0x10 left, +0x18 right, which
+ *    must be set; for types 0 and 2 they must be 0), with its own uv (+0x48 left, +0x58 right) and two radii (+0x68,
+ *    +0x6c) the shader gets squared (0 for types 0 and 2): WideNear's near picture (its parameters have the same
+ *    layout up to +0x70, its textures reordered to wide L, wide R, near L, near R), in a layer of its own.
+ *  - bit 1 (types 2 and 3): no tracker state (+0x80 is the frame's for types 0 and 1, 0 for 2 and 3): fixed to the
+ *    head. The first layer may not be one (sub_12c60).
+ * +0x70: a pointer only types 0 and 1 may set, +0x7c: 100 for the first layer, 0 for the others (sub_12960).
+ * Robinson: The Journey (754, 755) hands three, types 1, 1 and 2; with only the first pair drawn its players saw a
+ * dark circle a third of the view wide that went where the head did. Common part: label, latency, ?, mode, flags. */
 struct hmd_ml_layer {
   const void *texture[4];
   const void *sampler;
-  struct hmd_eye_uv uv[2];
-  u8 rest[0xa8 - 0x48];
+  struct hmd_eye_uv uv[4];
+  float range[2];
+  const void *extra;
+  u32 type, first;
+  u8 rest[0xa8 - 0x80];
 };
 _Static_assert(sizeof(struct hmd_ml_layer) == 0xa8, "multilayer layer");
+_Static_assert(__builtin_offsetof(struct hmd_ml_layer, uv[2]) == 0x48, "multilayer inner uv");
+_Static_assert(__builtin_offsetof(struct hmd_ml_layer, range) == 0x68, "multilayer radii");
+_Static_assert(__builtin_offsetof(struct hmd_ml_layer, type) == 0x78, "multilayer type");
 struct hmd_ml_common {
   u64 *frame_label;
   u32 latency_us, pad0;
@@ -609,16 +650,36 @@ static s32 multilayer(const struct hmd_ml_layer *ls, u32 count, const struct hmd
   struct vr_frame f;
   memset(&f, 0, sizeof f);
   f.source = SRC_MULTILAYER;
+  u32 n = 0;
+  static u32 told;
+  const int tell = told < 2;
   for (u32 i = 0; i < count; i++) {
-    if (!ls[i].texture[0] || !ls[i].texture[1])
+    const struct hmd_ml_layer *l = &ls[i];
+    if (!l->texture[0] || !l->texture[1])
       return HMD_ERR_PARAMETER_NULL;
-    u32 type = *(const u32 *)(ls[i].rest + 0x78 - 0x48);
-    set_layer(&f.layer[i], i == 0 ? LAYER_EYES : LAYER_OVERLAY, ls[i].texture[0],
-              ls[i].texture[1], ls[i].sampler, ls[i].uv);
-    static u32 n;
-    LOG_FIRST(n, 4, "hmd: %s layer %u type %u", what, i, type);
+    const int inner = (l->type & 1) && l->texture[2] && l->texture[3];
+    if (tell) {
+      LOG("hmd: %s layer %u type %u%s%s, +0x70 %p, +0x7c %u, radii %f %f", what, i, l->type,
+          l->type & 1 ? (inner ? ", an inner picture" : ", an inner picture without its textures") : "",
+          l->type & 2 ? ", fixed to the head" : "", l->extra, l->first, l->range[0], l->range[1]);
+      if (inner)
+        LOG("  inner uv L %f %f %f %f R %f %f %f %f", l->uv[2].scale_x, l->uv[2].scale_y, l->uv[2].offset_x,
+            l->uv[2].offset_y, l->uv[3].scale_x, l->uv[3].scale_y, l->uv[3].offset_x, l->uv[3].offset_y);
+    }
+    struct vr_layer *o = &f.layer[n++];
+    set_layer(o, i == 0 ? LAYER_EYES : LAYER_OVERLAY, l->texture[0], l->texture[1], l->sampler, l->uv);
+    if (!inner)
+      continue;
+    /* the inner picture right after its own layer: over the scene it replaces it (as WideNear's); an overlay's
+     * outer picture gives way to it, and it is drawn with its own alpha */
+    struct vr_layer *in = &f.layer[n++];
+    set_layer(in, i == 0 ? LAYER_NEAR : LAYER_OVERLAY, l->texture[2], l->texture[3], l->sampler, &l->uv[2]);
+    in->range[0] = l->range[0], in->range[1] = l->range[1];
+    if (i > 0)
+      o->range[0] = l->range[0], o->range[1] = l->range[1], o->outside = 1;
   }
-  f.nlayers = count;
+  told += tell;
+  f.nlayers = n;
   set_pose(&f, ts);
   return submit(&f, c->frame_label, flip_arg, what);
 }
@@ -640,7 +701,7 @@ s32 h_sceHmdReprojectionStartMultilayer2(const struct hmd_ml_layer *ls, u32 coun
                                                 void *option) {
   static u32 n;
   if (ls && n++ < 2) {
-    const float *f = (const float *)(ls[0].rest); /* +0x48 .. +0x6c of the first layer */
+    const float *f = (const float *)&ls[0].uv[2]; /* +0x48 .. +0x6c of the first layer (multilayer() names them) */
     LOG("hmd: Multilayer2 layer 0 +0x48: %f %f %f | %f %f %f %f | %f %f", f[0], f[1], f[2], f[3], f[4],
         f[5], f[6], f[8], f[9]);
   }

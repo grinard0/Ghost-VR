@@ -53,6 +53,7 @@ static int cq_lend_impl(u32 pipe, int any) {
 #define cq_lend(p, r, d, rp, any) cq_lend_impl(p, any)
 #endif
 static int cq_lent(u32 vqid) { return -1; }
+static void dc_stuck_queue(u32 vqid, const void *ring, u32 dw, const void *rptr) {} /* DRIVECLUB's checks */
 static s32 game_unmap(u32 vqid) { return 0; }
 static void *orig_sceGnmUnmapComputeQueue = (void *)game_unmap;
 

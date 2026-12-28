@@ -63,8 +63,8 @@ static void rt_unlock(void) { __atomic_store_n(&g_rt.lock, 0, __ATOMIC_RELEASE);
 
 static u32 rate_want(void) {
   if (!g_rt.known) {
-    /* (Astro Bot 1.00 with its own extras has patches for that: payload/astrobot.c) */
-    const float v = g_astro.on ? 0 : setting(VRSET_RATE);
+    /* (Astro Bot 1.00 with its own extras has patches for that: payload/astrobot.c; DRIVECLUB: vrset_has) */
+    const float v = g_astro.on || tgovr_hdr.module ? 0 : setting(VRSET_RATE);
     g_rt.want = v >= 105 ? 120 : v >= 45 ? 90 : 0;
     gr_start(&g_rt.r, (int)g_rt.want);
     g_rt.known = 1;
@@ -136,7 +136,7 @@ u32 rate_later_us(void) { return g_rt.later; }
 
 void rate_frame(u64 pose_time, int alone) {
   const u64 at = gen1_refresh_us(), now = now_us();
-  const int later = setting(VRSET_LATER) >= 0.5f && alone && !g_astro.on;
+  const int later = setting(VRSET_LATER) >= 0.5f && alone && !g_astro.on && !tgovr_hdr.module;
   if (!later && (g_rt.later || g_rt.l.started)) {
     gr_late_reset(&g_rt.l);
     g_rt.later = 0;

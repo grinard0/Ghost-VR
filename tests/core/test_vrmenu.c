@@ -107,7 +107,10 @@ static void places(void)
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : NULL;
-    for (int side = VRSET_PS4; side <= VRSET_PC; side++) {
+    /* a PS4 game, a PC game, the PS4 DRIVECLUB with TGOVR's module */
+    static const int sides[] = {VRSET_PS4, VRSET_PC, VRSET_PS4 | VRSET_DRIVE};
+    for (int s = 0; s < 3; s++) {
+        const int side = sides[s];
         vrmenu_init(&M, side);
         M.upscaler = 1; /* every line there can be */
         M.engine = side == VRSET_PS4 ? GX_UNREAL : GX_NONE;
@@ -117,6 +120,16 @@ int main(int argc, char **argv)
         CHECK(step(VRM_TOGGLE) == VRM_EV_OPEN && M.open, "the shortcut opens it");
         CHECK(step(VRM_TOGGLE) == 0 && step(VRM_PREV | VRM_NEXT) == 0 && M.page == 0, "its own buttons say nothing until let go");
         step(0);
+        /* the pages' names are all on the panel, none over another */
+        int at[VRM_PAGES], wide[VRM_PAGES], beside, end = VRM_TAB_X - 12, tabs = 0;
+        vrm_tabs(&M, at, wide, &beside);
+        for (int i = 0; i < VRM_PAGES; i++) {
+            if (!wide[i])
+                continue;
+            CHECK(at[i] >= end + 12 && (!tabs || at[i] - beside > end + 4) && at[i] + wide[i] <= VRM_W - VRM_TAB_X, "page %s at %d, %d wide, after %d", vrm_pages[i], at[i], wide[i], end);
+            end = at[i] + wide[i], tabs++;
+        }
+        CHECK(tabs == (side == VRSET_PC ? 6 : side == VRSET_PS4 ? 7 : 8), "%d pages", tabs);
         /* every page, every line, every choice comes round again */
         int seen = 0;
         for (int page = 0; page < VRM_PAGES; page++) {
@@ -125,6 +138,16 @@ int main(int argc, char **argv)
             if (page == VRP_GRAPHICS && side == VRSET_PC) { /* PS5XR can't reach a PC game's engine: the app's page does */
                 CHECK(!n, "a game whose engine it doesn't know has no such page");
                 continue;
+            }
+            if (page == VRP_DRIVE && !(side & VRSET_DRIVE)) {
+                CHECK(!n, "a page for DRIVECLUB only");
+                continue;
+            }
+            if (page == VRP_DRIVE)
+                picture(dir, "driveclub");
+            if (page == VRP_GRAPHICS && (side & VRSET_DRIVE)) { /* its own, and nothing of the engines' */
+                picture(dir, "driveclub-graphics");
+                CHECK(n == 6 && line[0] == VRSET_EXPOSURE && line[4] == VRSET_DRIVERATE && line[5] == VRSET_KEEPRATE, "DRIVECLUB's page Graphics: %d lines", n);
             }
             CHECK(M.page == page && n > 0, "page %d has lines", page);
             for (int i = 0; i < n; i++) {
@@ -151,7 +174,7 @@ int main(int argc, char **argv)
         CHECK(M.page == 0, "the pages go round");
         int want = 0;
         for (int i = 0; i < VRSET_N; i++)
-            want += (vrset_defs[i].sides & side) && vrset_defs[i].page != VRP_APP && (side == VRSET_PS4 || vrset_defs[i].page != VRP_GRAPHICS);
+            want += vrset_has(side, i) && vrset_defs[i].page != VRP_APP && (side == VRSET_PS4 || vrset_defs[i].page != VRP_GRAPHICS || vrset_defs[i].sides == VRSET_DRIVE);
         CHECK(seen == want, "side %d shows its %d settings (%d)", side, want, seen);
         CHECK(press(VRM_BACK) == VRM_EV_CLOSE && !M.open, "nothing changed: it closes without a question");
 
@@ -200,15 +223,15 @@ int main(int argc, char **argv)
         /* keep */
         press(VRM_TOGGLE);
         press(VRM_RIGHT);
-        picture(dir, side == VRSET_PC ? "pc" : "ps4");
+        picture(dir, side == VRSET_PC ? "pc" : side == VRSET_PS4 ? "ps4" : "drive");
         press(VRM_NEXT);
         press(VRM_DOWN);
         press(VRM_OK);
-        picture(dir, side == VRSET_PC ? "pc-colour" : "ps4-colour");
+        picture(dir, side == VRSET_PC ? "pc-colour" : side == VRSET_PS4 ? "ps4-colour" : "drive-colour");
         press(VRM_NEXT);
-        picture(dir, side == VRSET_PC ? "pc-more" : "ps4-more");
+        picture(dir, side == VRSET_PC ? "pc-more" : side == VRSET_PS4 ? "ps4-more" : "drive-more");
         CHECK(press(VRM_BACK) == 0 && M.open && M.asking, "a change: the question");
-        picture(dir, side == VRSET_PC ? "pc-ask" : "ps4-ask");
+        picture(dir, side == VRSET_PC ? "pc-ask" : side == VRSET_PS4 ? "ps4-ask" : "drive-ask");
         CHECK(press(VRM_LEFT | VRM_UP) == 0 && M.asking, "arrows don't answer");
         CHECK(press(VRM_OK) == (VRM_EV_KEEP | VRM_EV_CLOSE) && now_v[VRSET_SHARPEN] == 0.25f && now_v[VRSET_CONTRAST] == 20, "kept");
         /* undo, by the button and by time */

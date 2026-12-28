@@ -8,7 +8,8 @@ group's x and y in s2 and s3 (inreg), the thread's x and y in v0 and v1, as COMP
 2 user SGPRs, TGID x and y and TIDIG 1 sets them up. Everything else must be inlined, and the code
 may not use scratch memory, calls or constant data of its own. GCN_GROUP (threads in a group, 64 by
 default: 8x8) lets the compiler use the registers a group that small leaves it, rather than spill.
-GCN_DEFINES: flags for the C compiler ("-DPASS=3").
+GCN_DEFINES: flags for the C compiler ("-DPASS=3"). GCN_ASM: a file to keep the assembly in as well
+(tools/gcn7_run.py runs it).
 
 The header holds the code as `static const u32 <name>[]` plus <NAME>_VGPRS and <NAME>_SGPRS,
 as tools/gcn_asm.py writes them.
@@ -53,6 +54,8 @@ def main(src, dst, name):
         open(cs, "w").write(ir)
         run(LLVM + "/llc", *TARGET, "-O2", cs, "-o", s)
         asm = open(s).read()
+        if os.environ.get("GCN_ASM"):
+            open(os.environ["GCN_ASM"], "w").write(asm)
         m = re.search(r"^\s+(s_getpc|s_swappc|scratch_|buffer_|flat_)\w*", asm, flags=re.M)
         if m:
             sys.exit("%s: the code uses %s (constant data, calls or scratch)" % (src, m.group(1)))

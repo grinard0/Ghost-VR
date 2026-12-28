@@ -596,6 +596,42 @@ static void colours(void) {
   free(was), free(easu_);
 }
 
+/* The HDR look: what is dark or grey darker by one number, white still white, no step on the way up and nothing brighter
+ * getting darker than what was less bright; the menu and the compare view's left side as without it. */
+static void hdr(void) {
+  struct eye E = {0};
+  eye_set(&E, 0, 1.0);
+  img_alloc(&g_im[T_GAME], 1024, 64);
+  for (int y = 0; y < 64; y++)
+    for (int x = 0; x < 1024; x++)
+      g_im[T_GAME].px[(size_t)y * 1024 + x] = (float4)(fminf(x / 700.0f, 1)); /* (what is past that the eye doesn't see) */
+  img_alloc(&g_im[T_OUT], E.w, E.h);
+  const float papers[2] = {0.904f, 0.805f};
+  for (int n = 0; n < 2; n++) {
+    float before = -1, worst = 0, white = 0;
+    int back = 0, low = 0;
+    for (int x = 0; x < E.w; x++) {
+      const int y = E.h / 2;
+      consts(&E, 0);
+      compose_host(&g_k, x, y);
+      const float in = g_im[T_OUT].px[(size_t)y * E.w + x][1];
+      g_k.paper = papers[n], g_k.lights = 1 / papers[n] - 1;
+      compose_host(&g_k, x, y);
+      const float4 got = g_im[T_OUT].px[(size_t)y * E.w + x];
+      if (in <= 0.72f)
+        low++, worst = fmaxf(worst, fabsf(got[1] - in * papers[n]));
+      if (in > 0.998f)
+        white = fmaxf(white, got[1]);
+      back += got[1] < before - 0.0011f, before = got[1];
+      g_k.split = (float)E.w;
+      compose_host(&g_k, x, y);
+      back += g_im[T_OUT].px[(size_t)y * E.w + x][1] != in;
+    }
+    CHECK(low > 300 && worst < 0.0011f && white > 0.997f && !back, "the HDR look %d: %d dark pixels %.4f off, white %.3f, %d wrong", n, low, worst, white, back);
+  }
+  printf("the HDR look: grey darker, white at the panel's full light, no step between\n");
+}
+
 /* The sharp area: the upscaler whole inside it, one bilinear sample past its rim (and nothing more read there), for
  * each upscaler; a layer on top the same; the compare view's left side without it. */
 static void area(void) {
@@ -654,6 +690,7 @@ static void area(void) {
 int main(void) {
   geometry();
   colours();
+  hdr();
   area();
   char *refs = getenv("GVR_COMPOSE_REFS");
   if (refs && *refs)

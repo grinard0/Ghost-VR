@@ -130,7 +130,7 @@ void menu_frame(const struct vr_frame *f) {
   if (g_menu.broken || g_vrset.n != VRSET_N)
     return;
   if (!g_menu.started) {
-    vrmenu_init(&g_menu.m, VRSET_PS4);
+    vrmenu_init(&g_menu.m, VRSET_PS4 | (tgovr_hdr.module == MODULE_DC128 ? VRSET_DRIVE : 0));
     g_menu.started = 1;
   }
   g_menu.m.engine = graphics_engine(); /* its page is there for an engine the payload knows */

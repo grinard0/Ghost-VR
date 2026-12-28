@@ -27,6 +27,7 @@ int standin_worn(int real) {
 }
 
 int standin_on(void) { return __atomic_load_n(&g_standin.on, __ATOMIC_ACQUIRE) != 0; }
+int standin_head_on(void) { return standin_on() && g_standin.head_on; }
 
 /* vr.c, with the tracker's head (ok = it had one): 1 while the run gives the head instead. p is where the head last was
  * (or 1.6 m up at the origin) and stays there; rel is the run's turn from the seat's forward, which vr.c turns by the
@@ -54,6 +55,21 @@ int standin_head(int ok, float p[3], float rel[4]) {
   return 1;
 }
 
+/* The hand on a steering wheel of 38 cm, 45 cm ahead of the head and 30 cm under it, its top 25 degrees further off, for
+ * DRIVECLUB's steering with the Sense controllers. Tracker space; ahead is where the head looks. */
+static void standin_on_wheel(int side, struct sense_state *s) {
+  const float *q = g_standin_out.head_rot, *p = g_standin_out.head_pos;
+  float x = -2 * (q[0] * q[2] + q[3] * q[1]), z = -(1 - 2 * (q[0] * q[0] + q[1] * q[1])); /* the head's forward, level */
+  const float n = __builtin_sqrtf(x * x + z * z);
+  x = n > 0.01f ? x / n : 0, z = n > 0.01f ? z / n : -1;
+  const float r = side ? 0.19f : -0.19f, a = r * g_standin.wheel[1], b = -r * g_standin.wheel[0]; /* along its right, its up */
+  const float ahead = 0.45f + b * 0.4226183f;
+  s->pos[0] = p[0] + x * ahead - z * a;
+  s->pos[1] = p[1] - 0.30f + b * 0.9063078f;
+  s->pos[2] = p[2] + z * ahead + x * a;
+  s->tracked = 1;
+}
+
 /* sense.c, after the controller's own read (on = it answered): the run's buttons, trigger and stick for that hand */
 int standin_hand(int side, int on, struct sense_state *s) {
   side &= 1;
@@ -70,6 +86,8 @@ int standin_hand(int side, int on, struct sense_state *s) {
   *(side ? &s->r2 : &s->l2) = s->trigger;
   s->stick[0] = g_standin.stick[side][0];
   s->stick[1] = g_standin.stick[side][1];
+  if (g_standin.wheel_on)
+    standin_on_wheel(side, s);
   return 1;
 }
 

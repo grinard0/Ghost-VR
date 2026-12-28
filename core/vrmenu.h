@@ -78,17 +78,18 @@ static inline int vrm_same(const float a[VRSET_N], const float b[VRSET_N])
 static inline int vrm_lines(const vrmenu *m, int page, int out[VRM_LINES])
 {
     int n = 0;
-    if (page == VRP_GRAPHICS && m->engine == GX_NONE)
+    const int own = page == VRP_GRAPHICS && m->engine == GX_NONE; /* no engine known here: DRIVECLUB's own, or none */
+    if (own && !(m->side & VRSET_DRIVE))
         return 0;
     if (page == VRP_MORE && m->window)
         out[n++] = VRM_ACT_WINDOW;
     if (page == VRP_MORE)
         out[n++] = VRM_ACT_RECENTRE;
-    if (vrset_presets_of(page))
+    if (vrset_presets_of(page) && !own)
         out[n++] = VRM_ACT_PRESET;
     for (int i = 0; i < VRSET_N && n < VRM_LINES - 2; i++)
-        if (vrset_defs[i].page == page && (vrset_defs[i].sides & m->side) &&
-            (m->upscaler || i < VRSET_UPSCALER || i > VRSET_UPPART) && (page != VRP_GRAPHICS || gx_in(m->engine, i)))
+        if (vrset_defs[i].page == page && vrset_has(m->side, i) &&
+            (m->upscaler || i < VRSET_UPSCALER || i > VRSET_UPPART) && (page != VRP_GRAPHICS || (own ? vrset_defs[i].sides == VRSET_DRIVE : gx_in(m->engine, i))))
             out[n++] = i;
     if (page == VRP_BUTTONS)
         out[n++] = VRM_ACT_GUIDE;
@@ -263,7 +264,7 @@ static inline uint32_t vrmenu_step(vrmenu *m, uint32_t held, const float now[VRS
             ev = VRM_EV_WINDOW | vrm_want_close(m, now_us);
         else if (id == VRM_ACT_RESET) {
             for (int i = 0; i < VRSET_N; i++)
-                if (vrset_defs[i].sides & m->side && vrset_defs[i].page != VRP_APP)
+                if (vrset_has(m->side, i) && vrset_defs[i].page != VRP_APP)
                     m->v[i] = vrset_defs[i].def;
             ev = VRM_EV_SET;
         }
@@ -564,26 +565,44 @@ static inline void vrm_guide(const vrmenu *m, const vrm_picture *p)
     vrm_text(p, s, (VRM_W - vrm_text_width(s, "\2  Back", 7)) / 2, VRM_H - 52, "\2  Back", 7, VRM_DIM);
 }
 
+/* Where the pages' names are along the top, and how wide (0: a page this game hasn't): small letters when there are more
+ * than six, closer together when they wouldn't all be on the panel. */
+static const char *const vrm_pages[VRM_PAGES] = {"Picture", "Colour", "Comfort", "Buttons", "Feel", "Graphics", "Driving", "More"};
+#define VRM_TAB_X 44
+static inline const vrm_face *vrm_tabs(const vrmenu *m, int at[VRM_PAGES], int wide[VRM_PAGES], int *beside)
+{
+    int any[VRM_LINES], shown = 0, all = 0, x = VRM_TAB_X, gap = 32;
+    for (int i = 0; i < VRM_PAGES; i++)
+        shown += vrm_lines(m, i, any) > 0;
+    const vrm_face *f = shown <= 6 ? &vrm_text_face : &vrm_small;
+    for (int i = 0; i < VRM_PAGES; i++)
+        all += wide[i] = vrm_lines(m, i, any) ? vrm_text_width(f, vrm_pages[i], vrm_len(vrm_pages[i])) : 0;
+    const int room = VRM_W - 2 * VRM_TAB_X - all;
+    if (shown > 1 && gap * (shown - 1) > room)
+        gap = room / (shown - 1);
+    for (int i = 0; i < VRM_PAGES; i++)
+        if (at[i] = x, wide[i])
+            x += wide[i] + gap;
+    *beside = gap < 32 ? gap / 2 + 1 : 14; /* how far the chosen one's mark goes past its name */
+    return f;
+}
+
 static inline void vrmenu_draw(vrmenu *m, uint8_t *rgba, int pitch)
 {
     const vrm_picture p = {rgba, VRM_W, VRM_H, pitch};
-    static const char *const pages[VRM_PAGES] = {"Picture", "Colour", "Comfort", "Buttons", "Feel", "Graphics", "More"};
     const vrm_face *t = &vrm_text_face, *s = &vrm_small;
     for (int y = 0; y < VRM_H; y++)
         for (int x = 0; x < VRM_W * 4; x++)
             rgba[((size_t)y * (size_t)pitch) * 4 + (size_t)x] = 0;
     vrm_box(&p, 0, 0, VRM_W, VRM_H, 36, VRM_GLASS, 242);
-    /* the pages: small when all seven are there */
-    const vrm_face *tab = m->engine == GX_NONE ? t : s;
-    int x = 30, any[VRM_LINES];
+    int tab_at[VRM_PAGES], tab_w[VRM_PAGES], beside;
+    const vrm_face *tab = vrm_tabs(m, tab_at, tab_w, &beside);
     for (int i = 0; i < VRM_PAGES; i++) {
-        if (!vrm_lines(m, i, any))
+        if (!tab_w[i])
             continue;
-        const int n = vrm_len(pages[i]), w = vrm_text_width(tab, pages[i], n) + 28;
         if (i == m->page)
-            vrm_box(&p, x, 28, w, 56, 28, VRM_MINT, 255);
-        vrm_text(&p, tab, x + 14, 28 + (56 - tab->line) / 2, pages[i], n, i == m->page ? VRM_DARK : VRM_DIM);
-        x += w + 4;
+            vrm_box(&p, tab_at[i] - beside, 28, tab_w[i] + 2 * beside, 56, 28, VRM_MINT, 255);
+        vrm_text(&p, tab, tab_at[i], 28 + (56 - tab->line) / 2, vrm_pages[i], vrm_len(vrm_pages[i]), i == m->page ? VRM_DARK : VRM_DIM);
     }
     if (m->guide) {
         vrm_guide(m, &p);

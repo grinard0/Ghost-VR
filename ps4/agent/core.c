@@ -254,6 +254,14 @@ int agent_call(u32 cmd, u64 a0, u64 a1, u64 a2, u64 a3, u32 wait_ms, u32 k, u64 
   return rc;
 }
 
+/* CMD_PATCH: 0 written (or there already), 1 the game holds other bytes there, 2 failed or no answer. */
+int agent_patch(u64 at, const void *bytes, const void *expected, u32 len) {
+  u64 out = 2;
+  if (agent_call(CMD_PATCH, at, (u64)bytes, len, (u64)expected, 3000, 0, &out) != 0)
+    return 2;
+  return (int)out;
+}
+
 /* The same with no arguments; waits up to 3 s. */
 int agent_request(u32 cmd) { return agent_call(cmd, 0, 0, 0, 0, 3000, 4, 0); }
 
@@ -269,5 +277,7 @@ void agent_boot(void) {
   vr2_reserve(); /* before the game sizes its memory pools, when the agent is in that early */
   LOG("agent: boot in %s (profile 0x%x, user %d, eye distance %f mm)", g_vr.title_id,
       tgovr_hdr.profile, g_vr.user_id, g_vr.ipd * 1000.0f);
+  if (tgovr_hdr.module == MODULE_DC128)
+    dc128_boot();
   agent_tick();
 }

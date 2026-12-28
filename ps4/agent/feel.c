@@ -6,10 +6,13 @@
  *  - feel_tick steps it on the VR thread's loop, which goes on while the game loads or hangs: it drives the headset
  *    (astro_head.c's motor and its 2 s cap) and the Sense pair's triggers, which libScePad takes from a PS5 thread.
  *  - The DualSense's triggers are set on the game's thread as it reads the pad, as Astro Bot's extras do.
+ *  - DRIVECLUB's triggers come from its car (dc128_car.c).
  *  - Astro Bot 1.00 with those extras on drives the motor and the triggers itself: left to it.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "astro.h"
 #include "haptics.h"
+
+int dc128_triggers(const float pull[2], u64 now, hap_fx out[2]); /* dc128_car.c */
 
 #define STEP_US 4000u
 #define FRESH_US 200000u
@@ -146,6 +149,8 @@ void feel_tick(u64 now) {
   if (!feel_try())
     return;
   hap_step(&g_feel.h, &in, now, &o);
+  if (tgovr_hdr.module == MODULE_DC128 && !hap_testing(&g_feel.h))
+    dc128_triggers(in.pull, now, o.trigger); /* DRIVECLUB: the car's, while the player drives */
   if (!hap_fx_same(&o.trigger[0], &g_feel.want[0]) || !hap_fx_same(&o.trigger[1], &g_feel.want[1])) {
     g_feel.want[0] = o.trigger[0], g_feel.want[1] = o.trigger[1];
     __atomic_store_n(&g_feel.want_n, g_feel.want_n + 1, __ATOMIC_RELEASE);

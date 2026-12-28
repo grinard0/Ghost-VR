@@ -84,6 +84,7 @@ int vr2_tracking_live(void) { return 1; }
 void agent_tick(void) {}
 void astro_head_pose(const float w[3], u64 now) { (void)w, (void)now; }
 void hand_wanted(void) {}
+void dc128_pad(u8 *d) { (void)d; } /* dc128.c: DRIVECLUB's alone */
 #include "vr.c" /* run.sh: the agent's own, or 1.4.10's with -DOLD */
 #include "standin.c"
 #include "comfort.c"

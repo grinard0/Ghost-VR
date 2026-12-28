@@ -130,8 +130,7 @@ void ADD_host(int8 t, int i) {
 static struct warp_axis g_axis[4];
 const struct warp_axis *compose_axes(void) { return g_axis; }
 int gen1_queue_ready(void) { return 1; }
-static u32 g_ours;
-void perf_ours(u32 us) { g_ours += us; }
+void perf_ours(u32 us) { (void)us; }
 void perf_made(u32 n) { (void)n; }
 static size_t g_taken;
 void *vr2_dalloc(size_t size, size_t align) {
@@ -141,9 +140,9 @@ void *vr2_dalloc(size_t size, size_t align) {
     return 0;
   return memset(p, 0x5a, size); /* what was there before */
 }
-static int g_hang, g_submits, g_dispatches;
+static int g_hang, g_dispatches;
 static int gpu_run(const u32 *cb, u32 ndw);
-int gen1_submit_acb(const u32 *cb, u32 ndw) { return g_submits++, g_hang ? 0 : gpu_run(cb, ndw); }
+int gen1_submit_acb(const u32 *cb, u32 ndw) { return g_hang ? 0 : gpu_run(cb, ndw); }
 #include "../../ps4/agent/made.c"
 struct rows { const struct mk *k; int what, w, h, from; };
 static void *rows_run(void *arg) {

@@ -74,6 +74,7 @@ int (*sceVrTracker2RegisterDevice)(int type, int handle);
 
 /* the rest of the agent */
 struct agent_header tgovr_hdr;
+int dc128_triggers(const float pull[2], u64 now, hap_fx out[2]) { (void)pull, (void)now, (void)out; return 0; } /* dc128_car.c: DRIVECLUB's alone */
 vrset_live g_vrset;
 struct astro_cfg g_astro;
 struct vr_state g_vr;

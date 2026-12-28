@@ -42,6 +42,10 @@ static int feel_hand(int side, float amp) { return 0; } /* feel.c */
 static void feel_pad_rumble(s32 h, const u8 v[2], u8 out[2]) { out[0] = v[0], out[1] = v[1]; }
 #define VRT_DEVICE_GUN 3
 #define VRT_DEVICE_MOVE 2
+static struct { u32 module; } tgovr_hdr; /* DRIVECLUB's module (dc128.c), 0: another game */
+int dc_wheel_handle(s32 h) { (void)h; return 0; } /* dc128_wheel.c: DRIVECLUB's alone */
+void dc_wheel_closed(s32 h) { (void)h; }
+int standin_on(void) { return 0; } /* standin.c: off, as on every player's console */
 /* the player's settings at their defaults, and a game that tracks no Move (test_aim_moves.c, test_buttons.c) */
 enum { VRSET_GAMEPAD, VRSET_MOVESTICK };
 static float setting(int id) { return 0; }
@@ -181,6 +185,21 @@ int main(void) {
     g_vr.wants_sense = 0, g_sense_on = 0;
     sense_into_pad(pad);
     EXPECT("no Sense controller on: nothing added", *(u32 *)pad == 0);
+  }
+  /* 7. DRIVECLUB: the special port is the console's own, wheel or not, and the Sense pair is its gamepad */
+  {
+    orig_scePadGetControllerInformation = sim_info, orig_scePadRead = sim_read;
+    tgovr_hdr.module = 1, g_sense_on = 1, g_aim_open = 0, g_wheel = 1;
+    h = h_scePadOpen(0x10000101, 2, 0, 0);
+    EXPECT("DRIVECLUB: its special port is the console's", h == REAL && g_real_open && !aim_handle(h) && wheel_handle(h) && !aim_read(h, d, 1, &got, 1));
+    h_scePadGetControllerInformation(h, info);
+    EXPECT("with a wheel at once: class 6", info[0xc] == 1 && *(s32 *)(info + 0x10) == 6);
+    unsigned char pad[0x78] = {0};
+    pad[4] = pad[5] = pad[6] = pad[7] = 128, pad[0x4c] = 1;
+    sense_into_pad(pad);
+    EXPECT("and the Sense pair is still the gamepad", *(u32 *)pad == 0x2000);
+    EXPECT("closed: no wheel's handle", h_scePadClose(h) == 0 && !g_real_open && !wheel_handle(h));
+    tgovr_hdr.module = 0, g_wheel = 0;
   }
   printf("%s\n", fails ? "FAILED" : "all passed");
   return fails != 0;

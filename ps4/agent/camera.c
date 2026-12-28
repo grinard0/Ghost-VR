@@ -197,6 +197,11 @@ s32 h_sceCameraSetConfig(s32 handle, const struct cam_config *c) {
   LOG("cam: SetConfig(%d, type %u, fmt0 %u/%u/%u/%u fmt1 %u, %u fps)", handle, c->type,
       c->ext[0].format.level[0], c->ext[0].format.level[1], c->ext[0].format.level[2],
       c->ext[0].format.level[3], c->ext[1].format.level[0], c->ext[0].framerate);
+  /* the size the game asked for, against the 1280x800 pictures TGOVR hands (fill_frame): Shadow Legend VR 748 set
+   * type 5 and its graphics heap broke later, with nothing in the log about what it expected */
+  LOG("cam:   asked: size %u, left resolution %u %ux%u, right resolution %u %ux%u; handed %ux%u, 2 bytes a pixel",
+      c->size_this, c->ext[0].resolution, c->ext[0].width, c->ext[0].height, c->ext[1].resolution, c->ext[1].width,
+      c->ext[1].height, CAM_W, CAM_H);
   for (int d = 0; d < 2; d++)
     for (int l = 0; l < 4; l++)
       g_cam.format[d][l] = c->ext[d].format.level[l];
@@ -477,4 +482,10 @@ s32 h_sceCameraAccGetData(float *acc) {
   if (acc)
     acc[0] = 0, acc[1] = 1.0f, acc[2] = 0;
   return 0;
+}
+
+/* The pictures TGOVR draws, for a heap report (heapwhere.c); 0 before the camera starts */
+u64 camera_pictures(u64 *bytes) {
+  *bytes = 4 * (u64)CAM_IMG;
+  return (u64)g_cam.img[0][0];
 }

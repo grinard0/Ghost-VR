@@ -46,6 +46,7 @@ int agent_snprintf(char *out, size_t n, const char *fmt, ...) {
   return r;
 }
 u32 vr_profile(void) { return PROFILE_PSVR2_FOV; }
+int vr_title_fov_psvr2(void) { return 1; }
 size_t vr2_room(void) { return (size_t)320 << 20; }
 int vr2_has_reserve(void) { return 1; }
 static int g_no_memory;
@@ -101,6 +102,16 @@ void gen1_flip_counts(u32 *refreshes, u32 *shown, u32 *again) { *refreshes = *sh
 void vr2_nap(u32 us) { sceKernelUsleep(us); } /* vr2.c's: test_made.c */
 size_t made_bytes(u32 w, u32 h) { (void)w, (void)h; return 0; }
 void *vr2_spare_take(size_t size) { return 0; } /* vr2.c's: test_dmem_slot.c */
+/* DRIVECLUB's HUD (dc128_gpu.c): a panel straight in front of each eye, its texture g_hud */
+static u32 g_hud[8];
+static int g_hud_way, g_hud_asked;
+int dc128_panel(const struct vr_frame *f, int eye, u32 tsharp[8], u32 sampler[4], float row[3][4]) {
+  static const float rows[3][4] = {{0.8f, 0, 0.5f, 0}, {0, 1.1f, 0.4f, 0}, {0, 0, 1, 0}}; /* u, v of a view's tangents */
+  g_hud_asked++;
+  memcpy(tsharp, g_hud, 32), memcpy(row, rows, sizeof rows);
+  sampler[0] = 0x92, sampler[1] = 0x00fff000, sampler[2] = 0x05500000, sampler[3] = 0;
+  return g_hud_way;
+}
 #include "compose.c"
 #include "menu.c"
 #include "buttons.c"
@@ -729,6 +740,77 @@ int main(int argc, char **argv) {
   EXPECT("the game doesn't get that circle", !s.buttons);
   memset(g_sense, 0, sizeof g_sense);
   g_clock += 200000, frame(), frame();
+
+  /* DRIVECLUB's HUD on its panel, in both ways of blending; no other game is asked for one */
+  {
+    static _Alignas(256) u8 hud[64 * 36 * 4];
+    for (int i = 0; i < 64 * 36; i++) /* its colours have the cover multiplied in: half a red, a clear part, a whole blue */
+      memcpy(hud + i * 4, i % 64 < 24 ? (u8[]){100, 20, 0, 128} : i % 64 < 40 ? (u8[]){0, 0, 0, 0} : (u8[]){10, 30, 200, 255}, 4);
+    make_tsharp_fmt(g_hud, (u64)hud, 64, 36, 64, 10, 0);
+    look_at(0.1f, 0.05f, 0, 0, 0, 0);
+    show(), keep_picture();
+    EXPECT("another game isn't asked for a HUD", !g_hud_asked && !g_ran[0].hud);
+    tgovr_hdr.module = MODULE_DC128;
+    for (g_hud_way = 0; g_hud_way < 3; g_hud_way++) {
+      show();
+      long wrong = 0, over = 0, beside = 0;
+      for (int e = 0; e < 2; e++) {
+        const float *col = (float *)g_c.tables + (size_t)e * 4 * TABLE_MAX + 2 * TABLE_MAX, *row = col + TABLE_MAX;
+        for (u32 y = 2; y < g_t.h; y += (u32)g_step)
+          for (u32 x = 2; x < g_t.w; x += (u32)g_step) {
+            const double tx = -g_win[e].left + col[x] * (g_win[e].left + g_win[e].right), ty = -g_win[e].up + row[y] * (g_win[e].up + g_win[e].down);
+            const double u = 0.8 * tx + 0.5, v = 1.1 * ty + 0.4;
+            const u32 got = at(e, x, y), was = g_before[e][(size_t)y * g_t.pitch + x];
+            if (!g_hud_way || u < 0 || u > 1 || v < 0 || v > 1) {
+              beside++, wrong += got != was;
+              continue;
+            }
+            const double t = u * 64;
+            if (u < 0.001 || u > 0.999 || v < 0.001 || v > 0.999 || fabs(t - 24) < 1.5 || fabs(t - 40) < 1.5)
+              continue; /* its rim, and between two colours */
+            const u8 *h = hud + ((int)t) * 4;
+            over++;
+            for (int k = 0; k < 3; k++) {
+              const double b = (was >> (10 * k) & 1023) / 1023.0, c = h[k] / 255.0, a = h[3] / 255.0;
+#define LIT(x) ((x) <= 0.04045 ? (x) / 12.92 : pow(((x) + 0.055) / 1.055, 2.4))
+#define ENC(x) ((x) <= 0.0031308 ? (x) * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055)
+              const double both = LIT(c) + LIT(b) * (1 - a), want = g_hud_way == 1 ? ENC(both < 1 ? both : 1) : c + b * (1 - a);
+              if (fabs((got >> (10 * k) & 1023) / 1023.0 - (want < 1 ? want : 1)) > 0.006) {
+                wrong++;
+                break;
+              }
+            }
+          }
+      }
+      printf("  way %d: %ld pixels on the HUD, %ld beside it, %ld wrong\n", g_hud_way, over, beside, wrong);
+      EXPECT(g_hud_way == 0 ? "no HUD this frame: the picture alone" : g_hud_way == 1 ? "the HUD over the picture, blended in light" : "blended in the encoded values",
+             !wrong && beside > 20000 && (g_hud_way ? over > 5000 : !over));
+    }
+    tgovr_hdr.module = 0;
+  }
+
+  /* the HDR look: white and the HUD at the level of paper, in the GPU's constants; a flat title's screen in the player's size */
+  g_vrset.v[VRSET_HDR] = 0, show();
+  EXPECT("the HDR look is off unless it is chosen", g_ran[0].paper == 0 && g_ran[1].lights == 0);
+  g_vrset.v[VRSET_HDR] = 1, show();
+  EXPECT("chosen: light", compose_wanted() && g_ran[0].paper == 0.904f && fabsf(g_ran[1].paper * (1 + g_ran[1].lights) - 1) < 1e-5f);
+  g_vrset.v[VRSET_HDR] = 2, show();
+  EXPECT("and strong", g_ran[0].paper == 0.805f && fabsf(g_ran[1].paper * (1 + g_ran[1].lights) - 1) < 1e-5f);
+  g_vrset.v[VRSET_HDR] = 0;
+  {
+    const u32 was = g_f.layer[0].kind;
+    struct eye_window win[2][2];
+    g_f.layer[0].kind = LAYER_SCREEN;
+    compose_windows(&g_f, &g_t, win[0]);
+    g_vrset.v[VRSET_SCREEN] = 1.7f;
+    compose_windows(&g_f, &g_t, win[1]);
+    EXPECT("a flat screen as big as the player wants it, in its own shape", fabsf(win[0][0].left - 0.4f) < 1e-6f && fabsf(win[1][1].right - 0.68f) < 1e-6f &&
+                                                                             fabsf(win[1][0].up / win[0][0].up - 1.7f) < 1e-5f);
+    g_f.layer[0].kind = was;
+    compose_windows(&g_f, &g_t, win[0]), g_vrset.v[VRSET_SCREEN] = 1;
+    compose_windows(&g_f, &g_t, win[1]);
+    EXPECT("and no other picture", !memcmp(win[0], win[1], sizeof win[0]));
+  }
 
   /* the game stops sending pictures with the menu open */
   press(CHORD);

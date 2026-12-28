@@ -52,6 +52,8 @@ int agent_snprintf(char *out, size_t n, const char *fmt, ...) { /* vr.c's head w
   va_end(ap);
   return r;
 }
+static int g_dc_pad; /* dc128.c, DRIVECLUB's alone: a stand-in that holds R1 back and presses the touch pad */
+void dc128_pad(u8 *d) { *(u32 *)d = (*(u32 *)d & ~0x800u) | 0x100000u, g_dc_pad++; }
 #include "vr.c"
 #include "standin.c" /* the stand-in headset, off as on every player's console */
 #include "comfort.c"
@@ -171,6 +173,17 @@ int main(void) {
     f[i] = hand.pos[i] - g_seen.pose.pos[i];
   vr_world_to_local(g_seen.pose.rot, f, rel);
   expect("the hands turn along", fabsf(rel[0]) < 1e-3f && fabsf(rel[2] + 0.3f) < 1e-3f);
+
+  /* what DRIVECLUB's part does to the buttons is what the game gets; another game's are as they were */
+  const u32 module = tgovr_hdr.module, had = *(u32 *)g_got;
+  tgovr_hdr.module = MODULE_DC128, *(u32 *)g_got = 0x800 | 0x400;
+  vr_pad_read(g_got);
+  expect("DRIVECLUB: a button held back stays away from the game", g_dc_pad == 1 && *(u32 *)g_got == (0x100000 | 0x400));
+  tgovr_hdr.module = 0, *(u32 *)g_got = 0x800 | 0x400;
+  vr_pad_read(g_got);
+  expect("another game: its buttons are its own", g_dc_pad == 1 && *(u32 *)g_got == (0x800 | 0x400));
+  *(u32 *)g_got = 0, vr_pad_read(g_got);
+  tgovr_hdr.module = module, *(u32 *)g_got = had;
 
   /* the pad nothing tracks stays in front of the player however they turn */
   begin();

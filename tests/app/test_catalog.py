@@ -46,7 +46,16 @@ def main():
             errors.append(f"{where}: a mod needs a name, author and page")
         if game.get("s") == "parked" and not game.get("w"):
             errors.append(f"{where}: parked without a reason")
-        unknown = set(game) - set("kntmswcfqpyiavxlgde") - {"drm"}   # l: Steam's launch entry (build_catalog --launch); g, d, e: steam_facts.py
+        # ab/cr: a hand-added community port's about line and credits (tools/catalog/community.json)
+        if any(len(row) != 3 or not row[0] or not row[1] for row in game.get("cr", [])):
+            errors.append(f"{where}: a credit needs a role, who and a page (or '')")
+        if "ab" in game and not (isinstance(game["ab"], str) and game["ab"].strip()):
+            errors.append(f"{where}: an empty about line")
+        if "—" in game.get("ab", "") or any("—" in part for row in game.get("cr", []) for part in row):
+            errors.append(f"{where}: an em dash in the page text")
+        if any(not isinstance(s, str) or not s.strip() for s in game.get("gp", []) + game.get("gf", [])):
+            errors.append(f"{where}: an empty guide step")
+        unknown = set(game) - set("kntmswcfqpyiavxlgde") - {"drm", "ab", "cr", "gp", "gf"}   # l: Steam's launch entry (build_catalog --launch); g, d, e: steam_facts.py
         if "l" in game and not (isinstance(game["l"], list) and len(game["l"]) == 2 and game["l"][0]):
             errors.append(f"{where}: a launch entry is [program, arguments]")
         if unknown:

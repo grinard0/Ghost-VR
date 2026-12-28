@@ -25,12 +25,15 @@ libkernel.sprx           sceKernelMunmap
 libkernel.sprx           sceKernelMapFlexibleMemory
 libkernel.sprx           sceKernelAvailableFlexibleMemorySize
 libkernel.sprx           sceKernelDirectMemoryQuery
+libkernel.sprx           sceKernelVirtualQuery
 libkernel.sprx           sceKernelGetAppInfo
 libkernel.sprx           sceKernelIsPs4Process
+libkernel.sprx           sceKernelIsNeoMode
 libkernel.sprx           sceKernelGetProsperoCompiledSdkVersion
 libkernel.sprx           get_authinfo
 libSceUserService.sprx   sceUserServiceGetInitialUser
 libSceSystemService.sprx sceSystemServiceGetStatus
+libSceSystemService.sprx sceSystemServiceLoadExec
 libSceAudioOut.sprx      sceAudioOutGetPortState
 libSceVideoOut.sprx      sceVideoOutOpen
 libSceVideoOut.sprx      sceVideoOutSetBufferAttribute2

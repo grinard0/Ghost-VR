@@ -58,6 +58,8 @@ typedef struct {
     uint32_t trigger[2];   /* 0..255 */
     float stick[2][2];     /* x right, y up, -1..1 */
     uint32_t shot_ask;     /* bumped for one picture of both eyes */
+    uint32_t wheel_on;     /* both controllers are seen, held on a steering wheel in front of the head */
+    float wheel[2];        /* its turn to the right: sine, cosine */
 } standin_in;
 
 /* What the agent tells the payload (agent global g_standin_out), refreshed twice a second and after each shot. */

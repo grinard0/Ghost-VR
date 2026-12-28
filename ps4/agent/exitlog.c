@@ -34,6 +34,13 @@ s64 h__write(s32 fd, const void *buf, u64 n) {
       g_tail[(w + i) % TAIL] = c[i];
     if (__atomic_fetch_add(&g_logged, n, __ATOMIC_RELAXED) < 32768)
       log_text("out: ", c, n);
+    /* a heap report, however late it comes: what TGOVR knows of at the address (heapwhere.c) */
+    for (u64 i = 0, s = 0; i <= n; i++)
+      if (i == n || c[i] == '\n') {
+        if (i > s)
+          heap_where_line(c + s, i - s);
+        s = i + 1;
+      }
   }
   return CALL_ORIG(s64(*)(s32, const void *, u64), _write, fd, buf, n);
 }

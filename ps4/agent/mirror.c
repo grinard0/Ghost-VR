@@ -143,16 +143,23 @@ static u32 build_acb(u32 *cb, u64 shader, u32 vgprs, u32 sgprs, u64 consts, u64 
   return n;
 }
 
-static int setup(void) {
-  if (g_m.w < 640 || g_m.w > 3840 || g_m.h < 360 || g_m.h > 2160) {
-    LOG("mirror: unexpected main port size, no TV mirror");
-    return -1;
-  }
+/* the shaders, their constants, the commands and the label */
+static int shader_memory(void) {
   g_m.mem = vr2_dalloc(0x10000, 0x10000);
   if (!g_m.mem)
     return -1;
   memcpy(g_m.mem, k_mirror_gcn, sizeof k_mirror_gcn);
   memcpy(g_m.mem + NV12_CODE, k_mirror_nv12_gcn, sizeof k_mirror_nv12_gcn);
+  return 0;
+}
+
+static int setup(void) {
+  if (g_m.w < 640 || g_m.w > 3840 || g_m.h < 360 || g_m.h > 2160) {
+    LOG("mirror: unexpected main port size, no TV mirror");
+    return -1;
+  }
+  if (shader_memory() != 0)
+    return -1;
   void *addrs[NBUF];
   for (int i = 0; i < NBUF; i++) {
     /* rows rounded to 8 (the dispatch covers whole 8x8 groups) */
@@ -188,6 +195,26 @@ static void shot_uv(struct consts *k, u32 x, u32 y, u32 w, u32 h, u32 W, u32 H) 
   k->v0 = (float)y / (float)H + 0.5f * dv, k->dv = dv;
 }
 
+static int shot_draw(u8 *mem, struct consts *k, u32 *cb, volatile u32 *label, u32 *seq, const u32 *t, const u32 *sampler,
+                     int eye) {
+  memcpy(k->tsharp, t, 32);
+  k->tsharp[1] &= ~(0xfu << 26); /* as the TV's: the bytes as they are, sRGB-encoded */
+  memcpy(k->sampler, sampler, 16);
+  const u64 out = (u64)g_shot + (u64)eye * SHOT_EYE_W * 4;
+  k->vsharp[0] = (u32)out, k->vsharp[1] = (u32)(out >> 32) & 0xffff;
+  k->vsharp[2] = SHOT_W * SHOT_EYE_H * 4 - (u32)eye * SHOT_EYE_W * 4;
+  k->vsharp[3] = 0x24fac;
+  k->pitch = SHOT_W * 4;
+  const u32 s = ++*seq;
+  u32 ndw = build_acb(cb, (u64)mem, K_MIRROR_GCN_VGPRS, K_MIRROR_GCN_SGPRS, (u64)k, (u64)label, s, SHOT_EYE_W,
+                      SHOT_EYE_H);
+  __asm__ volatile("mfence" ::: "memory");
+  int rc = gen1_submit_acb(cb, ndw), done = 0;
+  for (int i = 0; rc == 0 && i < 300 && !(done = *label == s); i++)
+    sceKernelUsleep(100);
+  return rc == 0 && done ? STANDIN_SHOT_OK : STANDIN_SHOT_GPU;
+}
+
 static int shot_eye(u8 *mem, struct consts *k, u32 *cb, volatile u32 *label, u32 *seq, const struct vr_layer *ly,
                     int eye) {
   const int flat = ly->kind == LAYER_SCREEN;
@@ -204,22 +231,17 @@ static int shot_eye(u8 *mem, struct consts *k, u32 *cb, volatile u32 *label, u32
       return STANDIN_SHOT_NO_FRAME;
     shot_uv(k, ew.x, ew.y, ew.w, ew.h, W, H);
   }
-  memcpy(k->tsharp, t, 32);
-  k->tsharp[1] &= ~(0xfu << 26); /* as the TV's: the bytes as they are, sRGB-encoded */
-  memcpy(k->sampler, ly->sampler, 16);
-  const u64 out = (u64)g_shot + (u64)eye * SHOT_EYE_W * 4;
-  k->vsharp[0] = (u32)out, k->vsharp[1] = (u32)(out >> 32) & 0xffff;
-  k->vsharp[2] = SHOT_W * SHOT_EYE_H * 4 - (u32)eye * SHOT_EYE_W * 4;
-  k->vsharp[3] = 0x24fac;
-  k->pitch = SHOT_W * 4;
-  const u32 s = ++*seq;
-  u32 ndw = build_acb(cb, (u64)mem, K_MIRROR_GCN_VGPRS, K_MIRROR_GCN_SGPRS, (u64)k, (u64)label, s, SHOT_EYE_W,
-                      SHOT_EYE_H);
-  __asm__ volatile("mfence" ::: "memory");
-  int rc = gen1_submit_acb(cb, ndw), done = 0;
-  for (int i = 0; rc == 0 && i < 300 && !(done = *label == s); i++)
-    sceKernelUsleep(100);
-  return rc == 0 && done ? STANDIN_SHOT_OK : STANDIN_SHOT_GPU;
+  return shot_draw(mem, k, cb, label, seq, t, ly->sampler, eye);
+}
+
+static void shot_given(u32 ask, int err) {
+  g_standin_out.shot_w = SHOT_W, g_standin_out.shot_h = SHOT_EYE_H, g_standin_out.shot_pitch = SHOT_W;
+  g_standin_out.shot_at = (u64)g_shot;
+  g_standin_out.shot_err = err;
+  static u32 told;
+  LOG_FIRST(told, 4, "mirror: a picture of both eyes for the console run (%d) at %p", err, g_shot);
+  __atomic_store_n(&g_standin_out.shot_done, ask, __ATOMIC_RELEASE);
+  __atomic_fetch_add(&g_standin_out.serial, 1, __ATOMIC_RELEASE);
 }
 
 static void shot_take(u8 *mem, struct consts *k, u32 *cb, volatile u32 *label, u32 *seq, const struct vr_frame *f) {
@@ -236,13 +258,27 @@ static void shot_take(u8 *mem, struct consts *k, u32 *cb, volatile u32 *label, u
     if (err == STANDIN_SHOT_OK && f->layer[0].kind == LAYER_SCREEN)
       err = STANDIN_SHOT_FLAT;
   }
-  g_standin_out.shot_w = SHOT_W, g_standin_out.shot_h = SHOT_EYE_H, g_standin_out.shot_pitch = SHOT_W;
-  g_standin_out.shot_at = (u64)g_shot;
-  g_standin_out.shot_err = err;
-  static u32 told;
-  LOG_FIRST(told, 4, "mirror: a picture of both eyes for the console run (%d) at %p", err, g_shot);
-  __atomic_store_n(&g_standin_out.shot_done, ask, __ATOMIC_RELEASE);
-  __atomic_fetch_add(&g_standin_out.serial, 1, __ATOMIC_RELEASE);
+  shot_given(ask, err);
+}
+
+/* The same of the pictures as they go to the headset, the HUD, the menu and a made eye in them: a flat game with a module
+ * (dc128.c) shows the TV its own picture, so the mirror doesn't run. vr2.c, on its thread, right after composing. */
+void mirror_shot_composed(const struct vr_frame *f, const struct compose_target *t) {
+  static u32 seq;
+  const u32 ask = __atomic_load_n(&g_standin.shot_ask, __ATOMIC_ACQUIRE);
+  int err = STANDIN_SHOT_OK;
+  if (!g_shot)
+    g_shot = vr2_dalloc((size_t)SHOT_W * SHOT_EYE_H * 4, 0x10000);
+  if (!g_shot || (!g_m.mem && shader_memory() != 0))
+    err = STANDIN_SHOT_NO_MEMORY;
+  for (int eye = 0; eye < 2 && err == STANDIN_SHOT_OK; eye++) {
+    struct consts *k = (struct consts *)(g_m.mem + 0x1000);
+    shot_uv(k, 0, 0, t->w, t->h, t->w, t->h);
+    err = shot_draw(g_m.mem, k, (u32 *)(g_m.mem + 0x2000), (volatile u32 *)(g_m.mem + 0x3000), &seq, t->tsharp[eye], f->layer[0].sampler, eye);
+  }
+  if (err == STANDIN_SHOT_OK && f->layer[0].kind == LAYER_SCREEN)
+    err = STANDIN_SHOT_FLAT;
+  shot_given(ask, err);
 }
 
 /* ---------------------------------------------------------------- the loop */

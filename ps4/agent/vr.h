@@ -24,16 +24,22 @@ struct tracked {
 enum {
   LAYER_EYES = 0,    /* the scene: one texture per eye (or one for both), reprojected */
   LAYER_OVERLAY = 1, /* drawn over the scene with its alpha */
-  LAYER_NEAR = 2,    /* replaces the scene where it covers it (WideNear's inner picture) */
+  LAYER_NEAR = 2,    /* replaces the scene where it covers it (WideNear's inner picture, a multilayer type 1 scene's) */
   LAYER_SCREEN = 3,  /* a flat 2D picture on a screen in front of the player (2D VR) */
 };
-#define VR_MAX_LAYERS 4
+/* 4 multilayer layers, each with its inner picture (type 1 or 3: hmd.c multilayer) */
+#define VR_MAX_LAYERS 8
 
 struct vr_layer {
   u32 kind;
   u32 tsharp[2][8]; /* GCN T# per eye (the same one twice for a shared texture) */
   u32 sampler[4];
   struct hmd_eye_uv uv[2];
+  /* A round picture (WideNear's near one, a multilayer type 1 layer's inner one): whole inside range[0], gone by
+   * range[1] (view tangent radius around the eye's centre). With `outside` the other way round: the outer picture of
+   * an overlay whose inner one takes its place there. 0, 0: not round. */
+  float range[2];
+  u32 outside;
 };
 
 /* Where a frame came from */
@@ -55,9 +61,6 @@ struct vr_frame {
   volatile u64 *label; /* the game's frame label (GPU-written when its rendering is done) */
   u64 label_at_start;
   u32 seq;
-  /* WideNear: the near picture is whole inside range[0] and gives way to the wide one by range[1]
-   * (view tangent radius around its centre); 0, 0 for other frames */
-  float near_range[2];
   u64 handed_us; /* when the game handed it over (perf.c) */
 };
 
@@ -139,11 +142,12 @@ int vr_reset_event(int take); /* a ResetVrPosition owed to the game (take: and h
 u64 vr_seat_age_ms(void); /* since the seat last changed */
 void vr_watch_head(const char *why); /* log the head the game reads next, and a second on (its origin) */
 void vr_pad_read(u8 *sample); /* one 0x78-byte scePadRead sample; may hold back buttons */
-int vr_options_held(int who, int down, const char *what); /* OPTIONS/START held 1 s resets the view (who: 0 pad, 1 left Move, 2 right) */
+int vr_options_held(int who, int down, const char *what); /* OPTIONS/START held 1 s resets the view (who: 0 pad, 1 left Move, 2 right, 3 a racing wheel) */
 void vr_game_to_tracker(const struct pose *g, float pos[3], float rot[4]);
 void vr_tracker_to_game(const float pos[3], const float rot[4], struct pose *out);
 int vr_seat_ok(void);
 const struct hmd_fov *vr_title_fov(void); /* the field of view games are told (hmd.c) */
+int vr_title_fov_psvr2(void);              /* 1: that is PS VR2's own, nothing of PS VR's to mask (hmd.c) */
 int vr2_head_pose(u64 time, float pos[3], float quat[4]);
 int vr2_device_pose(int which, u64 time, float pos[3], float quat[4], float vel[3], float angvel[3]);
 void agent_tick(void);

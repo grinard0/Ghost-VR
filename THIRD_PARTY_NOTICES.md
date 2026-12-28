@@ -44,6 +44,10 @@ Steam online downloads Valve's Steam client from Valve on the player's console (
 | Eye smoothing (`core/gaze.h`) and the PS VR plugin's frame rates (`core/engine_rate.h`), after [SummerLessonVR2](https://github.com/mtp-24/SummerLessonVR2) by mtp | `core/` | GPL-3.0 |
 | The console's sensors (`sensors.c`), after [ps5-hwinfo](https://github.com/drakmor/ps5-hwinfo) by drakmor, [ps5upload](https://github.com/phantomptr/ps5upload) by phantomptr and the PS5 payload SDK's samples | `ps4/payload/` | GPL-3.0 |
 | Letters of the menu in the headset, made from [Inter](https://github.com/rsms/inter), Copyright 2016 The Inter Project Authors | `core/vrmenu_font.h` | OFL-1.1 |
+| DRIVECLUB's cameras, seat, horizon lock, trigger rules and tyre forces, after the VR mode of [DriveClub Recomp](https://github.com/OverkillLabs3/driveclub-recomp) by OverkillLabs3 and contributors (VR: igorexa225), commit 68ed163, with the community's patches for the game in it (kalaposfos, Kravickas, HeyOkay, illusion and others) | `ps4/agent/dc128*`, `ps4/payload/driveclub.c` | GPL-2.0-or-later |
+| A racing wheel's forces over USB (`wheel_usb.c`), after `wheel_usb.inc` of [VIVR](https://github.com/thenayr/vivr) by thenayr, commit 7c79aeb | `ps4/payload/` | GPL-3.0-or-later |
+| The higher clocks of PS4 games (`core/clocks.h`, `clocks.c`) and what DRIVECLUB needs as on a PS4 Pro, after [NeoEnabler](https://github.com/gasb07/NeoEnabler) v0.8.0 by gasb07 and TheaCriminal, changed 2026-12-28 | `core/`, `ps4/payload/`, `ps4/agent/` | GPL-3.0-only |
+| SQLite 3.46.1 | `ps4/payload/sqlite/` | public domain |
 
 No Sony software is included. The PS VR2 libraries and the reprojection shader are built on your
 console from its own firmware the first time TGOVR runs.

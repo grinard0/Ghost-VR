@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "vr2.h"
 #include "hooks_decl.h"
+#include "vr_start_watch.h"
+#include "dc128.h"
 
 #define VBL_USER_ID 0x7a5b
 #define END_AFTER_START_US 1500 /* the reprojection's end event after its start (vblank_thread) */
@@ -216,6 +218,20 @@ static void *vblank_thread(void *arg) {
         said = 1;
         waitprof_stalls(1000000, "no frame from the game 30 s after it opened the headset");
       }
+      /* ...and every VR start until PS VR2 is up: its frames at 2 and 6 s, and where the game waits when they stop
+       * for 3 s with its reprojection on (core/vr_start_watch.h: No Heroes Allowed! VR 772) */
+      static struct vsw watch;
+      u32 starts, at, at_s = 0;
+      u64 start_us;
+      hmd_vr_start_info(&starts, &start_us, &at);
+      const u32 in = g_vr.frames_in;
+      const int act = vsw_tick(&watch, starts, start_us, lf, g_vr.vr_active, g_vr.vr2_started == VR2_BUILD, t, &at_s);
+      if (act == VSW_FLOW)
+        LOG("hmd: %u s after VR start %u: %u frames since it, the newest %lu ms ago%s (PS VR2 comes after frame 120 of "
+            "the run, now %u)", at_s, starts, in - at, lf >= start_us && t > lf ? (unsigned long)((t - lf) / 1000) : 0ul,
+            g_vr.vr_active ? "" : ", its reprojection stopped", in);
+      else if (act == VSW_STALL)
+        waitprof_stalls(1000000, "no frame from the game for 3 s since VR start, its reprojection still on");
     }
     if (now_us() - last_report > 60000000) {
       last_report = now_us();
@@ -602,6 +618,17 @@ s32 h_sceVideoOutOpen(s32 user, s32 bus, s32 index, const void *param) {
   return rc;
 }
 
+/* The game's main port and the attributes of the buffers it registered there (PS4
+ * SceVideoOutBufferAttribute: format, tiling, aspect, width, height, pitch): a flat game's frames come
+ * from them (dc128.c). -1 before the game opened the port and registered buffers on it. */
+static u32 g_main_attr[10];
+s32 main_port_info(const u32 **attr) {
+  if (g_main_port < 0 || !g_main_attr[3])
+    return -1;
+  *attr = g_main_attr;
+  return g_main_port;
+}
+
 s32 hooks_register_buffers(s32 port, s32 start, void *const *addrs, s32 n, const void *attr) {
   return CALL_ORIG(s32(*)(s32, s32, void *const *, s32, const void *), sceVideoOutRegisterBuffers,
                    port, start, addrs, n, attr);
@@ -615,10 +642,20 @@ s32 h_sceVideoOutRegisterBuffers(s32 h, s32 start, void *const *addrs, s32 n, co
   if (attr)
     LOG("  attr %08x %08x %08x %08x %08x %08x %08x %08x", attr[0], attr[1], attr[2], attr[3],
         attr[4], attr[5], attr[6], attr[7]);
+  if (rc < 0 && h == g_main_port && !g_main_attr[3])
+    dc128_no_screen(rc);
   if (rc >= 0 && h == g_main_port) {
+    if (attr)
+      memcpy(g_main_attr, attr, sizeof g_main_attr);
     for (s32 i = 0; i < n && i < 8; i++)
       if (start + i >= 0 && start + i < 16)
         g_vr.vo_buffers[start + i] = addrs[i];
+    /* for a heap report (heapwhere.c): attr = format, tiling, aspect, width, height, pitch */
+    for (s32 i = 0; attr && i < n && i < 16; i++) {
+      char what[64];
+      agent_snprintf(what, sizeof what, "the game's display buffer %d (%ux%u)", start + i, attr[3], attr[4]);
+      heap_where_note((u64)addrs[i], (u64)attr[5] * attr[4] * 4, 0, what, 1);
+    }
     if (start + n - 1 > g_vr.main_last_index)
       g_vr.main_last_index = start + n - 1;
     mirror_note_port(h, attr);
@@ -928,6 +965,7 @@ static int cq_forward(int k, u32 next) {
 }
 
 s32 h_sceGnmDingDong(u32 vqid, u32 next) {
+  dc_stuck_ding(vqid, next);
   int k = cq_lent(vqid);
   if (k < 0)
     return CALL_ORIG(s32(*)(u32, u32), sceGnmDingDong, vqid, next);
@@ -1002,6 +1040,8 @@ static s32 cq_map(const char *what, u32 pipe, u32 queue, void *ring, u32 dw, voi
       LOG("gnm: %s(pipe %u, queue %u): nothing left on pipe %u, mapped on pipe %u: the game's pipe-%u events "
           "won't come from it", what, pipe, queue, pipe, p, pipe);
   }
+  if (rc >= 0)
+    dc_stuck_queue((u32)rc, ring, dw, rptr);
   if (rc >= 0 && p < CQ_PIPES && q < CQ_QUEUES) {
     g_cq_used[p][q] = 1;
     g_cq_vqid[p][q] = rc;
@@ -1234,6 +1274,12 @@ s32 h_scePadRead(s32 handle, u8 *data, s32 num) {
     return got;
   }
   s32 n = CALL_ORIG(s32(*)(s32, u8 *, s32), scePadRead, handle, data, num);
+  if (wheel_handle(handle)) { /* a racing wheel's: the game's alone */
+    pad_trace(handle, "Read", n, n > 0 && data ? data + (u64)(n - 1) * 0x78 : 0);
+    if (n > 0 && data)
+      dc_wheel_sample(data + (u64)(n - 1) * 0x78);
+    return n;
+  }
   if (g_player < 0 && n > 0)
     g_player = handle;
   if (data && handle == g_player && n > 0)
@@ -1259,6 +1305,12 @@ s32 h_scePadReadState(s32 handle, u8 *data) {
     return got;
   }
   s32 rc = CALL_ORIG(s32(*)(s32, u8 *), scePadReadState, handle, data);
+  if (wheel_handle(handle)) {
+    pad_trace(handle, "ReadState", rc, rc == 0 ? data : 0);
+    if (rc == 0)
+      dc_wheel_sample(data);
+    return rc;
+  }
   if (g_player < 0 && rc == 0)
     g_player = handle;
   if (rc == 0 && data && handle == g_player) {

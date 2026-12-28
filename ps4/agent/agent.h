@@ -99,7 +99,10 @@ struct agent_header {
   u32 hand_work;
   /* written by the injector: this firmware's VideoOut addresses (core/fw, or found on the console: payload fwfind.c) */
   u32 vo_layout, vo_lookup, vo_release, vo_flags[5];
+  /* written by the injector: the game module of a flat game Ghost VR puts into VR (MODULE_*), 0 none */
+  u32 module;
 };
+_Static_assert(__builtin_offsetof(struct agent_header, module) == 220, "agent header");
 _Static_assert(__builtin_offsetof(struct agent_header, ue4_value) == 120, "agent header");
 _Static_assert(__builtin_offsetof(struct agent_header, unused) == 152, "agent header");
 _Static_assert(__builtin_offsetof(struct agent_header, hands) == 160, "agent header");
@@ -144,6 +147,7 @@ extern struct agent_header tgovr_hdr; /* core.c */
 #define PROFILE_DMEM_FIRST 0x400000
 /* The game draws each eye into a texture of its own, as the agent saw (core/unity_learn.h, written by the payload) */
 #define PROFILE_EYE_TEXTURES 0x800000
+#define PROFILE_NO_STRIPS 0x1000000 /* compose's Lanczos-3 with 36 reads a pixel as before 12-26 (gpu/strips.c): to compare */
 u32 vr_profile(void);
 
 struct size_align {
@@ -174,6 +178,17 @@ struct trace_table {
     u64 orig, tramp;
   } e[TRACE_MAX];
 };
+#define CMD_PATCH 13 /* injector: a game module's change to the game: cmd_arg[2] bytes from the agent's
+                      * cmd_arg[1] to game address cmd_arg[0], if the agent's cmd_arg[3] bytes are there
+                      * (or an earlier agent's jump); answer in cmd_arg[0]: 0 written, 1 other bytes, 2 failed */
+/* game modules: flat PS4 games put into VR (payload/main.c k_modules) */
+#define MODULE_DC128 1 /* DRIVECLUB 1.28 (dc128.c) */
+int agent_patch(u64 at, const void *bytes, const void *expected, u32 len);
+void dc128_boot(void);
+void dc128_no_screen(s32 rc); /* system.c: the console refused the game's first display buffers */
+void dc_stuck_queue(u32 vqid, const void *ring, u32 dw, const void *rptr); /* checks (dc128_stuck.h) */
+void dc_stuck_ding(u32 vqid, u32 next);
+void dc128_pad(u8 *sample); /* vr.c: each scePadRead sample of the player's pad */
 int agent_request(u32 cmd);
 /* A request with its arguments; one at a time (the hand thread asks while others may). k < 4:
  * cmd_arg[k] afterwards into *out. 0 = answered within wait_ms. */

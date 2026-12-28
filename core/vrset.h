@@ -9,7 +9,8 @@
  *   /data/tgovr/titles/<TITLEID>/vr.ini    a PS4 game
  *
  * One `key = number` a line, # and ; start a comment. A key that isn't there, or a file that isn't, is the
- * default, and every default is the picture and behaviour Ghost VR had before the setting existed. Any number
+ * default, and every default is the picture and behaviour Ghost VR had before the setting existed (but `clocks`: the
+ * console's higher clocks are on for every PS4 game). Any number
  * inside a key's range works; the app and the menu step through VRSET_CHOICES.
  *
  * vr-trial.txt beside it is the bad-launch guard (vrset_trial_*): settings a game died with right after they
@@ -23,10 +24,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { VRSET_PS4 = 1, VRSET_PC = 2, VRSET_BOTH = 3 };
+enum { VRSET_PS4 = 1, VRSET_PC = 2, VRSET_BOTH = 3, VRSET_DRIVE = 4 /* the PS4's DRIVECLUB, which has VRSET_PS4's too */ };
 
 /* Where the menu in the headset shows a setting (vrmenu.h): one of its pages, or only the game's page in the app. */
-enum { VRP_PICTURE, VRP_COLOUR, VRP_COMFORT, VRP_BUTTONS, VRP_FEEL, VRP_GRAPHICS, VRP_MORE, VRP_N, VRP_APP = VRP_N };
+enum { VRP_PICTURE, VRP_COLOUR, VRP_COMFORT, VRP_BUTTONS, VRP_FEEL, VRP_GRAPHICS, VRP_DRIVE, VRP_MORE, VRP_N, VRP_APP = VRP_N };
 
 /* X(id, key, sides, lowest, highest, default, menu page, "name", "value:words|value:words...") The first choice is
  * the default. A name starting with * takes effect at the game's next start. */
@@ -55,6 +56,10 @@ enum { VRP_PICTURE, VRP_COLOUR, VRP_COMFORT, VRP_BUTTONS, VRP_FEEL, VRP_GRAPHICS
       "0:off|33:light|66:medium|100:strong") \
     X(BLACK, "black", VRSET_BOTH, 0, 5, 0, VRP_COLOUR, "Black level", \
       "0:off|1:1%|2:2%|3:3%") \
+    X(HDR, "hdr", VRSET_PS4, 0, 2, 0, VRP_COLOUR, "HDR look", \
+      "0:off|1:light|2:strong") \
+    X(SCREEN, "screen", VRSET_PS4, 0.5, 2, 1, VRP_PICTURE, "Flat screen", \
+      "1:normal|1.3:bigger|1.7:biggest|0.8:smaller") \
     X(HIGHLIGHTS, "highlights", VRSET_PC, 0, 1, 0, VRP_PICTURE, "Highlights", \
       "0:as they are|1:soft") \
     X(DITHER, "dither", VRSET_PC, 0, 1, 0, VRP_PICTURE, "Dither", \
@@ -131,6 +136,8 @@ enum { VRP_PICTURE, VRP_COLOUR, VRP_COMFORT, VRP_BUTTONS, VRP_FEEL, VRP_GRAPHICS
       "0:as they are|2:every 2 minutes|5:every 5 minutes|10:every 10 minutes") \
     X(RATE, "rate", VRSET_PS4, 0, 120, 0, VRP_MORE, "*Game frames", \
       "0:as they are|90:90 a second|120:120 a second") \
+    X(CLOCKS, "clocks", VRSET_PS4, 0, 1, 1, VRP_MORE, "Console speed", \
+      "1:higher|0:as it is") \
     X(LATER, "later", VRSET_PS4, 0, 1, 0, VRP_MORE, "Less delay", \
       "0:off|1:on") \
     X(FRAMES, "frames", VRSET_PC, 0, 4, 0, VRP_MORE, "*Frame generation", \
@@ -160,7 +167,53 @@ enum { VRP_PICTURE, VRP_COLOUR, VRP_COMFORT, VRP_BUTTONS, VRP_FEEL, VRP_GRAPHICS
     X(MENU, "menu", VRSET_BOTH, 0, 1, 1, VRP_APP, "Headset menu", \
       "1:on|0:off") \
     X(FIRSTPERSON, "firstperson", VRSET_PC, 0, 1, 1, VRP_APP, "*First person", \
-      "1:on|0:off, third person")
+      "1:on|0:off, third person") \
+    X(HORIZON, "horizon", VRSET_DRIVE, 0, 2, 0, VRP_DRIVE, "Lock to horizon", \
+      "0:off|1:in the cockpit|2:in every view") \
+    X(SHAKE, "shake", VRSET_DRIVE, 0, 1, 0, VRP_DRIVE, "Camera shake", \
+      "0:off|0.3:30%|0.6:60%|1:as in the game") \
+    X(STEADY, "steady", VRSET_DRIVE, 0, 2, 0, VRP_DRIVE, "Steady head", \
+      "0:off|1:light|2:strong") \
+    X(SEATAHEAD, "seatahead", VRSET_DRIVE, -60, 60, 0, VRP_DRIVE, "Seat forward", \
+      "0:as it is|5:+5 cm|10:+10 cm|15:+15 cm|20:+20 cm|30:+30 cm|-20:-20 cm|-15:-15 cm|-10:-10 cm|-5:-5 cm") \
+    X(SEATSIDE, "seatside", VRSET_DRIVE, -40, 40, 0, VRP_DRIVE, "Seat sideways", \
+      "0:as it is|3:3 cm right|6:6 cm right|10:10 cm right|-10:10 cm left|-6:6 cm left|-3:3 cm left") \
+    X(HUD, "hud", VRSET_DRIVE, 0, 2, 0, VRP_DRIVE, "HUD", \
+      "0:floating|1:in the picture|2:off") \
+    X(HUDFAR, "hudfar", VRSET_DRIVE, 0.5, 10, 1.4, VRP_DRIVE, "HUD distance", \
+      "1.4:1.4 m|2:2 m|3:3 m|5:5 m|0.8:0.8 m|1.1:1.1 m") \
+    X(HUDSIZE, "hudsize", VRSET_DRIVE, 0.3, 2.5, 1, VRP_DRIVE, "HUD size", \
+      "1:normal|1.2:bigger|1.45:biggest|0.65:smallest|0.8:smaller") \
+    X(EYEWAY, "eyeway", VRSET_DRIVE, 0, 2, 0, VRP_DRIVE, "Second eye", \
+      "0:from this frame|1:both from the middle|2:from the last frame") \
+    X(CARTRIGGERS, "cartriggers", VRSET_DRIVE, 0, 1, 1, VRP_DRIVE, "Car in triggers", \
+      "1:on|0.5:light|0:off") \
+    X(SENSEWHEEL, "sensewheel", VRSET_DRIVE, 0, 1, 0, VRP_DRIVE, "Sense steering", \
+      "0:left stick|1:like a wheel") \
+    X(WHEELTURN, "wheelturn", VRSET_DRIVE, 30, 450, 90, VRP_DRIVE, "Full lock at", \
+      "90:90°|120:120°|150:150°|45:45°|60:60°") \
+    X(WHEELFORCE, "wheelforce", VRSET_DRIVE, 0, 2, 0, VRP_DRIVE, "Wheel forces", \
+      "0:the game's own|1:improved|2:off") \
+    X(WHEELPOWER, "wheelpower", VRSET_DRIVE, 0, 2, 1, VRP_DRIVE, "Wheel strength", \
+      "1:normal|1.3:stronger|1.6:strongest|0.4:lightest|0.7:lighter") \
+    X(WHEELWAY, "wheelway", VRSET_DRIVE, 0, 1, 0, VRP_DRIVE, "Force route", \
+      "0:automatic|1:over USB") \
+    X(NORESET, "noreset", VRSET_DRIVE, 0, 1, 0, VRP_DRIVE, "*Reset timer", \
+      "0:as in the game|1:off") \
+    X(EXPOSURE, "exposure", VRSET_DRIVE, -3, 9, 0, VRP_GRAPHICS, "Exposure", \
+      "0:for the headset|-0.7:darker|0.7:brighter|9:as in the game") \
+    X(GLOW, "glow", VRSET_DRIVE, 0, 1, 1, VRP_GRAPHICS, "Glow of lights", \
+      "1:as in the game|0.5:half|0:off") \
+    X(SURFACES, "surfaces", VRSET_DRIVE, 0, 16, 8, VRP_GRAPHICS, "*Road sharpness", \
+      "8:8x|16:16x|0:as in the game|4:4x") \
+    X(FARAWAY, "faraway", VRSET_DRIVE, 0, 4, 1, VRP_GRAPHICS, "Things far off", \
+      "1:as on a TV|1.5:+50%|2:twice|0:sooner gone") \
+    X(DRIVERATE, "driverate", VRSET_DRIVE, 30, 60, 60, VRP_GRAPHICS, "*Frame rate", \
+      "60:60 a second|30:30 a second") \
+    X(KEEPRATE, "keeprate", VRSET_DRIVE, 0, 1, 1, VRP_GRAPHICS, "Keep the speed", \
+      "1:automatic|0:off") \
+    X(PROMODE, "promode", VRSET_DRIVE, 0, 2, 0, VRP_APP, "*Console", \
+      "0:PS4|1:PS4 Pro|2:Pro, 1440p")
 
 enum {
 #define VRSET_ID(id, key, sides, lo, hi, def, page, name, choices) VRSET_##id,
@@ -184,6 +237,13 @@ static const vrset_def vrset_defs[VRSET_N] = {
     VRSET_TABLE(VRSET_ROW)
 #undef VRSET_ROW
 };
+
+/* A game of these sides has this setting. DRIVECLUB is a flat game with a fixed step for each frame: what asks a PS VR
+ * game for more frames, or moves its events, has nothing to work on there. */
+static inline int vrset_has(int side, int id)
+{
+    return (vrset_defs[id].sides & side) && !((side & VRSET_DRIVE) && (id == VRSET_RATE || id == VRSET_LATER));
+}
 
 static inline void vrset_defaults(float v[VRSET_N])
 {

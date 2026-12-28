@@ -12,6 +12,8 @@
  * the first VR frame. Every game that draws both eyes into ONE double-wide texture ended that way at the raised size
  * (4032x2268, 5184x2916; Fate/Grand Order 355 is the one that didn't); No Heroes Allowed and the other games with a
  * texture per eye ran on. What in those games doesn't follow the size isn't known, so they keep their own.
+ * Shadow Legend VR 748 (1.4.12) then broke the same way at its OWN size (3456x1944, no raise): the raise isn't the whole
+ * story, and heap_where.h now logs what TGOVR knows of at the freed address.
  *
  * So: a game's first start is at its own size, the agent's line about its eye pictures says which kind it is, and the
  * kind with a texture per eye gets the raise from its next start. A crash with the raise in, however late, takes it

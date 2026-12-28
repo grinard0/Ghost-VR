@@ -27,7 +27,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // the table
 const header = readFileSync(join(root, 'core/vrset.h'), 'utf8');
-const SIDES = {VRSET_PS4: 1, VRSET_PC: 2, VRSET_BOTH: 3};
+const SIDES = {VRSET_PS4: 1, VRSET_PC: 2, VRSET_BOTH: 3, VRSET_DRIVE: 4};
 const table = [...header.matchAll(/^    X\((\w+), "(\w+)", (\w+), ([-\d.]+), ([-\d.]+), ([-\d.]+), (\w+), "\*?([^"]*)", \\\n +"([^"]*)"\)/gm)].map(([, , key, sides, lo, hi, def, , label, choices]) => ({
   key, sides: SIDES[sides], lo: Number(lo), hi: Number(hi), def: Number(def), label,
   choices: choices.split('|').map(c => [Number(c.slice(0, c.indexOf(':'))), c.slice(c.indexOf(':') + 1)])}));
@@ -35,8 +35,14 @@ expect(`core/vrset.h's ${table.length} settings, in order, with the same range, 
   table.length >= 14 && same(table, m.VRSET.map(({key, sides, lo, hi, def, label, choices}) => ({key, sides, lo, hi, def, label, choices}))));
 expect('every setting has a short name', m.VRSET.every(r => r.label && r.label.length <= 16));
 expect('every choice is in its range and the first is the default', m.VRSET.every(r => r.choices[0][0] === r.def && r.choices.every(([v]) => v >= r.lo && v <= r.hi)));
-const shown = [...m.vrKeys(m.VR_GROUPS), ...m.vrKeys(m.COMFORT_GROUPS), ...m.vrKeys(m.BUTTON_GROUPS), ...m.vrKeys(m.FEEL_GROUPS), ...m.vrKeys(m.FRAME_GROUPS), ...m.vrKeys(m.UPSCALE_GROUPS), ...m.vrKeys(m.GRAPHICS_GROUPS)];
-expect('the seven panels show every setting once (Compare is a button; the menu and the performance view are lines on the page)', same([...shown, 'compare', 'menu', 'perf'].sort(), m.VRSET.map(r => r.key).sort()));
+{ // DRIVECLUB: its own and the PS4's, without what steers a PS VR game's frames; core/vrset.h leaves out the same two
+  const drive = m.ps4Place('CUSA00003').side, ps4 = m.ps4Place('CUSA12392').side;
+  const left = /static inline int vrset_has[^}]*}/.exec(header)[0].match(/VRSET_(?!DRIVE|TABLE)[A-Z]+/g).map(id => id.slice(6).toLowerCase());
+  expect('DRIVECLUB has every setting of its own and of PS4 games but the two core/vrset.h leaves out', left.length === 2 && left.every(key => m.vrHas(key, ps4) && !m.vrHas(key, drive)) &&
+    m.VRSET.every(r => m.vrHas(r.key, drive) === (Boolean(r.sides & 5) && !left.includes(r.key))) && m.vrKeys([...m.DRIVE_GROUPS, ...m.TRACK_GROUPS]).every(key => m.vrHas(key, drive) && !m.vrHas(key, ps4)));
+}
+const shown = [...m.vrKeys(m.VR_GROUPS), ...m.vrKeys(m.COMFORT_GROUPS), ...m.vrKeys(m.BUTTON_GROUPS), ...m.vrKeys(m.FEEL_GROUPS), ...m.vrKeys(m.TRACK_GROUPS), ...m.vrKeys(m.FRAME_GROUPS), ...m.vrKeys(m.UPSCALE_GROUPS), ...m.vrKeys(m.GRAPHICS_GROUPS), ...m.vrKeys(m.DRIVE_GROUPS)];
+expect('the nine panels show every setting once (Compare is a button; the menu and the performance view are lines on the page; Pro mode is not offered)', same([...shown, 'compare', 'menu', 'perf', 'promode'].sort(), m.VRSET.map(r => r.key).sort()));
 
 // the presets, through the C compiler's own reading of them
 const presetsCli = join(temp, 'presets_cli');
@@ -75,7 +81,7 @@ const texts = ['', 'sharpen = 0.5\n', 'sharpen=0.5', '  sharpen\t=\t.5 \r\nsmoot
 const names = texts.map((text, i) => { const p = join(temp, `t${i}.ini`); writeFileSync(p, text); return p; });
 const cli = join(temp, 'vrset_cli');
 execFileSync('cc', ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror', `-I${join(root, 'core')}`, '-o', cli, join(here, 'vrset_cli.c')], {stdio: 'inherit'});
-for (const [side, what] of [[1, 'a PS4 game'], [2, 'a PC game']]) {
+for (const [side, what] of [[1, 'a PS4 game'], [2, 'a PC game'], [5, 'DRIVECLUB']]) {
   const c = execFileSync(cli, [String(side), ...names], {encoding: 'utf8'}).trimEnd().split('\n').map(line => line.split(' ').map(Number));
   const off = texts.flatMap((text, i) => {
     const js = m.VRSET.map(r => m.parseVr(text, side)[r.key]);
@@ -86,6 +92,12 @@ for (const [side, what] of [[1, 'a PS4 game'], [2, 'a PC game']]) {
 }
 
 // where, and what's written
+{
+  const c = readFileSync(join(root, 'ps4/payload/driveclub.c'), 'utf8');
+  const ids = [...c.slice(c.indexOf('k_modules[]')).split('};')[0].matchAll(/"(CUSA\d+)"/g)].map(x => x[1]);
+  expect(`the ${ids.length} DRIVECLUBs with the module have the Driving settings, no other PS4 game`, ids.length === 5 && same([...ids].sort(), [...m.DRIVE_IDS].sort())
+    && ids.every(id => m.ps4Place(id).side === 5) && m.ps4Place('CUSA04779').side === 1);
+}
 const pc = m.vrPlace({t: 'pcvr'}, {tile: 'FAKE79001'}), ps4 = m.vrPlace({t: 'psvr'}, {id: 'CUSA04318'});
 expect('a PC game\'s file is in its tile\'s folder, a PS4 game\'s in TGOVR\'s', pc.dir === '/data/ghostvr/games/FAKE79001' && ps4.dir === '/data/tgovr/titles/CUSA04318');
 expect('none for a game not installed, a PS5 game\'s mod or another app\'s game', !m.vrPlace({t: 'pcvr'}, null) && !m.vrPlace({t: 'ps5vr'}, {tile: 'x'}) && !m.vrPlace({t: 'other'}, {tile: 'x'}) && !m.vrPlace({t: 'psvr'}, {}));

@@ -57,6 +57,9 @@ void defaults_report(void) {}
 void calib_tick(void) {} /* calib.c: Blood & Truth only */
 static int g_half;
 int vr2_half_rate(void) { return g_half; }
+/* hmd.c: no VR start here, so core/vr_start_watch.h stays quiet (its own test: test_heap_where) */
+void hmd_vr_start_info(u32 *starts, u64 *start_us, u32 *at) { *starts = 0, *start_us = 0, *at = 0; }
+#include "vr_start_watch.h"
 
 #include "engine.c"
 #include "rate_clock_src.inc"

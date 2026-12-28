@@ -35,6 +35,7 @@ int agent_snprintf(char *out, size_t n, const char *fmt, ...) {
   return r;
 }
 u32 vr_profile(void) { return PROFILE_PSVR2_FOV; } /* no lens mask: not what's tested */
+int vr_title_fov_psvr2(void) { return 1; }
 static struct hmd_fov g_fov = {1.2074f, 1.1813f, 1.2629f, 1.2629f}; /* Bravo Team's GetFieldOfView */
 const struct hmd_fov *vr_title_fov(void) { return &g_fov; }
 static size_t g_room = (size_t)320 << 20, g_taken_;
@@ -64,6 +65,7 @@ static s32 submit(struct vr_frame *f, u64 *label, s64 flip_arg, const char *what
 #define HMD_ERR_PARAMETER_NULL (-1)
 static void set_pose(struct vr_frame *f, const struct hmd_tracker_state *ts) { (void)f, (void)ts; }
 vrset_live g_vrset; /* filter.c's */
+int dc128_panel(const struct vr_frame *f, int eye, u32 tsharp[8], u32 sampler[4], float row[3][4]) { return 0; } /* dc128_gpu.c: test_dc128_frames.c */
 int menu_showing(void) { return 0; } /* menu.c: test_menu.c */
 int menu_panel(const struct vr_frame *f, int eye, u32 tsharp[8], u32 sampler[4], float row[3][4]) {
   (void)f, (void)eye, (void)tsharp, (void)sampler, (void)row;
@@ -119,6 +121,27 @@ int main(void) {
   EXPECT("left eye's wide picture in its quarter", w[0].x == 0 && w[0].w == 672 && w[0].y == 756 && w[0].h == 756);
   EXPECT("right eye's wide picture in its quarter", w[1].x == 672 && w[1].w == 672 && w[1].y == 756);
 
+  /* one view for both eyes, all of the picture (DRIVECLUB's frames without depth): each eye may read what it could if it
+   * had a picture of its own; two views side by side: its half */
+  for (int side = 0; side < 2; side++) {
+    struct vr_layer own, one;
+    struct eye_window a, b;
+    memset(&own, 0, sizeof own);
+    tsharp(own.tsharp[0], 0x2368b0000, 1920, 1080), tsharp(own.tsharp[1], 0x2468b0000, 1920, 1080);
+    for (int e = 0; e < 2; e++)
+      own.uv[e] = side ? (struct hmd_eye_uv){0.18f, 0.35f, e ? 0.75f : 0.25f, 0.5f} : (struct hmd_eye_uv){0.5f / 1.6f, 0.5f / 0.9f, 0.5f, 0.5f};
+    one = own;
+    memcpy(one.tsharp[1], one.tsharp[0], 32);
+    for (int e = 0; e < 2; e++) {
+      vr_eye_window(&own, e, &a), vr_eye_window(&one, e, &b);
+      printf("  %s, eye %d: %ux%u+%u+%u\n", side ? "side by side" : "one view", e, b.w, b.h, b.x, b.y);
+      if (side)
+        EXPECT("side by side: its own half", b.x >= (e ? 960u : 0u) && b.x + b.w <= (e ? 1920u : 960u));
+      else
+        EXPECT("one view for both: all of it", !memcmp(&a, &b, sizeof a) && b.x < 300 && b.x + b.w > 1620);
+    }
+  }
+
   struct compose_target t[1];
   static const float psvr2_fov[4] = {1.8418f, 0.9472f, 1.3290f, 1.3290f};
   EXPECT("compose buffers", compose_init(psvr2_fov, t, 1) == 0);
@@ -131,7 +154,7 @@ int main(void) {
   EXPECT("the performance view's sizes: the eye's part of the shared texture, and what goes out",
          g_p.game_w == 672 && g_p.game_h == 756 && g_p.out_w == 2576 && g_p.out_h == 2728);
   for (int e = 0; e < 2; e++) {
-    struct cc *c = (struct cc *)(g_c.mem + CONSTS_AT + (e ? 0x400 : 0));
+    struct cc *c = (struct cc *)(g_c.mem + CONSTS_AT + (e ? CONSTS_EYE : 0));
     float hx = c->layer[1].cellx, hy = c->layer[1].celly, wx = c->layer[0].cellx, wy = c->layer[2].celly;
     printf("  eye %d: %ux%u, near cell tan +-%.4f x +-%.4f, near uv %.4f %.4f\n", e, c->w, c->h, hx, hy,
            c->layer[1].ox, c->layer[1].oy);
@@ -183,7 +206,7 @@ int main(void) {
   }
   /* the player's settings (core/vrset.h) in the pass's constants, taken up between two frames */
   {
-    struct cc *c = (struct cc *)(g_c.mem + CONSTS_AT), *r = (struct cc *)(g_c.mem + CONSTS_AT + 0x400);
+    struct cc *c = (struct cc *)(g_c.mem + CONSTS_AT), *r = (struct cc *)(g_c.mem + CONSTS_AT + CONSTS_EYE);
     EXPECT("nothing set: no colours, no compare view, TGOVR's own upscaler", !c->look && c->split == 0 && !compose_wanted() &&
            c->layer[0].filter0 == c->layer[0].filter);
     vrset_defaults(g_vrset.v);

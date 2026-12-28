@@ -78,7 +78,7 @@ aren't listed here too.
    ShadowMount+ installs it as a **Ghost VR** tile on Home.
 3. **Add TGOVR.** Upload `tgovr.elf` to Payload Manager as `tgovr`. PS4 games need it running.
 4. **Open Ghost VR**, then restart the console once. **Start TGOVR with the console** is on by default,
-   so Payload Manager loads TGOVR after every start (Settings > PS VR GAMES turns it off).
+   so Payload Manager loads TGOVR after every start (Settings > PS VR games turns it off).
 
 > **Without autoload.** You can also send `tgovr.elf` to port 9021 by hand, once after each console start.
 
@@ -170,6 +170,112 @@ have **Graphics** too: shadows, far detail, picture size. All of it is off until
 while you play, also from the menu in the headset (L1 + R1 + touchpad). See [Picture, comfort and buttons](https://theghostonline1.github.io/Ghost-VR/game-settings.html).
 
 
+## DRIVECLUB in VR
+
+This is the full PS4 **DRIVECLUB**: every track, car, weather and event of your own copy, played from the driver's seat on
+PS VR2. It isn't DRIVECLUB VR, the smaller game Sony sold for PS VR. TGOVR puts the VR into the game when it starts, and no
+file of the game is changed.
+
+### What you need
+
+- Your own copy of **DRIVECLUB** with **update 1.28**, from any region: Europe, the US and the others (CUSA00003, CUSA00093, CUSA00064,
+  CUSA00066 or CUSA00879). Version 1.28 is the same program in all of them.
+- **TGOVR** running, as for every [PS4 PS VR game](https://theghostonline1.github.io/Ghost-VR/ps4-games.html).
+- A DualSense, the two Sense controllers, or a racing wheel the PS4 game knows.
+
+With another version, or a copy whose program was changed in the same places, the game plays on the flat screen as usual and a
+notification says why.
+
+### Playing
+
+1. **Start the game** from Home, then put the headset on. Menus, results and replays show on a big screen.
+2. **Start a race and press R1** until you sit in the driver's seat. The game starts behind the car, that's four presses, and it keeps
+   the seat for your next races. The first time the view centres itself.
+3. **Sits wrong?** Look straight ahead and hold the **touch pad** for a second. On the Sense controllers and a racing wheel, hold **Options**.
+
+The cockpit, bonnet, bumper, dashboard and chase views all follow your head. The TV shows a normal picture for anyone
+watching. Speed, position and map float in front of you, where you can read them without leaning.
+
+### Controls
+
+| You use | What it does |
+|---|---|
+| **DualSense** | The game's own controls, tilt steering too. The triggers show what the car does: brakes that lock, wheelspin, the rev limiter and gear changes |
+| **Sense controllers** | Work as a gamepad by themselves. **Sense steering: like a wheel** lets you hold both in front of you and turn them |
+| **Racing wheel** | Goes straight to the game, with pedals, shifter and the game's own forces |
+
+| In the race | DualSense | Sense controllers |
+|---|---|---|
+| Back on the track | Press the touch pad's left half | Press **Create** |
+| Photo mode | Press the touch pad's right half | Hold **Create** |
+| Next view | **R1** | **R1** |
+| D-pad | D-pad | Hold **Create** and push the right stick |
+
+> **Racing wheels aren't tried yet.** The wheel part was checked against the game's own wheel library and recorded Logitech G29 data, not with a wheel on a console. If yours steers but you feel no forces, set **Force route** to **over USB** and send a report either way. That route is for the Logitech G29 and G923.
+
+### Settings
+
+Open DRIVECLUB's page in Ghost VR: **Driving** has the seat, the view, the HUD and the controllers, **Graphics** has the light and the detail.
+In a race, the same settings are in the headset's menu (L1 + R1 + touchpad, on the Sense controllers both grips and both sticks pressed in). Most change at once. Those that say so count from the next start.
+
+#### Seat and view
+
+- **Seat forward** and **Seat sideways** move you inside the car. **Height** is under **Comfort**.
+- **Lock to horizon** keeps the view level while the car tips over crests and banked corners, in the cockpit or in every view.
+- **Camera shake** is off. Bring back 30%, 60% or all of the game's own.
+- **Steady head** takes out small movements of your head.
+- **Second eye:** each frame draws one eye, and the other is made from that frame and its depth. **Both from the middle** and
+  **from the last frame** are there if you see shimmer round near things.
+
+#### Graphics
+
+- **Exposure** is set by the road ahead of the car, whichever way you look, so a glance at the door or the wheel doesn't change it. Darker, brighter and the game's own are there too.
+- **Glow of lights** at half or off, for night races.
+- **Road sharpness** keeps the road and walls sharp at a flat angle.
+- **Things far off** shows trees, barriers and cars as early as on a TV, or earlier. The game leaves out what is small in the
+  picture, and in a headset everything is smaller.
+- **Frame rate:** 60 a second. 30 is the game's own.
+- **Keep the speed:** at 60 the game slows down when the console can't keep up. **Automatic** then makes room, with
+  what you see least first: the reflections on your car are drawn 30 times a second as on a PS4, then the picture extras go. It all
+  comes back when there is time again.
+- **Console speed** (under **Frames**): Ghost VR asks the console for its higher clocks while the game runs. A full grid in heavy rain needs
+  them, so leave it on.
+- **HDR look**, sharpening, smoother edges, upscaling and colours are under **Picture settings**. HDR look makes lamps and the sun
+  stand out by making everything else a little darker.
+
+#### HUD and controls
+
+- **HUD** floating, in the picture or off, and its **distance** and **size**.
+- **Full lock at:** how far you turn the Sense controllers for full steering.
+- **Wheel forces:** the game's own, **improved** ones made from the car's front tyres, or off. **Wheel strength** goes with both.
+- **Reset timer** off: the game doesn't put you back on the track by itself.
+
+> **No motion blur and no field of view setting?.** Motion blur and depth of field are always off, because both smear in a headset. The field of view is always the headset's own: any other makes the world swim when you turn your head.
+
+### What it was tested on
+
+On my PS5 (firmware 14.23) with the European copy: full 12-car races and time trials on eight tracks in Canada, Chile, India, Japan,
+Norway and Scotland, by day, at night and in heavy rain. All of them held 60 frames a second. The heaviest
+races I could set up, 12 cars at night in heavy rain, ran at 59 to 60. Half an hour of racing in one go ran without a crash.
+
+Not tried yet: a real racing wheel, the other regions' copies, other firmwares, and riding in DRIVECLUB BIKES, which is an add-on I
+don't have. If you have one of those, [send a report](https://theghostonline1.github.io/Ghost-VR/reports.html) either way.
+
+### If something is wrong
+
+- **Flat in the headset:** check that TGOVR runs and the game is version 1.28.
+- **A notification says this console doesn't give the higher clocks:** if a race then runs in slow motion, set **Frame rate** to 30.
+- **Slow motion:** set **Keep the speed** to automatic, and **Things far off** and **Road sharpness** back to the game's own.
+  **Frame rate 30** always has time to spare.
+- **Things missing or doubled round the dashboard:** try **Second eye: both from the middle**.
+- **Anything else:** [send a report](https://theghostonline1.github.io/Ghost-VR/reports.html) after the race, with what you saw and on which track.
+
+### Who made it
+
+The VR follows the VR mode of **DriveClub Recomp** by OverkillLabs3 and its contributors, the PC version of the same game. The names of
+everyone whose work is in here are on the game's page in Ghost VR, under **Credits**.
+
+
 ## PC VR games
 
 PC games run on the console through Ghost VR's own PC layer. Each one gets its own tile on Home.
@@ -189,7 +295,7 @@ PC games run on the console through Ghost VR's own PC layer. Each one gets its o
 
 ### A game that isn't in the list
 
-**Settings > PC GAMES > Add a game that isn't listed.** Name it, then add it the same way as any
+**Settings > PC games > Add a game that isn't listed.** Name it, then add it the same way as any
 other PC game.
 
 ### Picking the program
@@ -255,7 +361,7 @@ folder you added yourself stays where it is.
 To move a game to another drive, for example from a USB drive to the console's storage:
 
 1. **A game Ghost VR downloaded:** if it keeps its saves in its own folder, copy them somewhere else over FTP first.
-   Press **Remove**, set **Settings > Download to** to the drive you want, and get the game again. Copy those saves
+   Press **Remove**, pick the drive you want in **Settings > Storage**, and get the game again. Copy those saves
    back into its folder.
 2. **A folder you added yourself:** press **Remove**, move the folder over FTP, and add it again with
    **Add from a folder**.
@@ -329,7 +435,7 @@ the Steam login tickets some games need. It's experimental and off until you tur
 
 1. Over FTP, make the file `/data/ghostvr/features.txt` with one line in it: `online-steam`. Start Ghost VR
    again.
-2. Sign in to Steam in Ghost VR (Settings, **Sign in to Steam**).
+2. Sign in to Steam in Ghost VR (Settings > Accounts, **Sign in to Steam**).
 3. On the game's page press **Steam: offline** so it says **Steam: online**, then **Play**. A game that has
    never been started starts offline the first time (that run makes its Windows folder), so press Play again.
 
@@ -387,7 +493,9 @@ install the game.
 | **UEVR** | Unreal Engine games: Stray and hundreds more | Puts UEVR and its loader beside the game, with the community profile in place |
 | **REFramework** | Resident Evil 2, 3, 7, Village and other RE Engine games | Puts REFramework in, starts RE2 and RE3 in first person, and sets the picture settings the headset needs |
 
-> **Picture settings for RE Engine games.** REFramework games get TAA on and film grain, chromatic aberration and depth of field off. In the lenses, those flat-screen camera effects read as noise and blur.
+> **Picture settings for RE Engine games.** REFramework games get TAA on and film grain, chromatic aberration and depth of field off. In the lenses, those flat-screen camera effects read as noise and blur. Everything else is what you set in the game's own menu: shadows, textures, ray tracing, FidelityFX.
+
+> **Picture size for RE Engine games.** They start at 2000x2040 per eye, which is what RE7 has the memory for. If a game runs out of memory anyway, the next start is smaller. For a sharper picture in a game that runs well, set **Picture size** on its page. If RE7 is slow, lower ray tracing, shadows and textures in its own menu first.
 
 ### Playing UEVR games
 
@@ -491,6 +599,7 @@ engine has.
 | Setting | What it does |
 |---|---|
 | **Game frames** (PS4) | 90 or 120 frames from the game itself instead of 60. A heavy game stays at half. If the world runs too fast, set it back |
+| **Console speed** (PS4) | **Higher** runs the console's graphics at 2200 MHz, not 1800, and every processor core at 3200 MHz: more frames. **As it is** leaves the clocks a PS4 game usually gets |
 | **Less delay** (PS4) | A newer head position, for a game with time to spare |
 | **Frame generation** | Pictures made between the game's own. PC: auto, 2x, 3x or 4x. PS4: 2x |
 | **Made pictures** | Between two (cleaner) or ahead (no extra delay) |
@@ -563,7 +672,7 @@ It needs:
 2. **Headset on.** Turn the PS VR2 on before you start the game. With it off, the game plays on the TV as usual.
 3. **Start the game.** The first time, accept VIVR's notice with Cross. Hold the touchpad to open VIVR's menu, and hold Options to recentre.
 
-Everything else is on VIVR's own page: open it from **Mods** on the game's page, or from the Mods tab. When there's a new
+Everything else is on VIVR's own page: open it from **Mods** on the game's page, or from **Catalog > Mods**. When there's a new
 version it has **Update**, and **Remove** takes VIVR off again. Restart the console after that so the copy that's still
 running ends. VIVR's own settings stay in /data/vivr.
 
@@ -577,11 +686,11 @@ Shadow1363's, not part of Ghost VR.
 
 It needs your own Minecraft: Java Edition account. You sign in to it in MCVR.
 
-1. **Install MCVR.** Open Minecraft: Java Edition in Ghost VR, or MCVR in the Mods tab, and press **Install MCVR**. Ghost VR gets its newest release and puts it on your Home screen. If it isn't there yet, it shows up once Ghost VR closes.
+1. **Install MCVR.** Open Minecraft: Java Edition in Ghost VR, or MCVR in Catalog > Mods, and press **Install MCVR**. Ghost VR gets its newest release and puts it on your Home screen. If it isn't there yet, it shows up once Ghost VR closes.
 2. **Headset on.** Turn the PS VR2 and both Sense controllers on before you start MCVR.
 3. **Play in VR.** Sign in, then add an instance with the Fabric MCVR loader. Press Square until it says PS VR2, then Play. In Minecraft, choose PS VR2 (MCVR) and turn VR on.
 
-MCVR's page in the Mods tab has **Play**, **Update** when there's a new version, and **Remove**. Your worlds are in
+MCVR's page has **Play**, **Update** when there's a new version, and **Remove**. Your worlds are in
 /data/MCVR, and an update or Remove leaves them there. Back them up before a big update anyway, as its maker asks.
 
 > **Problems with MCVR.** If MCVR stops while it's starting, press L3 + R3 in it, then Play. For anything else, press **Report a problem** on its page, or ask on [MCVR's page](https://github.com/Shadow1363/MCVR/issues).
@@ -595,12 +704,12 @@ screen. It's Papyszoo's, not part of Ghost VR.
 It needs your own copy of the game, dumped from your disc or Wii U: the **Wii U version** with **update v208**. The Switch
 version doesn't work. Neither BotW VR nor Ghost VR has any of the game in it.
 
-1. **Install BotW VR.** Open The Legend of Zelda: Breath of the Wild in Ghost VR, or BotW VR in the Mods tab, and press **Install BotW VR**. If it isn't on your Home screen yet, it shows up once Ghost VR closes.
+1. **Install BotW VR.** Open The Legend of Zelda: Breath of the Wild in Ghost VR, or BotW VR in Catalog > Mods, and press **Install BotW VR**. If it isn't on your Home screen yet, it shows up once Ghost VR closes.
 2. **Copy your game over.** Put it in /data/botwvr/cemu/games, over FTP or from a USB drive. One .wua file with update v208 in it is the simplest. For the other formats, see [BotW VR's guide](https://github.com/Papyszoo/botw-bettervr-ps5/blob/main/docs/bettervr-ps5/INSTALL.md).
 3. **With etaHEN, allow it.** Add PPSA98720 to etaHEN's app jailbreak list. Without that the game runs far too slowly.
 4. **Play in VR.** Turn the PS VR2 and both Sense controllers on, start BotW VR and choose **Play in VR**.
 
-Hold Options to recentre the view. BotW VR's page in the Mods tab has **Play**, **Update** when there's a new version, and
+Hold Options to recentre the view. BotW VR's page has **Play**, **Update** when there's a new version, and
 **Remove**. BotW VR can also update itself. Your saves and settings are in /data/botwvr, and an update or Remove leaves
 them there.
 
@@ -628,7 +737,7 @@ own Nexus Mods account, free or Premium. Ghost VR downloads each mod on the cons
 
 You find them in three places:
 
-- **The Mods tab**, in the row **Nexus Mods for your games**. **See all** lists every game Ghost VR does this for.
+- **Catalog > Mods > Nexus Mods**, with every game Ghost VR does this for.
 - **A game's page**, in the row **VR mods on Nexus Mods**.
 - **Settings > PC games > Games with Nexus mods.**
 
@@ -640,7 +749,7 @@ guns don't work on a PS5.
 
 You sign in with your own **Personal API Key** from Nexus Mods. Your phone sends it to the PS5, so you never type it.
 
-1. **Open the sign-in.** Settings > PC games > **Sign in to Nexus Mods**. A mod's page has the same button.
+1. **Open the sign-in.** Settings > Accounts > **Sign in to Nexus Mods**. A mod's page has the same button.
 2. **Scan the code** with your phone. The phone must be on the same Wi-Fi as the PS5.
 3. **Tap Open my API keys page** on the page that opens. Sign in to Nexus Mods there if it asks.
 4. **Copy your Personal API Key** at the bottom of that page, paste it on Ghost VR's page and tap **Send to my PS5**.
@@ -681,7 +790,7 @@ A mod that can't go in says why on its page. Cheat Engine tables, mods for the o
 Ghost VR can run Meta Quest games. A Quest game is an Android app, so Ghost VR runs it in
 **Venture**, the Quest emulator, and Venture talks to PS VR2 the way a PC game does.
 
-Meta's Quest store games are in the library (**Library > Quest**), over 6,500 of them.
+Meta's Quest store games are in the **Catalog**, under **Quest**, over 6,500 of them.
 
 > **How Quest games run so far.** Open Brush, the free painting app, runs at about 54 frames a second once it has warmed up. Players have got Batman: Arkham Shadow and GORN 2 going, both with some stutter in the headset. Tell me how yours goes with **Report** or **It works**.
 
@@ -691,8 +800,8 @@ Meta's Quest store games are in the library (**Library > Quest**), over 6,500 of
    beside the APK, or keep them the way a Quest and most releases do: the APK next to a folder named
    after the game's package (for example `com.camouflaj.manta` for Arkham Shadow) holding the OBB and
    asset files. Ghost VR moves the APK in next to them, and Remove puts it back.
-3. **Sign in to Meta** for a store game (Settings > Quest games, or the button on the game's page).
-4. **Find the game** in Ghost VR (Library > Quest) and use **Add from a folder**.
+3. **Sign in to Meta** for a store game (Settings > Accounts, or the button on the game's page).
+4. **Find the game** in Ghost VR (Catalog > Quest) and use **Add from a folder**.
 5. **Close Ghost VR** so its tile appears on Home, then start it from the tile.
 
 ### Files a game looks for on the headset
@@ -719,7 +828,7 @@ own APK. It's there because store games start Meta's platform, the part that kno
 account. Without one, Batman: Arkham Shadow stopped at its terms page with no Accept button. Free apps
 like Open Brush don't need it.
 
-1. **Settings > Quest games > Sign in to Meta**, then **Open Meta's page**.
+1. **Settings > Accounts > Sign in to Meta**, then **Open Meta's page**.
 2. Meta's page opens in the PS5's browser. **Sign in, or make an account** there, and press
    **Continue**.
 3. The browser then says **"This data isn't supported by the PS5."** That's the sign-in arriving. Press
@@ -790,15 +899,15 @@ running (other payload managers can't start it).
 2. **On the Quest, open Ghost VR Wireless** (Library > Unknown sources). It finds the PS5 by itself and
    shows it as **Ghost VR**. Pick it. If the list stays empty, press **Add server** and type the PS5's
    address. The TV shows it in the "waiting for your headset" message.
-3. **The first time only**, type the 6-digit PIN. You find it in Ghost VR under **Settings > Stream to
-   headset**. After that the headset connects without it.
+3. **The first time only**, type the 6-digit PIN. You find it in Ghost VR under **Settings > Streaming >
+   Stream to a headset**. After that the headset connects without it.
 4. **Play.** Take the headset off or close the app and the game waits for it again. Close the game from
    the PS5 as usual.
 
 ### Pairing
 
 The first headset pairs with the PIN. After that only paired headsets can connect, so a second Quest
-needs **Settings > Streaming > Stream to headset > Pair another headset**, which opens pairing for 30 minutes.
+needs **Settings > Streaming > Stream to a headset > Pair another headset**, which opens pairing for 30 minutes.
 **New PIN** makes a new one, and the paired headsets list lets you remove one. Five wrong PINs close
 pairing until the game starts again.
 
@@ -827,7 +936,7 @@ pairing until the game starts again.
   the report carries the reason.
 - **"something else is using the PS5's screen recorder"** on the TV: stop Remote Play, Ghost Stream,
   Share Screen, a broadcast or a recording. The picture starts by itself.
-- **"typed a wrong PIN" or "isn't paired"** on the TV: check the PIN under Settings > Streaming > Stream to headset,
+- **"typed a wrong PIN" or "isn't paired"** on the TV: check the PIN under Settings > Streaming > Stream to a headset,
   or open **Pair another headset** for a second Quest.
 - **"no picture yet ... needs Payload Manager"** on the TV: load Payload Manager. The picture starts by
   itself once it runs.
@@ -894,45 +1003,124 @@ headset lists the WiVRn servers it finds on the network instead.
 
 ## The app
 
-- **Home**: Your games in rows: Favourites, what works for other players, what's on your console.
-- **Library**: Every game, in lists down the left. Search finds games in the list you're on.
-- **Mods**: VR mods and players' fixes, with who made them. The ones for your games come first.
-- **A game's page**: Its versions (PS4, PC, PS5), its mods, install and play, its settings, It works and Report.
-- **Works**: Games other players marked as working. It updates every 30 seconds.
-- **Settings**: How Ghost VR and your games behave. See [Settings](https://theghostonline1.github.io/Ghost-VR/settings.html).
+![Home: the game you're on up top, one-press buttons, then your rows](https://theghostonline1.github.io/Ghost-VR/shots/home.webp)
+
+- **Home**: Rows of games and mods, and a bar of buttons for everything else.
+- **Catalog**: Every game Ghost VR knows and every mod it installs, with filters.
+- **Library**: What's on this PS5, and your favourites.
+- **Downloads**: What's installing, what's waiting, what's done, and your drives.
+- **Settings**: How Ghost VR looks, sounds and plays. See [Settings](https://theghostonline1.github.io/Ghost-VR/settings.html).
+- **A game's page**: Play it, change how it plays, say whether it works.
+
+### Buttons
+
+They do the same thing everywhere. The line at the bottom of the screen says what they do right now.
+
+| Button | What it does |
+|---|---|
+| **Cross** | Opens or presses what you're on |
+| **Circle** | Goes back |
+| **Triangle**, or the **touchpad** | Search |
+| **Square** | Options for the game or mod you're on. Favourite is first, so Square and then Cross marks it. While you type, Square deletes a letter |
+| **L1 / R1** | The tab before or after. On a game's page, the previous or next game of the list you came from |
+| **L2 / R2** | A page up or down in a long list, or the next letter when it's in A to Z |
+| **Options** | Downloads |
+| **R3** | Surprise me |
+
+Every tab, page and row remembers where you were. The **Sense controllers** work in the app too.
+
+### Home
+
+The game you're on fills the top: its art, what kind of VR it is, whether it works and what it needs. Under it is a bar of
+buttons: **Search**, **Surprise me**, **What's new**, **Mods**, **Free games**, **Add a game**, **Streaming** and **Check this PS5**.
+
+The rows mix games and mods: your favourites and what's on this console, what players are saying works this week, new games and
+mods, what the last releases fixed, free games, genres and more. The last tile of a row opens the whole list.
+
+**Customize Home** (Settings > Look) shows or hides a row with Cross. Square picks one up, and up and down move it.
+
+### Catalog
+
+![The Catalog, with the kinds of games across the top](https://theghostonline1.github.io/Ghost-VR/shots/catalog.webp)
+
+Pick a kind across the top: **PC VR**, **PS VR**, **PS VR2**, **Flat to VR**, **Quest**, **Mods** or **Free**.
+
+**Sort and Filter** narrows it by platform, VR type, genre, controllers, whether it works, mods, multiplayer or free, and can hide
+what you already have. What's on shows as chips you can take off again.
+
+### Library
+
+What's on this PS5, and your favourites. Look at it as **covers**, **wide pictures**, a **list** or through the **lens**: the game
+you're on is large in the middle and the others curve away.
+
+![The Library through the lens](https://theghostonline1.github.io/Ghost-VR/shots/lens.webp)
+
+### Searching and typing
+
+![Search: keys on the left, what they find on the right](https://theghostonline1.github.io/Ghost-VR/shots/search.webp)
+
+Results show up as you type. Move right to go over to them and left to come back to your key, or let **Triangle** do both. Before
+you type anything you get your last searches, genres and popular games.
+
+| Button | While typing |
+|---|---|
+| **Square** | Deletes a letter. Hold it for more, faster and faster |
+| **R2** | Space |
+| **L2** | Capitals, then symbols |
+| **L1 / R1** | Moves the caret |
+| **Triangle** | To the text or the results, and back to your key |
+| **Options** | Done, or over to the results |
+
+The letters go from A to Z. **Settings > Look > Keyboard** changes them to QWERTY.
 
 ### A game's page
 
-- **Install / Play** for the version you pick.
-- **How to play** opens the steps for that kind of game and what to do if it doesn't start. It
-  stays open on every game page until you close it.
-- **Picture**, **Playing** and **This copy** hold its settings: sharpness and colours, graphics, frame rate, comfort, buttons and
-  rumble. See [Picture, comfort and buttons](https://theghostonline1.github.io/Ghost-VR/game-settings.html).
+![A game's page](https://theghostonline1.github.io/Ghost-VR/shots/game.webp)
+
+- **Install** or **Play** for the version you pick.
+- **It works** tells everyone the game runs for you. The number beside it is how many players have said so.
+- **Report** sends what Ghost VR logged about the game's last run. See [Sending a report](https://theghostonline1.github.io/Ghost-VR/reports.html).
+- **About** and **Screenshots**, and who made it: their name opens their other games.
+- **How to play** opens the steps for that kind of game and what to do if it doesn't start.
+- Its settings: sharpness and colours, graphics, frame rate, comfort, buttons and rumble. See
+  [Picture, comfort and buttons](https://theghostonline1.github.io/Ghost-VR/game-settings.html).
 - **Picture size** (PC and Quest games) is Ghost VR's pick until you set a smaller size per eye for a heavy
   game. A Quest game gets the size a Quest 3 gives it, and a light one can go up to 125%. It takes effect from the
   game's next start.
 - **Picture width** (PC games) lines up a crosshair or HUD that sits beside its place. See
   [Picture width](pc-games.html#picture-width).
-- **It works** tells everyone the game runs for you. It goes to the shared list other players see.
-- **Report** sends what Ghost VR logged about the game's last run. See
-  [Sending a report](https://theghostonline1.github.io/Ghost-VR/reports.html).
 - **Mods** and **Fixes from players** list what others made for this game. Each opens its own page.
 - **Share my fix** shows up when you changed something that got the game going. See [Share a fix](https://theghostonline1.github.io/Ghost-VR/app.html#share-a-fix).
 - **Last time it ended** (PC games) says why the last run stopped, in plain words, when there was a
   reason: out of memory, a missing file, Wine stopped it, or Steam's DRM.
+- **More like this** at the bottom.
 
 ### Mods
 
-The Mods tab has every VR mod Ghost VR can install. The picture at the top is the mod you're on, and **Install** or **Play**
-is right there. **More** opens its page:
+**Catalog > Mods** has every VR mod Ghost VR can install, and a game's page has the ones for that game. A mod's page has:
 
 - what it does, screenshots, the game versions and firmware it's for, and what players on each firmware said,
-- **Update** when its maker has a new version, **Reinstall** and **Remove**,
+- **Install** or **Play**, **Update** when its maker has a new version, **Reinstall** and **Remove**,
 - the maker's name, which opens everything they made,
 - their Discord, donation page and source, each as a code for your phone.
 
-The number on the Mods tab is how many of your mods have a new version. A game takes one mod at a time. Pick another one and
-Ghost VR takes the first one out before it puts the new one in.
+Downloads lists the mods with a newer version. A game takes one mod at a time. Pick another one and Ghost VR takes the
+first one out before it puts the new one in.
+
+### Downloads
+
+![Downloads](https://theghostonline1.github.io/Ghost-VR/shots/downloads.webp)
+
+What's installing with its speed, what waits, what failed and can be tried again, and what finished lately. Square stops or clears
+the line you're on. Beside them are your drives with their free space: press one and new games go there. The number on the
+tab is how many are installing or waiting.
+
+### More screens
+
+- **Surprise me** picks a game: from this console, from the ones players say work, or from all of them. R3 picks another.
+- **What's new** has what each version changed.
+- **Check this PS5** goes through what VR needs from your console, with a button for what's missing. It can't see
+  whether the headset is plugged in.
 
 ### Share a fix
 
@@ -946,30 +1134,54 @@ you want.
 
 It says "by a player" unless you link your Discord, in [Settings](https://theghostonline1.github.io/Ghost-VR/settings.html) or right there. Then it has your name on it.
 
-### Searching
-
-The search box is at the top of the Library, and the touchpad opens it from anywhere. It searches the list
-you're on (All games searches everything), and the counts down the left change to how many games in each
-list match, so you can move to the list that has the game. Triangle deletes a letter and Square clears the
-search: the keys show it too. Move down into the games and the keys fold away; your search stays.
-
-### Moving around
-
-The DualSense and the **Sense controllers** both work in the app. Either stick moves, cross, circle,
-square and triangle and the triggers do what they do on the DualSense, and options opens the menu.
-
 
 ## Settings
 
-Settings has its sections down the left. Move onto one and its options show on the right.
+The groups are down the left, each with a word on how it stands. Pick one and its settings show beside it, with a card that explains
+the one you're on.
+
+![Settings > Sound and feel](https://theghostonline1.github.io/Ghost-VR/shots/settings.webp)
+
+### Look
+
+| Setting | What it does |
+|---|---|
+| **Theme** | The colours of the app. **Black** is true black, for OLED screens |
+| **Accent** | The top bar's colour. It can follow the game you're on |
+| **Interface size** | Small, Medium or Large. Smaller fits more on the screen |
+| **Customize Home** | Which rows Home has, and their order |
+| **Start on** | The tab Ghost VR opens with: Home, Catalog or Library |
+| **Game art behind the screens** | Off leaves only the game's colours |
+| **Motion** | Fades and slides between screens |
+| **Keyboard** | A to Z, or QWERTY |
+
+### Sound and feel
+
+| Setting | What it does |
+|---|---|
+| **Menu music** | On and quiet by default. It fades out when a game starts |
+| **Interface sounds** | A sound for each thing you do |
+| **Music volume, Sounds volume** | Left and right change them |
+| **Vibration** | A short tick as you move and press |
+| **Controller light** | The colour of the game you're on |
+
+### Accounts
+
+| Setting | What it does |
+|---|---|
+| **Sign in to Steam** | With the Steam app on your phone: games from your Steam library then install from the game's page. Press it again to sign out |
+| **Sign in to Meta** | Store games like Batman: Arkham Shadow need a Meta account to start. Meta's page opens in the PS5's browser; one sign-in covers every Quest game. Press it again to sign out |
+| **Sign in to Nexus Mods** | Mods for your PC games. See [Nexus Mods](https://theghostonline1.github.io/Ghost-VR/nexus-mods.html) |
+| **Link your Discord name** | Shows a code. Type `/link` and the code on theghostonline's [Discord](https://discord.gg/PU9Er858Qp), and the fixes you share have your name on them. Nothing else changes, and you never need it to install or play. Press it again to unlink |
 
 ### PC games
 
 | Setting | What it does |
 |---|---|
-| **Sign in to Steam** | With the Steam app on your phone: games from your Steam library then install from the game's page. Press it again to sign out |
-| **Game sound on the TV too** | PC games play on the TV and in the headset. Off: the headset only (or the controller, with nothing plugged into the headset) |
 | **Add a game that isn't listed** | Your own entry for a game the list doesn't have |
+| **Games with Nexus mods** | Every game Ghost VR puts Nexus mods in |
+| **Game sound on the TV too** | PC games play on the TV and in the headset. Off: the headset only (or the controller, with nothing plugged into the headset) |
+| **Steam online** | Three choices for games that run beside the Steam client: sign in from the PS5's Home screen too, say who's signed in as a game starts, and appear offline to friends |
 
 ### PS VR games
 
@@ -978,17 +1190,11 @@ Settings has its sections down the left. Move onto one and its options show on t
 | **Start TGOVR with the console** | On by default: Payload Manager loads TGOVR once at every console start. Off: you load it by hand |
 | **Hand tracking** | Off by default. For games that followed the DualShock 4's light bar: the headset's cameras follow your hands instead. A few games crash the console with it on |
 
-### Quest games
-
-| Setting | What it does |
-|---|---|
-| **Sign in to Meta** | Store games like Batman: Arkham Shadow need a Meta account to start. Meta's page opens in the PS5's browser; one sign-in covers every Quest game. Press it again to sign out |
-
 ### Streaming
 
 | Setting | What it does |
 |---|---|
-| **Stream to headset** | Plays PC games on a Quest over your network instead of PS VR2: the PIN a Quest types once, pairing another headset, the paired headsets and the last stream. See [Stream to a Quest](https://theghostonline1.github.io/Ghost-VR/stream-to-headset.html) |
+| **Stream to a headset** | Plays PC games on a Quest over your network instead of PS VR2: the PIN a Quest types once, pairing another headset, the paired headsets and the last stream. See [Stream to a Quest](https://theghostonline1.github.io/Ghost-VR/stream-to-headset.html) |
 | **Stream from PC** | Plays a VR game from a PC running WiVRn's server in PS VR2. Asks for the PC's address the first time. See [Stream from a PC](https://theghostonline1.github.io/Ghost-VR/stream-from-pc.html) |
 | **PC to stream from** | The PC's address Stream from PC connects to. Empty: the headset lists the WiVRn servers it finds |
 
@@ -999,21 +1205,15 @@ Settings has its sections down the left. Move onto one and its options show on t
 | **Performance view** | Frames a second, or everything: sizes, times and temperatures, in front of you in every game. One game only: on its page. See [Picture, comfort and buttons](game-settings.html#performance-view) |
 | **Rumble in games** | How strong the Sense controllers rumble in games: 100%, 75%, 50%, 25% or off. Some PS4 games rumble harder than you'd like next to PS VR2 games, so turn it down here. PS4 games take it from their next start |
 
-### Link Discord
+### Storage, your fixes and about
 
 | Setting | What it does |
 |---|---|
-| **Link Discord** | Shows a code. Type `/link` and the code on theghostonline's [Discord](https://discord.gg/PU9Er858Qp), and the fixes you share have your name on them. Nothing else changes, and you never need it to install or play. Press it again to unlink |
-| **Fixes you shared** | Each one and where it stands: waiting for a check, in the app, or not taken and why |
-
-### Feel, downloads and about
-
-| Setting | What it does |
-|---|---|
-| **Sounds, vibration, background fades, controller light** | How the app itself feels |
-| **Download to** | Where downloads go: the console's storage or an M.2 drive |
-| **Installs** | Every game being installed, with its progress. Square stops one, Triangle clears the finished ones. While something installs, the Settings tab shows how many and opens here |
-| **Guide** | What Ghost VR plays, what the icons mean and the two buttons that tell me about a game. A shorter one shows once, on the app's first start |
+| **Storage** | Where new games go: the console's storage or an M.2 drive, with the free space of each |
+| **Your fixes** | Each fix you shared and where it stands: being checked, in the app, or not taken |
+| **What's new** | What each version changed |
+| **Check this PS5** | Whether everything VR needs is on this console |
+| **Guide** | How each kind of game gets on this PS5. A shorter one shows once, on the app's first start |
 
 
 ## When something goes wrong
@@ -1031,7 +1231,7 @@ Settings has its sections down the left. Move onto one and its options show on t
 | A notice says PS VR2 didn't start, with a code | Check the headset is connected and turned on, then start the game again. If the notice says to, send a report from the game's page |
 | A tile you just added isn't on Home | Close Ghost VR. The console installs tiles when no app is open |
 | A game with Easy Anti-Cheat | It's marked in the list and never started. Its anti-cheat can't run here |
-| No sound from a PC game on the TV | Turn on **Settings > PC GAMES > Game sound on the TV too** |
+| No sound from a PC game on the TV | Turn on **Settings > PC games > Game sound on the TV too** |
 | Every PC game stops at once with "Something went wrong" or `mount flag / attribute error` on `ntdll.prx` | Update to 0.9.12 or newer and open the app once. 0.9.10 and 0.9.11 unpacked the shared Wine files without the permission a game needs to load them, and the app now fixes that when it starts |
 | A PC game's page says the console refused to open another file for it | Send a report from that game's page. The page says how many files the console let it open, which is what I need to see |
 | Blood & Truth stays on the square screen after the calibration | **Tap** Options on the right Sense controller: press it and let go right away, in under a second. Holding it doesn't count |
@@ -1307,7 +1507,7 @@ is told before they install.
 | `gameVersions` | The game versions it works with, shown on the mod's page. A payload mod names one |
 | `firmware` | The firmwares it was tested on, like `13.60` |
 | `gameName` | Only for a PS5 game Ghost VR doesn't have yet: what it's called |
-| `banner` | A wide picture in your repository, 16:9, 1280x720 or bigger. It fills the top of the Mods tab, so a shot from the game without text looks best |
+| `banner` | A wide picture in your repository, 16:9, 1280x720 or bigger. It fills the top of Home when a player is on your mod, and of its page, so a shot from the game without text looks best |
 | `card` | A picture for the small card, 16:9. Left out, it's the banner |
 | `shots` | Up to 6 screenshots for the mod's page |
 | `links` | `source`, `discord`, `donate` and `page`, each an https address. Players get them as a code for their phone |

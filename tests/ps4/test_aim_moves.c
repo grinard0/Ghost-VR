@@ -33,6 +33,9 @@ int feel_hand(int side, float amp) { return 0; }
 void feel_pad_rumble(s32 h, const u8 v[2], u8 out[2]) { memcpy(out, v, 2); }
 int astro_pad_vibration(s32 h, const u8 *v) { return 0; }
 struct agent_header tgovr_hdr;
+int dc_wheel_handle(s32 h) { (void)h; return 0; } /* dc128_wheel.c: DRIVECLUB's alone */
+void dc_wheel_closed(s32 h) { (void)h; }
+int standin_on(void) { return 0; } /* standin.c: off, as on every player's console */
 vrset_live g_vrset;
 struct vr_state g_vr = {.user_id = 1};
 u32 vr_profile(void) { return 0; }

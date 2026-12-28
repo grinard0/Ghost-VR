@@ -5,6 +5,7 @@
 #pragma once
 #include "vr.h"
 #include "vrset.h" /* core/: the settings a game has in Ghost VR */
+#include "dc128_pace.h"
 #include "buttons.h"
 #include "engine_in.h"
 
@@ -42,6 +43,14 @@ int vr2_tracker_result(const void *param, void *out, size_t n);
 int vr2_tracker_says(void); /* its answers have a quality (sense_seen.h), seen on any device, the headset's too */
 int vr2_tracking_live(void); /* PS VR2's head tracking has started (the VR thread runs) */
 void flip_trace_report(void); /* system.c: the flip events the game got, for a stall report */
+/* heapwhere.c: what TGOVR knows of at the address a game's libc refuses to free (core/heap_where.h) */
+void heap_where_note(u64 lo, u64 bytes, u32 frame, const char *what, int keep);
+void heap_where_texture(const u32 *t, u32 frame, u32 layer, int eye);
+void heap_where_label(const void *label, u32 frame);
+void heap_where_line(const char *p, u64 n); /* every line the game prints (exitlog.c) */
+void hmd_vr_start_info(u32 *starts, u64 *start_us, u32 *frames_at_start); /* hmd.c: VR starts so far, the latest */
+u64 vr2_reserve_range(u64 *size, u64 *given); /* vr2.c: TGOVR's reserve now (0: none), the part given back below it */
+u64 camera_pictures(u64 *bytes);  /* camera.c: the pictures it draws (0: none yet) */
 
 /* gen1.c */
 void gen1_install(const int handles[NLIBS]);
@@ -150,6 +159,7 @@ void feel_worn(int worn);
 /* standin.c: a console run's stand-in headset (core/standin.h) */
 int standin_worn(int real);                        /* what the game is told: worn while a run stands in */
 int standin_on(void);
+int standin_head_on(void);                         /* and it gives the head */
 int standin_head(int ok, float p[3], float rel[4]); /* 1: the run's head (rel from the seat's forward) */
 int standin_hand(int side, int on, struct sense_state *s); /* the run's buttons for that hand */
 void standin_tick(void);
@@ -193,9 +203,13 @@ int menu_open(void); /* it has the controllers */
 int menu_showing(void); /* a panel: the menu, or the performance view */
 void menu_give_up(const char *why);
 int menu_panel(const struct vr_frame *f, int eye, u32 tsharp[8], u32 sampler[4], float row[3][4]);
+/* DRIVECLUB's (dc128.h): its other eye before a frame is composed, -1 = drop the frame; its HUD in one eye's picture */
+int dc128_frame(struct vr_frame *f);
+int dc128_panel(const struct vr_frame *f, int eye, u32 tsharp[8], u32 sampler[4], float row[3][4]);
 
 /* aim.c: the virtual Aim controller */
 int aim_handle(s32 h);
+int wheel_handle(s32 h); /* the console's own special port, opened by a game with a module */
 int aim_read(s32 h, u8 *data, s32 num, s32 *out, int state);
 
 /* vr.c: controllers */
@@ -223,6 +237,7 @@ void sense_vr_thread_polls(void); /* vr2.c: the VR thread polls from here on */
 
 /* mirror.c: the TV */
 void mirror_start(void);
+void mirror_shot_composed(const struct vr_frame *f, const struct compose_target *t); /* a console run's picture of both eyes */
 void mirror_note_port(s32 port, const void *attr);
 int social_frame(void **addr, const u32 **attr);
 
@@ -230,6 +245,7 @@ int social_frame(void **addr, const u32 **attr);
 void hooks_log_audio(void);
 s32 hooks_register_buffers(s32 port, s32 start, void *const *addrs, s32 n, const void *attr);
 void hmd_distortion_flipped(s64 flip_arg);
+s32 main_port_info(const u32 **attr); /* system.c: the game's main port and its buffers' attributes */
 void defaults_report(void);
 /* calib.c: where Blood & Truth's calibration stands, for the log; once a refresh */
 void calib_tick(void);
@@ -239,6 +255,8 @@ void calib_tick(void);
 extern vrset_live g_vrset;
 extern btn_live g_buttons; /* the player's button map, from the payload too */
 static inline float setting(int id) { return g_vrset.n == VRSET_N ? *(volatile float *)&g_vrset.v[id] : vrset_defs[id].def; }
+/* the same, less what DRIVECLUB's speed guard gave up to hold the frame rate */
+static inline float setting_now(int id) { return g_dc_given ? dc_given(g_dc_given, id, setting(id)) : setting(id); }
 /* every one as it is now; the live copy can change between two reads of it */
 static inline void settings(float v[VRSET_N]) {
   for (int i = 0; i < VRSET_N; i++)
@@ -281,7 +299,10 @@ struct astro_cfg {
   u32 refresh_hz; /* 90, or 0 for 120 */
   u32 pads;       /* PADS_* (astrobot.c pad_options) */
   u64 game_base;  /* the eboot's image base */
+  u32 view;       /* 1: its water and particles changes are in at the entry point: PS VR2's field of view (hmd.c) */
+  u32 spare;
 };
+_Static_assert(sizeof(struct astro_cfg) == 32, "payload astrobot.c struct a_astro");
 extern struct astro_cfg g_astro;
 int vr2_hmd_handle(void); /* Hmd2's handle (-1 before it opens) */
 s32 astro_pad_read(s32 handle, u8 *data, s32 num, s32 n); /* every read of the game's controller */

@@ -659,12 +659,12 @@ static struct {
  * sees the same press twice). who: 0 the pad, 1 the left Move, 2 the right. */
 #define OPTIONS_HOLD_US 1000000
 static struct {
-  u64 since[3], last;
-  u32 fired[3];
+  u64 since[4], last;
+  u32 fired[4];
 } g_hold;
 
 int vr_options_held(int who, int down, const char *what) {
-  if (who < 0 || who > 2)
+  if (who < 0 || who > 3)
     return 0;
   u64 now = now_us();
   if (!down) {
@@ -687,7 +687,9 @@ int vr_options_held(int who, int down, const char *what) {
 }
 
 void vr_pad_read(u8 *d) {
-  u32 b = *(u32 *)d;
+  if (tgovr_hdr.module == MODULE_DC128)
+    dc128_pad(d);
+  const u32 b = *(u32 *)d; /* (written back at the end: after what DRIVECLUB's part holds back) */
   if (d[0x4c]) {
     memcpy(g_pad.q, d + 0x0c, 16);
     memcpy(g_pad.w, d + 0x28, 12);

@@ -11,6 +11,7 @@
  *   press <hand> <buttons> [ms] buttons: cross,circle,square,triangle,l1,r1,l2,r2,l3,r3,options,create,touch,
  *                               up,down,left,right (comma list) or none; l2/r2 also pull the trigger all the way
  *   stick <hand> <x> <y> [ms]   -1..1, y up
+ *   wheel <degrees>             both controllers held in front of the head like a steering wheel, turned right; "wheel off"
  *   release <hand|all>          the controller's own input again
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../../core/standin.h"
@@ -85,7 +86,7 @@ static void standin_loop(pid_t pid) {
       g_sfile_live = live;
       g_sin.on = (uint32_t)live;
       if (!live)
-        g_sin.head_on = 0, g_sin.hand_on[0] = g_sin.hand_on[1] = 0;
+        g_sin.head_on = 0, g_sin.hand_on[0] = g_sin.hand_on[1] = 0, g_sin.wheel_on = 0;
       g_sin.serial++;
       say(live ? "stand-in headset: on (a console run)" : "stand-in headset: off, the sensor again");
     }
@@ -359,6 +360,16 @@ static void sd_command(int fd, char *line) {
     g_sin.serial++;
     pthread_mutex_unlock(&g_sl);
     sd_printf(fd, "ok\n");
+  } else if (!strcmp(c, "wheel") && argc >= 2) {
+    const double a = atof(argv[1]) * M_PI / 180.0;
+    pthread_mutex_lock(&g_sl);
+    g_sin.wheel_on = strcmp(argv[1], "off") != 0;
+    g_sin.wheel[0] = (float)sin(a), g_sin.wheel[1] = (float)cos(a);
+    if (g_sin.wheel_on)
+      g_sin.hand_on[0] = g_sin.hand_on[1] = 1;
+    g_sin.serial++;
+    pthread_mutex_unlock(&g_sl);
+    sd_printf(fd, "ok\n");
   } else if (!strcmp(c, "release") && argc >= 2) {
     const int all = !strcmp(argv[1], "all"), h = all ? -1 : sd_hand(argv[1]);
     if (!all && h < 0) {
@@ -366,6 +377,7 @@ static void sd_command(int fd, char *line) {
       return;
     }
     pthread_mutex_lock(&g_sl);
+    g_sin.wheel_on = 0;
     for (int k = 0; k < 2; k++)
       if (all || k == h) {
         g_sin.hand_on[k] = 0, g_sin.buttons[k] = 0, g_sin.trigger[k] = 0;

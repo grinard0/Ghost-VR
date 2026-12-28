@@ -60,6 +60,8 @@ int vr2_tracker_result(const void *gp, void *res, size_t n) {
 
 /* -- the rest of the agent ------------------------------------------------------------------------------------- */
 struct agent_header tgovr_hdr;
+int dc_wheel_handle(s32 h) { (void)h; return 0; } /* dc128_wheel.c: DRIVECLUB's alone */
+void dc_wheel_closed(s32 h) { (void)h; }
 vrset_live g_vrset;
 struct vr_state g_vr = {.user_id = 1, .wants_sense = 1};
 static u32 g_profile;
@@ -273,6 +275,12 @@ int main(int argc, char **argv) {
   set(VRSET_HANDS, 2), rest_pad(), sense_into_pad(g_d), rest_pad(), sense_into_pad(g_d);
   EXPECT("swapped, the sticks where they are", g_d[9] == 200 && g_d[4] == 255 && g_d[6] == 128);
   set(VRSET_HANDS, 0), C.pull[0] = 0, C.stick[0][0] = 128, C.stick[0][1] = 0;
+  /* a console run with nobody in the headset: that screen has the DualSense, the run's presses are the game's */
+  rest_pad(), *(u32 *)g_d = 0x80000000u, g_standin.on = 1, g_standin.hand_on[1] = 1, g_standin.buttons[1] = 0x4000, sense_into_pad(g_d);
+  EXPECT("a console run: its press reaches the game past the console's screen", *(u32 *)g_d == 0x4000 && g_d[0x4c] == 1 && g_d[4] == 128);
+  rest_pad(), *(u32 *)g_d = 0x80000000u, g_standin.on = 0, sense_into_pad(g_d);
+  EXPECT("and nothing of it on a player's console", *(u32 *)g_d == 0x80000000u);
+  g_standin.hand_on[1] = 0, g_standin.buttons[1] = 0;
   map("l1 = r2\nshift = r1\nshift+stick = dpad\n");
   C.b[0] = 0x400, rest_pad(), sense_into_pad(g_d);
   EXPECT("L1 is R2, all the way", g_d[9] == 255 && g_d[8] == 0 && (*(u32 *)g_d & 0x300) == 0x200);

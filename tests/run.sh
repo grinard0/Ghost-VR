@@ -76,6 +76,19 @@ a=ps4/agent
   awk '/^void vr_eye_window\(/,/^}/' $a/vr2.c; } > "$out/widenear_src.inc"
 cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -I"$out" -Icore -o "$out/test_widenear" \
     tests/ps4/test_widenear.c $a/made.c && "$out/test_widenear" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# TGOVR's multilayer frames (Robinson: The Journey's, 754/755): hmd.c's multilayer, vr2.c's eye window, compose.c and
+# gpu/compose.c's shader on the CPU. A type 1 layer's inner pictures are drawn: no dark circle in the middle.
+{ awk '/^static void set_layer\(/,/^}/' $a/hmd.c
+  awk '/^struct hmd_ml_layer \{/{p=1} /^static s32 multilayer\(/{p=2} p==1{print} p==2{print; if ($0 ~ /^}/) exit}' $a/hmd.c
+  awk '/^static float clampf/' $a/vr2.c; awk '/^void vr_eye_window\(/,/^}/' $a/vr2.c; } > "$out/multilayer_src.inc"
+cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -I"$out" -Icore -o "$out/test_multilayer" \
+    tests/ps4/test_multilayer.c ps4/gpu/compose.c $a/made.c && "$out/test_multilayer" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# The field of view PS4 games are told (hmd.c vr_title_fov): PS VR's, PS VR2's for Astro Bot's extras once their
+# view changes are in at the entry point (758), and with PROFILE_PSVR2_FOV.
+{ awk '/^static const struct hmd_fov k_psvr2_fov/' $a/hmd.c; awk '/^int vr_title_fov_psvr2\(/' $a/hmd.c
+  awk '/^const struct hmd_fov \*vr_title_fov\(/' $a/hmd.c; } > "$out/title_fov_src.inc"
+cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -I"$out" -Icore -o "$out/test_title_fov" \
+    tests/ps4/test_title_fov.c && "$out/test_title_fov" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # TGOVR's flips on the game's main port (system.c): Squadrons' blank flip as it leaves the headset
 { sed -n '/^#define VBL_USER_ID/,/^#define EVFILT_VIDEO_OUT_/p' $a/system.c
   awk '/^s32 h_sceKernelWaitEqueue\(/,/^}/' $a/system.c; awk '/^s32 h_sceVideoOutGetFlipStatus\(/,/^}/' $a/system.c
@@ -197,6 +210,14 @@ for v in OLD NEW; do
     cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -D$v -I"$out/entry_$v" -o "$out/test_entry_handler_$v" tests/ps4/test_entry_handler.c && \
         "$out/test_entry_handler_$v" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 done
+# the payload's call into the stopped game: another thread's stop at the moment it returns (DRIVECLUB 12-28). OLD = 1.4.1
+for v in OLD NEW; do
+    m=ps4/payload/main.c; [ $v = NEW ] || m=$out/main_141.c
+    mkdir -p "$out/call_$v"
+    awk '/^static long call_in_game4\(/{on=0; buf=$0; while ((getline l) > 0) { buf=buf "\n" l; if (l ~ /\{$/) {on=1; break}; if (l ~ /;$/) break }; if (on) {print buf; while ((getline l) > 0) { print l; if (l ~ /^}/) break }}}' $m > "$out/call_$v/call_in_game_src.inc"
+    cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -D$v -I"$out/call_$v" -o "$out/test_call_in_game_$v" tests/ps4/test_call_in_game.c && \
+        "$out/test_call_in_game_$v" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+done
 # where the payload looks for a game: 0x400000 up to 13.60, another place at every start on 14.x (14.23, Blood & Truth 12-26).
 # OLD = the main.c that run had
 git show 8eb5c88:ps4/payload/main.c > "$out/main_8eb5c88.c"
@@ -229,6 +250,10 @@ cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -Icore -o "$ou
 # a Unity game that crashed right after its first VR frame with its scale raised keeps its own next time
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Icore -o "$out/test_unity_learn" \
     tests/ps4/test_unity_learn.c && "$out/test_unity_learn" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# what TGOVR knows of at the address a game's libc refuses to free (Shadow Legend VR 748), and the frames after every VR
+# start before PS VR2 is up (No Heroes Allowed! VR 772: closed 9.4 s into its second start with nothing logged)
+cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Icore -o "$out/test_heap_where" \
+    tests/ps4/test_heap_where.c && "$out/test_heap_where" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # which of Unity's VR functions a game's scripts have used, read from outside (DickWilde 2 490)
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Icore -o "$out/test_unity_calls" \
     tests/ps4/test_unity_calls.c && "$out/test_unity_calls" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
@@ -462,8 +487,9 @@ done
   awk '/^static void vr_settings_kept\(/,/^}/' ps4/payload/main.c; awk '/^static void vr_settings_tick\(pid_t pid\) \{/,/^}/' ps4/payload/main.c
   awk '/^static uint32_t perf_everywhere\(/,/^}/' ps4/payload/main.c; awk '/^static void perf_tick\(pid_t pid\) \{/,/^}/' ps4/payload/main.c; } > "$out/menu_payload.inc"
 mkdir -p "$out/menu_dir"
+for n in 1 2 3; do cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -DLAYERS=$n -c -o "$out/strips_x$n.o" ps4/gpu/strips.c || fail=1; done
 cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -I"$out" -Icore -o "$out/test_menu" tests/ps4/test_menu.c \
-    ps4/gpu/compose.c && "$out/test_menu" "$out/menu_dir" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+    ps4/gpu/compose.c "$out"/strips_x{1,2,3}.o && "$out/test_menu" "$out/menu_dir" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # Headset rumble, triggers, strength and the watchdog for PS4 games (feel.c with the real sense.c; the game's vibration
 # calls cut out of move.c and aim.c, the headset's motor out of astro_head.c) on a simulated console
 { awk '/ the motor \*\/$/{on=1} / the test \(headbuzz/{on=0} on' $a/astro_head.c
@@ -507,9 +533,72 @@ cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -Icore -o
 # geometry always; picture quality with GVR_COMPOSE_REFS=<3840x2160 ppm>[:...] (research/06 5a)
 cc -std=gnu11 -O2 -Wall -Wno-unused-function -I$a -Icore -o "$out/test_compose" tests/ps4/test_compose.c -lm &&
     "$out/test_compose" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# its Lanczos-3 in strips (gpu/strips.c) against compose.c's own; where LLVM is there, also the code the PS4's GPU gets, its
+# assembly turned back into C (ps4/tools/gcn_run.py), over whole eye pictures, and what a pass of each shader costs
+for n in 1 2 3; do cc -std=gnu11 -O2 -w -DLAYERS=$n -c -o "$out/strips_h$n.o" ps4/gpu/strips.c || fail=1; done
+gcn=
+if [ -x "${LLVM:-/opt/homebrew/opt/llvm/bin}/llc" ]; then
+    on_gpu() { # on_gpu <source> <entry> <name> [flags]: "$out/gcn_<name>.o"
+        GCN_ASM="$out/gcn_$3.s" GCN_DEFINES="${4:-}" GCN_ENTRY=$2 python3 ps4/tools/gcn_cc.py "$1" "$out/gcn_$3.h" "k_$3" &&
+            python3 ps4/tools/gcn_run.py "$out/gcn_$3.s" "$out/gcn_$3.c" "gcn_$3" &&
+            cc -O1 -ffp-contract=off -w -c -o "$out/gcn_$3.o" "$out/gcn_$3.c"; }
+    rm -f "$out"/gcn_{strips_1,strips_2,strips_3,compose}.o
+    for n in 1 2 3; do on_gpu ps4/gpu/strips.c strips_main strips_$n -DLAYERS=$n & done
+    on_gpu ps4/gpu/compose.c compose_main compose &
+    wait
+    if [ -f "$out/gcn_strips_1.o" ] && [ -f "$out/gcn_strips_2.o" ] && [ -f "$out/gcn_strips_3.o" ] && [ -f "$out/gcn_compose.o" ]; then
+        gcn="-DGVR_GCN $out/gcn_strips_1.o $out/gcn_strips_2.o $out/gcn_strips_3.o $out/gcn_compose.o"
+        # what the agent has in it is this code
+        for n in 1 2 3; do sed -n '/^static/,$p' "$out/gcn_strips_$n.h"; done >"$out/strips_now.txt"
+        sed -n '/^static/,/^};/p' ps4/agent/strips_gcn.h | cmp -s - "$out/strips_now.txt" ||
+            { echo "strips_gcn.h isn't built from gpu/strips.c: make -C ps4/agent"; fail=1; }
+    else fail=1; fi
+fi
+cc -std=gnu11 -O2 -Wall -Wno-unused-function -I$a -Icore -o "$out/test_strips" tests/ps4/test_strips.c "$out"/strips_h{1,2,3}.o $gcn -lm || fail=1
+for part in sizes layers cost; do ("$out/test_strips" $part >"$out/strips_$part.txt" || echo FAIL >>"$out/strips_$part.txt") & done; wait
+grep -hE 'FAIL|^cost|test_strips' "$out"/strips_{sizes,layers,cost}.txt; ! grep -q FAIL "$out"/strips_{sizes,layers,cost}.txt || fail=1
+# DRIVECLUB's self-driven races for checks on the console: the scripts, on a stand-in for the game
+python3 tests/ps4/test_dc_race.py "$out/dc_race" || fail=1
+# the console's clocks for a PS4 game (core/clocks.h, payload/clocks.c) on a made-up driver
+cc -std=gnu11 -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -Icore -Ips4/payload -o "$out/test_clocks" \
+    tests/ps4/test_clocks.c && "$out/test_clocks" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# DRIVECLUB started once more as on a PS4 Pro (payload/promode.c), on a made-up list of titles in a real SQLite file
+mkdir -p "$out/promode"; cc -O1 -w $(sed -n '/^SQLITE_FLAGS/,/[^\]$/p' ps4/payload/Makefile | tr -d '\\' | tr ' ' '\n' | grep '^-DSQLITE') -c -o "$out/sqlite3.o" ps4/payload/sqlite/sqlite3.c &&
+  cc -std=gnu11 -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -Ips4/payload -o "$out/test_promode" \
+    tests/ps4/test_promode.c "$out/sqlite3.o" || fail=1
+for way in "" deaf stuck closed; do "$out/test_promode" "$out/promode" $way | tail -4; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; done
 # TGOVR's list of waits going on (waitprof.c) with real threads
 cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -Icore -o "$out/test_waitprof" \
     tests/ps4/test_waitprof.c $a/waitprof.c && "$out/test_waitprof" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# DRIVECLUB 1.28's module: the payload's part, its jumps into the game's own bytes, the trampolines keeping every register,
+# the cameras (x86_64, under Rosetta). DC128_EBOOT=<a plain eboot of 1.28>: on the real program.
+perl -ne 'next if /^\s*\.hidden/; s/(?<![_A-Za-z0-9.])(dc_[a-z_]+_(?:tramp|hook)|g_dc)/_$1/g; print' $a/dc128_tramp.s > "$out/dc128_tramp_macho.s"
+cc -arch x86_64 -std=gnu11 -O1 -g -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fsanitize=undefined -I$a -Icore \
+    -o "$out/test_dc128" tests/ps4/test_dc128.c tests/ps4/test_dc128_fake.s "$out/dc128_tramp_macho.s" -lm &&
+    "$out/test_dc128" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# and its frames: cut at the HUD, run on a stand-in for the GPU, the other eye against the traced one. Small with the
+# sanitizers, then one race as large as the game's
+cc -std=gnu11 -O2 -g -w -c -o "$out/dc128_shaders.o" ps4/gpu/dc128.c
+for size in "-DDC_W=640u -DDC_H=360u -fsanitize=address,undefined -fno-sanitize=alignment" ""; do
+    cc -std=gnu11 -O2 -g -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $size -I$a -Icore -o "$out/test_dc128_frames" \
+        tests/ps4/test_dc128_frames.c "$out/dc128_shaders.o" -lm
+    if [ -n "$size" ]; then "$out/test_dc128_frames"; else DC128_ONE=1 "$out/test_dc128_frames"; fi | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+    # and as on a PS4 Pro: its display's tiling, no packed depth, 2560x1440
+    if [ -n "$size" ]; then DC128_PRO=1 "$out/test_dc128_frames"; else DC128_PRO=1 DC128_ONE=1 "$out/test_dc128_frames"; fi | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+done
+# and frames recorded on the console (tools/re/dc128_frame.py), where they are kept: they are the game's, not in the repo
+dc_frames=()
+for f in refs/driveclub-frames/*.dcf; do [ -f "$f" ] && dc_frames+=("$f"); done
+if [ ${#dc_frames[@]} -gt 0 ]; then "$out/test_dc128_frames" "${dc_frames[@]}" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; fi
+# and a racing wheel's forces: the game's own, from the tyres, and over USB where the console refuses them; once with a
+# stand-in for the game's logiWheel.prx, once with the game's own where it is kept
+awk '/^static void wheel_wait\(/,/^}/' ps4/payload/driveclub.c > "$out/wheel_wait.inc"
+cc -arch x86_64 -std=gnu11 -O1 -g -w -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Itests/ps4/usbfs -I"$out" -I$a -Icore \
+    -o "$out/test_dc128_wheel" tests/ps4/test_dc128_wheel.c -lm
+"$out/test_dc128_wheel" | tail -4; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+if [ -f refs/driveclub-frames/logiWheel.elf ]; then
+    DC128_LOGI=refs/driveclub-frames/logiWheel.elf "$out/test_dc128_wheel" | tail -4; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+fi
 # TGOVR's copy of each game's eboot.bin for its reports (ps4/payload/eboot_keep.c)
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DFREE_AFTER=0 -Ips4/payload \
     -o "$out/test_eboot_keep" tests/ps4/test_eboot_keep.c ps4/payload/eboot_keep.c ps4/payload/fself.c &&

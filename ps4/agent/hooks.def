@@ -343,3 +343,13 @@ sceKernelAllocateMainDirectMemory
 sceKernelMemoryPoolExpand
 sceKernelMemoryPoolReserve
 sceKernelAvailableDirectMemorySize
+# dc128.c: a flat game's frames, tied to the camera each was drawn from
+sceGnmSubmitAndFlipCommandBuffers
+sceGnmSubmitCommandBuffers
+# dc128_wheel.c: a racing wheel's forces: DRIVECLUB's logiWheel.prx, and the wheel's packets
+logiWheelCreateEffect=OO6XBeuXhsg
+logiWheelUpdateEffect=mPcvqcI2O50
+logiWheelReadState=pkk2E4Izy-Q
+scePadOpenExt
+scePadGetExtControllerInformation
+scePadOutputReport

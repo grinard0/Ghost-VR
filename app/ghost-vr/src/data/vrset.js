@@ -13,7 +13,7 @@ import {DATA_DIR, note} from './state.js';
 /** Where TGOVR keeps each PS4 game's settings. */
 export const TITLES = '/data/tgovr/titles';
 
-const PS4 = 1, PC = 2, BOTH = 3;
+const PS4 = 1, PC = 2, BOTH = 3, DRIVE = 4;
 const row = (key, sides, lo, hi, def, choices, label) => ({key, sides, lo, hi, def, label, choices: choices.split('|').map(choice => {
   const at = choice.indexOf(':');
   return [Number(choice.slice(0, at)), choice.slice(at + 1)];
@@ -33,6 +33,8 @@ export const VRSET = [
   row('warmth', BOTH, -100, 100, 0, '0:normal|25:warm|50:warmer|-50:cooler|-25:cool', 'Warmth'),
   row('darklift', BOTH, 0, 100, 0, '0:off|33:light|66:medium|100:strong', 'Lift dark areas'),
   row('black', BOTH, 0, 5, 0, '0:off|1:1%|2:2%|3:3%', 'Black level'),
+  row('hdr', PS4, 0, 2, 0, '0:off|1:light|2:strong', 'HDR look'),
+  row('screen', PS4, 0.5, 2, 1, '1:normal|1.3:bigger|1.7:biggest|0.8:smaller', 'Flat screen'),
   row('highlights', PC, 0, 1, 0, '0:as they are|1:soft', 'Highlights'),
   row('dither', PC, 0, 1, 0, '0:off|1:on', 'Dither'),
   row('tenbit', PC, 0, 1, 0, '0:8-bit|1:10-bit', 'Colour depth'),
@@ -71,6 +73,7 @@ export const VRSET = [
   row('lens', BOTH, 0, 1, 0, '0:as they are|1:off', 'Lens effects'),
   row('cleanup', BOTH, 0, 10, 0, '0:as they are|2:every 2 minutes|5:every 5 minutes|10:every 10 minutes', 'Clean-up pauses'),
   row('rate', PS4, 0, 120, 0, '0:as they are|90:90 a second|120:120 a second', 'Game frames'),
+  row('clocks', PS4, 0, 1, 1, '1:higher|0:as it is', 'Console speed'),
   row('later', PS4, 0, 1, 0, '0:off|1:on', 'Less delay'),
   row('frames', PC, 0, 4, 0, '0:off|1:auto|2:2x|3:3x|4:4x', 'Frame generation'),
   row('double', PS4, 0, 1, 0, '0:off|1:2x', 'Frame generation'),
@@ -86,13 +89,36 @@ export const VRSET = [
   row('compare', BOTH, 0, 1, 0, '0:off|1:right half', 'Compare'),
   row('menu', BOTH, 0, 1, 1, '1:on|0:off', 'Headset menu'),
   row('firstperson', PC, 0, 1, 1, '1:on|0:off, third person', 'First person'),
+  row('horizon', DRIVE, 0, 2, 0, '0:off|1:in the cockpit|2:in every view', 'Lock to horizon'),
+  row('shake', DRIVE, 0, 1, 0, '0:off|0.3:30%|0.6:60%|1:as in the game', 'Camera shake'),
+  row('steady', DRIVE, 0, 2, 0, '0:off|1:light|2:strong', 'Steady head'),
+  row('seatahead', DRIVE, -60, 60, 0, '0:as it is|5:+5 cm|10:+10 cm|15:+15 cm|20:+20 cm|30:+30 cm|-20:-20 cm|-15:-15 cm|-10:-10 cm|-5:-5 cm', 'Seat forward'),
+  row('seatside', DRIVE, -40, 40, 0, '0:as it is|3:3 cm right|6:6 cm right|10:10 cm right|-10:10 cm left|-6:6 cm left|-3:3 cm left', 'Seat sideways'),
+  row('hud', DRIVE, 0, 2, 0, '0:floating|1:in the picture|2:off', 'HUD'),
+  row('hudfar', DRIVE, 0.5, 10, 1.4, '1.4:1.4 m|2:2 m|3:3 m|5:5 m|0.8:0.8 m|1.1:1.1 m', 'HUD distance'),
+  row('hudsize', DRIVE, 0.3, 2.5, 1, '1:normal|1.2:bigger|1.45:biggest|0.65:smallest|0.8:smaller', 'HUD size'),
+  row('eyeway', DRIVE, 0, 2, 0, '0:from this frame|1:both from the middle|2:from the last frame', 'Second eye'),
+  row('cartriggers', DRIVE, 0, 1, 1, '1:on|0.5:light|0:off', 'Car in triggers'),
+  row('sensewheel', DRIVE, 0, 1, 0, '0:left stick|1:like a wheel', 'Sense steering'),
+  row('wheelturn', DRIVE, 30, 450, 90, '90:90°|120:120°|150:150°|45:45°|60:60°', 'Full lock at'),
+  row('wheelforce', DRIVE, 0, 2, 0, '0:the game\'s own|1:improved|2:off', 'Wheel forces'),
+  row('wheelpower', DRIVE, 0, 2, 1, '1:normal|1.3:stronger|1.6:strongest|0.4:lightest|0.7:lighter', 'Wheel strength'),
+  row('wheelway', DRIVE, 0, 1, 0, '0:automatic|1:over USB', 'Force route'),
+  row('noreset', DRIVE, 0, 1, 0, '0:as in the game|1:off', 'Reset timer'),
+  row('exposure', DRIVE, -3, 9, 0, '0:for the headset|-0.7:darker|0.7:brighter|9:as in the game', 'Exposure'),
+  row('glow', DRIVE, 0, 1, 1, '1:as in the game|0.5:half|0:off', 'Glow of lights'),
+  row('surfaces', DRIVE, 0, 16, 8, '8:8x|16:16x|0:as in the game|4:4x', 'Road sharpness'),
+  row('faraway', DRIVE, 0, 4, 1, '1:as on a TV|1.5:+50%|2:twice|0:sooner gone', 'Things far off'),
+  row('driverate', DRIVE, 30, 60, 60, '60:60 a second|30:30 a second', 'Frame rate'),
+  row('keeprate', DRIVE, 0, 1, 1, '1:automatic|0:off', 'Keep the speed'),
+  row('promode', DRIVE, 0, 2, 0, '0:PS4|1:PS4 Pro|2:Pro, 1440p', 'Console'),
 ];
 export const vrRow = key => VRSET.find(r => r.key === key);
 
 /** The picture settings' two columns: [heading, its settings]. */
 export const VR_GROUPS = [
-  [['Detail', ['sharpen', 'smooth', 'upscale', 'area', 'areasize']], ['Output', ['dither', 'tenbit']]],
-  [['Colour', ['brightness', 'contrast', 'gamma', 'saturation', 'warmth', 'darklift', 'black', 'highlights']]],
+  [['Detail', ['sharpen', 'smooth', 'upscale', 'area', 'areasize']], ['Output', ['dither', 'tenbit', 'screen']]],
+  [['Colour', ['brightness', 'contrast', 'gamma', 'saturation', 'warmth', 'darklift', 'black', 'hdr', 'highlights']]],
 ];
 /** The upscaler a game's own DLSS, FSR or XeSS option runs on (upscaling.js, pc/upscale). */
 export const UPSCALE_GROUPS = [
@@ -103,7 +129,7 @@ export const UPSCALE_GROUPS = [
  * PS4 games), one eye at a time (UEVR and REFramework games, data/eyes.js) and quad views. */
 export const FRAME_GROUPS = [
   [['Frames', ['rate', 'frames', 'double', 'eyes', 'turbo']]],
-  [['Timing', ['madeway', 'later']], ['Quad views', ['quads', 'quaddetail']]],
+  [['Timing', ['madeway', 'later', 'clocks']], ['Quad views', ['quads', 'quaddetail']]],
 ];
 /** What the game's own engine draws (Unreal and Unity, data/graphics.js). */
 export const GRAPHICS_GROUPS = [
@@ -119,6 +145,17 @@ export const FEEL_GROUPS = [
 export const COMFORT_GROUPS = [
   [['Turning', ['turn', 'turnstep', 'turnspeed', 'turnback']]],
   [['View', ['blinders', 'neck', 'height', 'seated', 'wearcentre', 'firstperson']]],
+];
+/** DRIVECLUB's own: the seat, the view, the HUD and the controls (ps4/agent/dc128.c), and what the game draws. */
+export const DRIVE_GROUPS = [
+  [['Seat', ['seatahead', 'seatside']], ['View', ['horizon', 'shake', 'steady', 'eyeway']]],
+  [['HUD', ['hud', 'hudfar', 'hudsize']], ['Controllers', ['cartriggers', 'sensewheel', 'wheelturn']]],
+  [['Racing wheel', ['wheelforce', 'wheelpower', 'wheelway']], ['Game', ['noreset']]],
+];
+// (promode isn't offered: on the console no frame came out of the game as on a PS4 Pro, 12-28. vr.ini still takes it.)
+export const TRACK_GROUPS = [
+  [['Light', ['exposure', 'glow']], ['Detail', ['surfaces', 'faraway']]],
+  [['Speed', ['driverate', 'keeprate']]],
 ];
 /** The hands and the sticks; what each button does is the map beside them (data/buttons.js). */
 export const BUTTON_GROUPS = [
@@ -148,7 +185,9 @@ export function vrPresetStep(values, by = 1, list = VR_PRESETS) {
 
 export const vrKeys = groups => groups.flat().flatMap(([, keys]) => keys);
 
-export const ps4Place = (id, root = '') => ({side: PS4, dir: `${root}${TITLES}/${id}`});
+/** The PS4 DRIVECLUB's versions, which TGOVR has a module for (ps4/payload/driveclub.c k_modules). */
+export const DRIVE_IDS = ['CUSA00003', 'CUSA00093', 'CUSA00064', 'CUSA00066', 'CUSA00879'];
+export const ps4Place = (id, root = '') => ({side: DRIVE_IDS.includes(id) ? PS4 | DRIVE : PS4, dir: `${root}${TITLES}/${id}`});
 
 /** Where an installed game's settings are: {side, dir}, or null for a game neither TGOVR nor PS5XR shows. */
 export function vrPlace(game, info, root = '') {
@@ -185,7 +224,7 @@ export function vrValues(place, console_ = ON_CONSOLE) {
   if (!place) return vrDefaults();
   if (!console_) return {...vrDefaults(), ...preview.get(place.dir)};
   const text = read(`${place.dir}/vr.ini`);
-  if (text !== null || place.side !== PS4) return parseVr(text, place.side);
+  if (text !== null || !(place.side & PS4)) return parseVr(text, place.side);
   const values = vrDefaults();
   for (const [key, file] of [['sharpen', 'sharpen.txt'], ['smooth', 'fxaa.txt']]) {
     const v = parseFloat(read(`${place.dir}/${file}`) || '0');
@@ -207,7 +246,7 @@ export function setVrValues(place, values, console_ = ON_CONSOLE) {
   } else {
     drop(path);
   }
-  if (place.side === PS4) for (const old of ['sharpen.txt', 'fxaa.txt']) drop(`${place.dir}/${old}`);
+  if (place.side & PS4) for (const old of ['sharpen.txt', 'fxaa.txt']) drop(`${place.dir}/${old}`);
   drop(`${place.dir}/vr-trial.txt`);
   note(`vr settings: ${place.dir} ${text.trim().replace(/\n/g, ', ') || 'defaults'}`);
   return vrValues(place, console_);
@@ -233,7 +272,9 @@ export const vrWords = (key, value) => vrRow(key).choices.find(([v]) => v === va
 export const vrCount = (values, groups = VR_GROUPS) => vrKeys(groups).filter(key => values[key] !== vrRow(key).def).length;
 /** A panel's settings back at their defaults, the other panel's as they are. */
 export const vrReset = (values, groups) => ({...values, ...Object.fromEntries(['compare', ...vrKeys(groups)].map(key => [key, vrRow(key).def]))});
-export const vrHas = (key, side) => Boolean(vrRow(key).sides & side);
+/** core/vrset.h vrset_has: DRIVECLUB, a flat game, has nothing for these two to work on. */
+const NOT_DRIVE = ['rate', 'later'];
+export const vrHas = (key, side) => Boolean(vrRow(key).sides & side) && !(side & DRIVE && NOT_DRIVE.includes(key));
 
 /** Whether a game's settings were left off after a crash (vr-trial.txt says `b`). */
 export function vrLeftOff(place, console_ = ON_CONSOLE) {

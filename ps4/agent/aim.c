@@ -11,6 +11,7 @@
 #include "vr2.h"
 #include "hooks_decl.h"
 #include "sense_pad.h"
+#include "dc128.h"
 
 #define PAD_PORT_SPECIAL 2
 #define PAD_CLASS_STANDARD 0
@@ -20,6 +21,11 @@
 static volatile u32 g_aim_open;
 static s32 g_aim_user;
 static u32 g_aim_count;
+
+/* DRIVECLUB (dc128.c) looks for a racing wheel on the special port and nothing else: that port is the console's own, so a
+ * wheel is there from the first look, whole, and the Sense pair stays the gamepad. */
+static volatile s32 g_wheel_port = -1;
+int wheel_handle(s32 h) { return h >= 0 && (h == g_wheel_port || dc_wheel_handle(h)); }
 
 int aim_handle(s32 h) { return h == AIM_HANDLE && g_aim_open; }
 
@@ -72,7 +78,7 @@ static int real_on(void) {
  * connected, class Standard, so the game plays with the pad in hand (a DualSense, 11-01: Farpoint
  * sat on the Aim's calibration otherwise). It connects as the Gun once a Sense controller is on. */
 s32 h_scePadOpen(s32 user, s32 type, s32 index, const void *param) {
-  if (type == PAD_PORT_SPECIAL && index == 0 && (!g_aim_open || user == g_aim_user)) {
+  if (type == PAD_PORT_SPECIAL && !tgovr_hdr.module && index == 0 && (!g_aim_open || user == g_aim_user)) {
     if (g_aim_open)
       return (s32)0x80920004;
     sense_poll();
@@ -89,6 +95,8 @@ s32 h_scePadOpen(s32 user, s32 type, s32 index, const void *param) {
     return AIM_HANDLE;
   }
   s32 h = CALL_ORIG(s32(*)(s32, s32, s32, const void *), scePadOpen, user, type, index, param);
+  if (type == PAD_PORT_SPECIAL && h >= 0)
+    g_wheel_port = h;
   static u32 n;
   LOG_FIRST(n, 8, "pad: Open(user 0x%x, type %d, index %d) -> 0x%x", user, type, index, h);
   return h;
@@ -102,6 +110,9 @@ s32 h_scePadClose(s32 h) {
     g_real = g_real_class = -1;
     return 0;
   }
+  if (h >= 0 && h == g_wheel_port)
+    g_wheel_port = -1;
+  dc_wheel_closed(h);
   return CALL_ORIG(s32(*)(s32), scePadClose, h);
 }
 
@@ -194,6 +205,10 @@ void sense_into_pad(u8 *d) {
   sense_read(0, 0, &l);
   sense_read(1, 0, &r);
   int lo = l.connected != 0, ro = r.connected != 0;
+  /* A console run with nobody in the headset: "Put on your VR headset" is on the TV and has the DualSense, if one is on.
+   * The run's own presses are the game's all the same, as from a controller at rest. */
+  if ((lo || ro) && standin_on() && (*(u32 *)d & 0x80000000u))
+    *(u32 *)d = 0, d[0x4c] = 0;
   if ((!lo && !ro) || (*(u32 *)d & 0x80000000u)) {
     spad_rest(&chord);
     return;

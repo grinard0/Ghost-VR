@@ -15,6 +15,8 @@ and marked as working from the console.
   The Playroom VR, Marvel's Iron Man VR and Dreams. Head tracking, Sense controllers in place of Move
   and Aim (Dreams included, with its own camera tracking), and hand tracking for games that follow the
   DualShock 4's light bar.
+- **DRIVECLUB:** the full PS4 game in VR, not DRIVECLUB VR, from your own copy with update 1.28. You sit in the car, with a
+  DualSense, the Sense controllers held like a wheel, or a racing wheel. [How it works](https://theghostonline1.github.io/Ghost-VR/driveclub.html)
 - **PC VR games:** Half-Life: Alyx, Beat Saber, Pistol Whip, The Lab, Google Earth VR and many more
   from Steam, a folder or a link. Each game gets its own Home tile with its cover and background.
 - **Flat PC games in VR:** UEVR games like Stray, and Resident Evil 7 and Resident Evil 2 through
@@ -195,6 +197,10 @@ contributors (GPL-3.0): its connection and session code runs on the PS5, Ghost V
 headset app with the patches in `remote/patches/wivrn/`, and Stream from PC is that same headset app
 built for the PS5 with the patches in `remote/patches/wivrn-client/`. Its video decoder follows
 [EVO Player](https://github.com/sainsaji/EVO-PLAYER-PS5) by sainsaji (GPL-3.0).
+
+DRIVECLUB's VR follows the VR mode of [DriveClub Recomp](https://github.com/OverkillLabs3/driveclub-recomp) by OverkillLabs3 and its
+contributors (GPL-2.0-or-later). A wheel's forces over USB come from [VIVR](https://github.com/thenayr/vivr) by thenayr (GPL-3.0),
+and the higher clocks of PS4 games from [NeoEnabler](https://github.com/gasb07/NeoEnabler) by gasb07 (GPL-3.0).
 
 Eye tracking inside PS4 games, the smoothing that follows your eyes and the way Unreal's PS VR games get to 90 and 120
 follow [SummerLessonVR2](https://github.com/mtp-24/SummerLessonVR2) by mtp (GPL-3.0). Sharpening and upscaling are AMD's FidelityFX

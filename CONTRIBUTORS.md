@@ -21,6 +21,9 @@ Open code inside the features every game has:
 - **FXAA 3.11 by Timothy Lottes, NVIDIA** (BSD 3-clause): smoothing edges, in every game
 - **Inter by Rasmus Andersson** (SIL Open Font License 1.1): the letters of the menu in the headset
 - **ps5-hwinfo by drakmor and ps5upload by phantomptr** (GPL-3.0): how the console's sensors are read, in the performance view
+- **DriveClub Recomp by OverkillLabs3 and its contributors** (GPL-2.0-or-later): DRIVECLUB's VR follows its VR mode: the cameras, the seat, the horizon lock and the forces from the tyres
+- **NeoEnabler by gasb07, with TheaCriminal** (GPL-3.0): the console's higher clocks, in every PS4 game
+- **VIVR by thenayr** (GPL-3.0-or-later): a racing wheel's forces over USB, in DRIVECLUB
 
 ## Firmware
 

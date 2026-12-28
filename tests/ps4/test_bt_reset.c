@@ -75,6 +75,7 @@ u32 vr2_made_delay(void) { return 0; }
 void graphics_tick(int status) { (void)status; }
 int buttons_crouched(void) { return 0; }
 int vr2_tracking_live(void) { return 1; }
+void dc128_pad(u8 *d) { (void)d; } /* dc128.c: DRIVECLUB's alone */
 #include "vr.c"
 #include "standin.c" /* the stand-in headset, off as on every player's console */
 #include "comfort.c"

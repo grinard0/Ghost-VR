@@ -74,6 +74,15 @@ static int kernel_proc_copyin(pid_t pid, const void *buf, uint64_t a, size_t n) 
 }
 
 /* main.c's, before it includes astrobot.c */
+static char g_notice[512];
+static void notify(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(g_notice, sizeof g_notice, fmt, ap);
+  va_end(ap);
+}
+/* the game's scene files: a stand-in folder with two of them, one in a subfolder (section 5) */
+#define SPX_GAME OUT_DIR "/game_spx"
 struct a_filter_cfg {
   float sharp, fxaa;
   uint32_t aniso, fxaa_q;
@@ -222,6 +231,88 @@ int main(int argc, char **argv) {
   astro_settings(1, "CUSA12431", lo);
   astro_patch(1);
   EXPECT("another title id: no module", !g_astro_mirror && !memcmp(g_game, g_stock, g_game_len));
+
+#ifndef OLD_MODULE
+  /* 5. 758 (1.4.12, extras on): the scene copies were made before the attach, which took 2 s ("scenes: ...
+   * opened from the mods overlay (2s)" 1.8 s after the game's pid), and the game ran past its entry point
+   * ("entry: not reached in 5000 ms (the game had started; 11365 system calls traced)"): none of the entry
+   * point changes went in (eyes 1440x1536, half rate) and the game was told PS VR's field of view. Now only
+   * the folder is made before the attach; the copies wait for the entry point. */
+  mkdir(SPX_GAME, 0777), mkdir(SPX_GAME "/sub", 0777);
+  {
+    FILE *f = fopen(SPX_GAME "/default_hmd.spx", "w");
+    fputs("<Scene><Distance0>15</Distance0><Distance1>20</Distance1><Distance2>25</Distance2></Scene>\n", f);
+    fclose(f);
+    f = fopen(SPX_GAME "/sub/level.spx", "w");
+    fputs("<Scene><Distance0>10</Distance0></Scene>\n", f);
+    fclose(f);
+  }
+  /* an earlier run's copy that has to go */
+  mkdir(OUT_DIR "/mods", 0777), mkdir(OUT_DIR "/mods/" ASTRO_TID, 0777), mkdir(OUT_DIR "/mods/" ASTRO_TID "/data", 0777);
+  mkdir(OUT_DIR "/mods/" ASTRO_TID "/data/multi_platformer", 0777), mkdir(SPX_OUT, 0777);
+  { FILE *f = fopen(SPX_OUT "/stale.spx", "w"); fputs("old", f); fclose(f); }
+  clear_settings();
+  put("extras.txt", "on\n");
+  fresh();
+  struct stat st;
+  astro_before_mount(ASTRO_TID); /* main.c: between the game's pid and the attach */
+  EXPECT("758 before the attach: the overlay's folder is there to mount",
+         stat(OUT_DIR "/mods/" ASTRO_TID "/data/multi_platformer", &st) == 0 && S_ISDIR(st.st_mode));
+  EXPECT("758 before the attach: no scene copied (2 s there let the game run past its entry point), the old copy gone",
+         stat(SPX_OUT "/default_hmd.spx", &st) != 0 && stat(SPX_OUT "/stale.spx", &st) != 0);
+  astro_settings(1, ASTRO_TID, lo);
+  astro_patch(1); /* main.c: the game stopped at its entry point */
+  size_t n = 0;
+  uint8_t *copy = slurp(SPX_OUT "/default_hmd.spx", &n), *sub = slurp(SPX_OUT "/sub/level.spx", &n);
+  EXPECT("758 at the entry point: the scenes copied, the first three distances twice the game's",
+         copy && strstr((char *)copy, "<Distance0>30.000<") && strstr((char *)copy, "<Distance2>50.000<") && sub &&
+         strstr((char *)sub, "<Distance0>20.000<") && strstr(g_log, "the game waiting at its entry point"));
+  free(copy), free(sub);
+  EXPECT("758 at the entry point: the water decals and particles in, the game told PS VR2's field of view",
+         g_astro_mirror && g_astro_mirror->view == 1 && strstr(g_log, "told PS VR2's"));
+
+  /* 6. the agent in through the traps (the entry point missed): no copies, PS VR's view, and the log and the
+   * headset say why */
+  clear_settings();
+  put("extras.txt", "on\n");
+  fresh();
+  g_notice[0] = 0;
+  astro_before_mount(ASTRO_TID);
+  astro_settings(1, ASTRO_TID, lo);
+  astro_entry_missed();
+  EXPECT("entry missed: the log says the extras' entry point changes are out this start",
+         strstr(g_log, "ran past its entry point") && strstr(g_notice, "start it again"));
+  EXPECT("entry missed: no scene copied, PS VR's field of view, no byte of the game changed",
+         stat(SPX_OUT "/default_hmd.spx", &st) != 0 && g_astro_mirror && g_astro_mirror->view == 0 &&
+         !memcmp(g_game, g_stock, g_game_len));
+  g_notice[0] = 0;
+  astro_settings(1, "CUSA12431", lo);
+  astro_entry_missed();
+  EXPECT("entry missed in another game: nothing said", !g_notice[0]);
+
+  /* 7. a copy that isn't 1.00 with the extras on (749 is 01.04): no scene copies either (they were made
+   * before the build check) */
+  clear_settings();
+  put("extras.txt", "on\n");
+  fresh();
+  g_game[0xc48320 + 3] ^= 0xff;
+  astro_before_mount(ASTRO_TID);
+  astro_settings(1, ASTRO_TID, lo);
+  astro_patch(1);
+  g_game[0xc48320 + 3] ^= 0xff;
+  EXPECT("not 1.00 with the extras on: no scene copied", !g_astro_mirror && stat(SPX_OUT "/default_hmd.spx", &st) != 0);
+#else
+  /* the module before the change (tests/ps4 OLD_MODULE): the 758 order */
+  mkdir(SPX_GAME, 0777);
+  { FILE *f = fopen(SPX_GAME "/default_hmd.spx", "w"); fputs("<Scene><Distance0>15</Distance0></Scene>\n", f); fclose(f); }
+  clear_settings();
+  put("extras.txt", "on\n");
+  fresh();
+  struct stat st;
+  astro_before_mount(ASTRO_TID);
+  EXPECT("758 before the attach: no scene copied (2 s there let the game run past its entry point), the old copy gone",
+         stat(SPX_OUT "/default_hmd.spx", &st) != 0);
+#endif
 
   printf("%s: test_astro_patch\n", fails ? "FAIL" : "ok");
   return fails != 0;
