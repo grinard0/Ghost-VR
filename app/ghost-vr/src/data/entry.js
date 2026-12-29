@@ -29,9 +29,9 @@ export const REFW_SETTINGS = ['re2_fw_config.txt VR_ForceAntiAliasing=false', 'r
 export const SETTINGS_ADDED = {refw: ['re2_fw_config.txt FirstPerson_Enabled=true']};
 
 // Quest games run at 60 and the headset shows them at its 120, reprojected, as every game here (user, 12-28). Venture told
-// them 120 once, and a game that steps its world once a refresh had more to compute than on a Quest: The Thrill of the
-// Fight 2 (616) simulated 120 steps a second, fell behind them in a match and ran at 2 fps ("Game stalled: 1.076s ...
-// ticks: 129") at 6 ms of graphics a frame. Up to 1.4.17 they got a Quest 3's 90, with the headset at 90 Hz too.
+// them 120 once, twice the frames to draw. It isn't what brought The Thrill of the Fight 2 down to 2 fps in a match (616):
+// its fight has a fixed step of 1/120 s whatever the headset's rate (COMPAT), so 60 only leaves it more of each second.
+// Up to 1.4.17 they got a Quest 3's 90, with the headset at 90 Hz too.
 // PS5XR starts with this rate and Venture tells the game PS5XR's (asked for later, the headset already runs).
 export const QUEST_RATE = 'PW_PS5XR_REFRESH=60';
 /** What Ghost VR itself put there before: replaced, where any other rate is the tile's own. */
@@ -75,6 +75,9 @@ const COMMON_ENV = ['MESA_VK_WSI_HEADLESS_SWAPCHAIN=true', DXVK_ENV];
 // (a 384 GiB guest arena below 1 TiB, the Quest session 11-08).
 export const RUNTIME = {quest: 'kit012', default: RELEASE.current || 'kit012'};
 
+/** The runtime of a method's games. */
+export const runtimeFor = method => RUNTIME[method] || RUNTIME.default;
+
 // G3, Steam online (research/13-steam-host-g3.md): Valve's own Steam client, signed in as the player, runs beside the
 // game in a second process of the game's title on the same Wine server, as Playden's Steam features = Online
 // (experimental). The title starts Ghost VR's steam.exe (engine/steam-host, Playden's host) from the profile's
@@ -108,7 +111,7 @@ export function withSteamOnline(entry, on, direct = false) {
 // Quest games run in Venture (github.com/Villagers654/Venture, GPL-3.0), patched for the console
 // (quest/: its guest arena, the jitmap shim, the APK's Java converted in the game's JVM), shared by
 // every Quest tile the way Wine is: <data>/runtime/<VENTURE>, from runtimes.json like the PC runtime.
-export const VENTURE = 'venture-0324';
+export const VENTURE = 'venture-0341';
 export const VENTURE_EXE = 'venture-runtime.exe';
 const windowsPath = path => `Z:${path.replace(/\//g, '\\')}`;
 const folderOf = path => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
@@ -169,7 +172,7 @@ export function makeEntry(game, found, runtimes = '/data/ghostvr/runtime') {
     exe: quest ? VENTURE_EXE : data.exe || found.exe,
     launcher: data.launcher || '',
     method: found.method,
-    runtime: data.runtime || RUNTIME[found.method] || RUNTIME.default,
+    runtime: data.runtime || runtimeFor(found.method),
     overrides,
     // the player's own (custom_args: a picked shortcut or .bat, or the game page's Launch arguments) after Ghost VR's
     args: quest ? questArgs(found) : [data.args || found.args || '', found.custom_args].filter(Boolean).join(' '),

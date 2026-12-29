@@ -19,7 +19,7 @@ git -C "$tree" apply "$repo/pc/vrtitle/patches/0001-prospero-win-vr-title.patch"
 [[ ! -f $tree/native/pw_helper_child.c ]] || git -C "$tree" apply "$repo/pc/vrtitle/patches/0011-steam-net.patch"
 # threads that take turns for a game that froze with every core busy (Fallout 4 VR 688): its profile part
 git -C "$tree" apply --include=native/wine64_main.c "$repo/pc/vrtitle/patches/0019-take-turns.patch"
-git -C "$tree" apply "$repo/pc/vrtitle/patches/0023-fast-clock.patch"
+git -C "$tree" apply "$repo/pc/vrtitle/patches/0024-fast-clock.patch"
 
 # The block, from its opening #ifdef (the one before "One shell eboot serves every game's Home tile")
 # to the #endif before the helper exchange.
@@ -267,7 +267,7 @@ kit012=$root/runtime/kit012
 mkdir -p "$kit012/pcvr/prefix/drive_c/windows" "$kit012/pcvr/prefix-update"
 echo reg > "$kit012/pcvr/prefix/system.reg"
 echo ini > "$kit012/pcvr/ps5xr.ini"
-ven=$root/runtime/venture-0324
+ven=$root/runtime/venture-0341
 quest="$root/quest/Open Brush"
 mkdir -p "$ven" "$quest" "$root/games/FAKE79008"
 printf 'exe' > "$ven/venture-runtime.exe"
@@ -303,13 +303,22 @@ INI
 "$work/harness" FAKE79008 "$work/none" > "$work/quest.log"
 qp=$p/profiles/fake79008.profile
 expect 'quest: set up'                 grep -q 'setup done' "$work/quest.log"
-expect 'quest: Venture is the program' "grep -qF 'venture-0324\\venture-runtime.exe' $qp"
+expect 'quest: Venture is the program' "grep -qF 'venture-0341\\venture-runtime.exe' $qp"
 expect 'quest: game folder quoted'     "grep -qF 'arguments = --runtime-worker --game \"Z:' $qp && grep -qF 'Open Brush\"' $qp"
 expect 'quest: prospero-win takes it'  "$work/check $qp"
 # the page's Hand angle and Hand turn (data/handangle.js) reach PS5XR in a Quest game as in a PC one (w28, w29)
 expect 'quest: hand angle and turn in its env' "grep -qx 'env = PW_PS5XR_HAND_YAW=8' $qp && grep -qx 'env = PW_PS5XR_AIM_PITCH=28' $qp"
 expect 'quest: no emulator in Venture' test ! -e "$ven/steam_api64.dll"
 expect 'quest: Venture folder as is'   "test \$(ls -A $ven | wc -l) -eq 1"
+# Picture size on a Quest game (data/picture.js QUEST_KEY): the line the app writes must pass prospero-win's parser.
+# 740 741 had VENTURE_RESOLUTION=2584x2760 (125 %): "profile refused ... status=unsupported", and the shell showed
+# prospero-win's library instead of the game. ghostvr_jitmap.dll makes the PW_ name Venture's own (tests/quest).
+qkey=$(sed -n "s/^const QUEST_KEY = '\([A-Z0-9_]*=\)';.*/\1/p" "$repo/app/ghost-vr/src/data/picture.js")
+awk -v line="${qkey}2584x2760" '{print} /^\[env\]$/ {print line}' "$root/games/FAKE79008/entry.ini" > "$work/sized.ini"
+mv "$work/sized.ini" "$root/games/FAKE79008/entry.ini"
+"$work/harness" FAKE79008 "$work/none" > "$work/quest-sized.log"
+expect 'quest: Picture size line in its env'   "test -n '$qkey' && grep -qx 'env = ${qkey}2584x2760' $qp"
+expect 'quest: prospero-win takes it with Picture size set (740 741)' "$work/check $qp"
 
 # OpenVR, a Steam DLL under the game, more env than prospero-win took before, launch options.
 hla="$root/pcvr/Half-Life Alyx (v1.5)"

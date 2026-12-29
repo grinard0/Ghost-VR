@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 
 #include "xr_internal.h"
@@ -59,9 +60,111 @@ static void *sense_thread(void *arg)
     return NULL;
 }
 
+/* -- where a frame's time goes (xr_cost.h) ------------------------------------------------------------------------- */
+unsigned cost_first_s = 20, cost_every_s = 60;
+static struct {
+    fc_state c;
+    pthread_mutex_t mu;
+    bool on, said;
+    uint64_t cpu_from;
+} C = {.mu = PTHREAD_MUTEX_INITIALIZER};
+
+static uint64_t my_cpu_us(void) /* this thread's time on a processor; 0: the system doesn't say */
+{
+    struct timespec t;
+    return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u : 0;
+}
+
+static uint64_t all_cpu_us(void) /* every thread's of the game and Ghost VR */
+{
+    struct rusage u;
+    if (getrusage(RUSAGE_SELF, &u) != 0)
+        return 0;
+    return ((uint64_t)u.ru_utime.tv_sec + (uint64_t)u.ru_stime.tv_sec) * 1000000u + (uint64_t)u.ru_utime.tv_usec +
+           (uint64_t)u.ru_stime.tv_usec;
+}
+
+static void cost_start(void)
+{
+    pthread_mutex_lock(&C.mu);
+    fc_frame *at = C.c.at ? C.c.at : malloc(FC_FRAMES * sizeof *at);
+    memset(&C.c, 0, sizeof C.c);
+    C.c.at = at;
+    fc_clear(&C.c, psvr2_now_us());
+    C.on = at != NULL, C.said = false;
+    C.cpu_from = all_cpu_us();
+    pthread_mutex_unlock(&C.mu);
+}
+
+static void cost_stop(void)
+{
+    pthread_mutex_lock(&C.mu);
+    C.on = false;
+    free(C.c.at);
+    C.c.at = NULL;
+    pthread_mutex_unlock(&C.mu);
+}
+
+/* under C.mu */
+static void cost_say(uint64_t now)
+{
+    const double s = (double)(now - C.c.from) / 1e6;
+    const uint64_t cpu = all_cpu_us();
+    char text[640], stops[64] = "", cores[40] = "";
+    float m[FP_N];
+    if (cpu > C.cpu_from && C.cpu_from)
+        snprintf(cores, sizeof cores, ", %.1f cores at work", (double)(cpu - C.cpu_from) / 1e6 / s);
+    if (C.c.stops)
+        snprintf(stops, sizeof stops, ", stops of 0.25 s and more: %u (longest %.1f s)", C.c.stops, (double)C.c.longest_stop / 1e6);
+    if (C.c.n >= 20) {
+        const bool two = C.c.two > C.c.n / 2;
+        const float slow = fc_slow(&C.c);
+        fc_means(&C.c, 0.0f, m);
+        fc_say(m, two, text, sizeof text);
+        XRLOG("frame cost: %.0f s at %.1f a second%s%s; each %s", s, C.c.n / s, cores, stops, text);
+        const uint32_t n = fc_means(&C.c, slow, m);
+        fc_say(m, two, text, sizeof text);
+        XRLOG("frame cost: the slowest %u (%.1f ms and more), each %s", n, (double)slow / 1000.0, text);
+    } else {
+        XRLOG("frame cost: %.0f s with %u whole frames%s%s", s, C.c.n, cores, stops);
+    }
+    fc_clear(&C.c, now);
+    C.cpu_from = cpu;
+    C.said = true;
+}
+
+void cost_at(int point)
+{
+    if (!C.on)
+        return;
+    const uint64_t now = psvr2_now_us(), cpu = my_cpu_us(), who = (uint64_t)(uintptr_t)pthread_self();
+    pthread_mutex_lock(&C.mu);
+    if (C.on) {
+        fc_point(&C.c, point, now, cpu, who);
+        if (point == FC_END_OUT && now - C.c.from >= (uint64_t)(C.said ? cost_every_s : cost_first_s) * 1000000u)
+            cost_say(now);
+    }
+    pthread_mutex_unlock(&C.mu);
+}
+
+void cost_add(int what, uint64_t us)
+{
+    pthread_mutex_lock(&C.mu);
+    fc_add(&C.c, what, us);
+    pthread_mutex_unlock(&C.mu);
+}
+
+void cost_behind(float ms)
+{
+    pthread_mutex_lock(&C.mu);
+    C.c.behind = ms > 0.0f ? ms * 1000.0f : 0.0f;
+    pthread_mutex_unlock(&C.mu);
+}
+
 void perf_start(void)
 {
     perf_stop();
+    cost_start();
     prf_start(&P.m);
     P.level = P.everywhere = 0;
     P.looked_us = P.said_us = 0;
@@ -74,6 +177,7 @@ void perf_start(void)
 
 void perf_stop(void)
 {
+    cost_stop();
     if (P.running) {
         P.quit = 1;
         pthread_join(P.th, NULL);

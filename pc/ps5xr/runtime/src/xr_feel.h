@@ -9,6 +9,7 @@
 void feel_start(void);                                  /* a session's output starts */
 void feel_stop(void);                                   /* it ends: the motor and the triggers let go */
 void feel_hand(int side, float amplitude, float seconds); /* the game's rumble in a hand: on to the controller */
+void feel_lost(const char *action, const char *why);    /* the game's rumble that has no hand to go to: for the log */
 void feel_own_triggers(void);                           /* the game sets trigger effects itself: the triggers are its */
 void feel_controllers(const psvr2_controller c[2]);     /* both hands as read */
 void feel_pad(ps5xr_pad *p, uint64_t now_us);           /* the host's DualSense, each time it was read */

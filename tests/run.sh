@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/ghostvr-tests
 mkdir -p "$out"
 . tests/compiler.sh
+# For tests that keep a game's time: started from a launchd job of ProcessType Background (tools/gvrauto) the Mac stretches
+# every short sleep, 4 ms to 170 (12-28), and they fail or crawl. taskpolicy -a gives them an app's timers.
+timed() { if [ "$(uname)" = Darwin ] && taskpolicy -a true 2>/dev/null; then taskpolicy -a "$@"; else "$@"; fi; }
 fail=0
 for t in tests/test_*.c; do
     bin=$out/$(basename "$t" .c)
@@ -306,6 +309,12 @@ cc -std=gnu11 -O1 -g -w -fsanitize=address -DPS5XR_HOSTED=1 -DSTANDIN_FILE="\"$o
     -Ipc/ps5xr/third_party/openxr/include -include math.h -o "$out/test_psvr2_standin" tests/pc/test_psvr2_standin.c \
     $rt/psvr2.c $rt/xr_log.c core/*.c 2>&1 | grep -v 'ld: warning' || true
 "$out/test_psvr2_standin" 2>/dev/null | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# ... and its head and hands on their way from place to place (pc/ps5xr/runtime/src/xr_glide.h)
+cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I$rt -o "$out/test_glide" tests/pc/test_glide.c -lm 2>&1 | grep -v 'ld: warning' || true
+"$out/test_glide" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# the room games are told of, from the outline the player drew (pc/ps5xr/runtime/src/xr_room.h; The Thrill of the Fight)
+cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I$rt -o "$out/test_room" tests/pc/test_room.c -lm 2>&1 | grep -v 'ld: warning' || true
+"$out/test_room" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # PS5XR's hand tracking binding against every libSceVrHand build in GVR_FW_DUMPS (real bytes mapped as the
 # loader would, tests/pc/hand_sim.c): a table matches, the exports are the build's own, the model import is
 # taken over only when it points into VrTracker2, the work memory covers what Initialize checks (80 MB on 9.x)
@@ -469,6 +478,12 @@ cc -O2 -w -Icore -o "$out/test_filter_gpu" tests/ps4/test_filter_gpu.c ps4/gpu/f
     (cd "$out" && ./test_filter_gpu | tail -1); [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -Icore -o "$out/test_filter_frame" \
     tests/ps4/test_filter_frame.c -lm && "$out/test_filter_frame" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# Whether a game draws over an eye picture that is still being read (reuse.c, gpu/spots.c; Blood & Truth 747): how early the
+# next frame comes, and which rows of the view changed meanwhile
+{ awk '/^u64 tsharp_base\(/,/^static float clampf/' $a/vr2.c; awk '/^void vr_eye_window\(/,/^}/' $a/vr2.c
+  awk '/^static void make_tsharp_fmt\(/,/^}/' $a/compose.c; grep '^void compose_rgba_tsharp(' $a/compose.c; } > "$out/eye_reuse_src.inc"
+cc -arch x86_64 -std=gnu11 -O1 -g -w -fsanitize=address,undefined -I$a -I"$out" -Icore -o "$out/test_eye_reuse" \
+    tests/ps4/test_eye_reuse.c -lm && "$out/test_eye_reuse" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # Made pictures for PS4 games: made.c's command buffers on a simulated GPU queue that runs ps4/gpu/made.c, against
 # pictures whose answer is known; and a game and a headset round the frames' way out (made_out.h, made_plan.h)
 cc -std=gnu11 -O2 -D_FORTIFY_SOURCE=0 -Wall -Werror -Wno-unused-function -I$a -Icore -o "$out/test_made_ps4" tests/ps4/test_made.c -lm -lpthread && {
@@ -655,6 +670,14 @@ cc -std=gnu11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-func
 awk '/^\+\+\+ b\/native\/pw_message_box.h/{p=1;next} /^diff /{p=0} p&&/^\+/{print substr($0,2)}' pc/vrtitle/patches/0013-message-boxes.patch > "$out/pw_message_box.h"
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I"$out" -o "$out/test_message_box" tests/pc/test_message_box.c &&
     "$out/test_message_box" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# Meta's platform turning a Quest store game down, from Venture's own lines (pc/vrtitle 0025, The Thrill of the Fight 2)
+awk '/^\+\+\+ b\/native\/pw_meta_account.h/{p=1;next} /^diff /{p=0} p&&/^\+/{print substr($0,2)}' pc/vrtitle/patches/0025-meta-account.patch > "$out/pw_meta_account.h"
+# and the shell's reader of Venture's log (fd 2), the pinned source's own function with the patch's lines in it
+git -C pc/prospero-win show "$(python3 -c 'import json; print(json.load(open("pc/upstream.json"))["prospero_win"]["revision"])'):native/wine64_main.c" |
+    sed -n '/^typedef struct PwFdForward/,/^}/p' > "$out/forward_fd.inc"
+{ echo '--- forward_fd.inc'; echo '+++ forward_fd.inc'; awk '/^@@/{p=/forward_fd/; sub(/-[0-9]+/, "-1"); sub(/\+[0-9]+/, "+1")} /^diff /{p=0} p' pc/vrtitle/patches/0025-meta-account.patch; } | patch -s "$out/forward_fd.inc" || fail=1
+cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I"$out" -o "$out/test_meta_account" tests/pc/test_meta_account.c &&
+    "$out/test_meta_account" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # The game's other windows, from Wine's +dialog trace (pc/vrtitle 0021, Silent Hill 3 VR 721's Browse for Folder), with
 # what they say and whose they are (+edit, +resource: RoboCop: Rogue City 727's "Dialog")
 awk '/^\+\+\+ b\/native\/pw_game_dialog.h/{p=1;next} /^diff /{p=0} p&&/^\+/{print substr($0,2)}' pc/vrtitle/patches/0021-other-dialogs.patch > "$out/pw_game_dialog.h"
@@ -718,8 +741,14 @@ GVR_REG_TOOL="$out/test_reg_ensure" bash tests/winedmo/run.sh "$out" | tail -1; 
 bash tests/pc/wineyield/run.sh "" "$out/wineyield" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # Wine's video decoders without a Direct3D manager (pc/wine-kit/patch_d3d_manager.py, G-Rebels 686): the kits' own, under Wine
 bash tests/pc/winedecoder/run.sh "" "$out/winedecoder" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# OpenGL ES 3.2 from the kits' Mesa (engine/gv_gles32.h, Silent Hill 3 Quest VR 738): its version table, patched by gv-tool, under Wine
+bash tests/pc/winegles/run.sh "$out/winegles" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # the lock of Wine's direct memory in every kit's ntdll.prx, on a simulated console scheduler (Fallout 4 VR 688)
 bash tests/pc/dmemlock/run.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# Wine's own stacks stay out of a program's search through its memory (pc/wine-kit/patches/1908, Beyond: Two Souls 770)
+bash tests/pc/winescan/run.sh "$out" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# 32-bit games: prefixes a processor ignores, through the kit's translator and ours (Alien: Isolation 760)
+bash tests/pc/x86prefix/run.sh >"$out/x86prefix.txt" 2>&1 && echo "32-bit prefixes: $(grep "^ours" "$out/x86prefix.txt")" || { grep -E "FAIL|no prospero" "$out/x86prefix.txt" | head; fail=1; }
 # TGOVR's check of Hmd2's buffers before the gen1 rewrite (gen1.c buffer_valid): Blood & Truth 479's zero header
 awk '/^static int buffer_valid\(/,/^}/' ps4/agent/gen1.c > "$out/convert_valid.inc"
 awk '/^static void gen1_dump\(/,/^}/' ps4/agent/gen1.c > "$out/gen1_dump.inc"
@@ -808,6 +837,24 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_reattach" 2>"$out/test_reattach.log" || { tail -5 "$out/test_reattach.log"; fail=1; }
+    # a game that asks for its next frames while it still draws one (Unreal 5.5: Into the Radius 2 765), with psvr2.c itself
+    # and an Hmd2 that takes each frame once: every picture reaches the headset, from its own head pose
+    rm -f "$out/test_frame_order"
+    cc -std=gnu11 -O1 -g -w -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore -I"$out" \
+        -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -include math.h -o "$out/test_frame_order" \
+        tests/pc/test_frame_order.c $rt/psvr2.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
+        grep -v 'ld: warning' || true
+    ASAN_OPTIONS=detect_leaks=0 timed "$out/test_frame_order" 2>"$out/test_frame_order.log" || { tail -5 "$out/test_frame_order.log"; fail=1; }
+    # where a frame's time goes, in the log (xr_cost.h, test_frame_cost.c): games whose frame rate dips (763, 764)
+    rm -f "$out/test_frame_cost"
+    cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
+        -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Itests/pc -Icore \
+        -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_frame_cost" \
+        tests/pc/test_frame_cost.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_input.c \
+        $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
+        grep -v 'ld: warning' || true
+    PW_PS5XR_OUTPUT_SCALE=0.5 ASAN_OPTIONS=detect_leaks=0 timed "$out/test_frame_cost" 2>"$out/test_frame_cost.log" || { tail -5 "$out/test_frame_cost.log"; fail=1; }
     # a Sense controller's grip and aim poses as a Touch controller has them (test_hand_pose.c; Boxing Underdog 680)
     rm -f "$out/test_hand_pose"
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
@@ -844,6 +891,15 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
     ASAN_OPTIONS=detect_leaks=0 "$out/test_view_width" 2>"$out/test_view_width.log" || { tail -5 "$out/test_view_width.log"; fail=1; }
+    # the room a game is told of, asked as games ask (test_room_xr.c; The Thrill of the Fight)
+    rm -f "$out/test_room_xr"
+    cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Werror \
+        -fsanitize=address,undefined -DPS5XR_HOSTED=1 -DXR_ROOM_WAIT_US=300000u -I$rt -Itests/pc -Icore \
+        -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_room_xr" \
+        tests/pc/test_room_xr.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
+        $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
+        grep -v 'ld: warning' || true
+    ASAN_OPTIONS=detect_leaks=0 "$out/test_room_xr" 2>"$out/test_room_xr.log" || { tail -5 "$out/test_room_xr.log"; fail=1; }
     # the render size when the console's direct memory runs out (test_mem_learn.c: below 2000x2040, counted at once)
     rm -f "$out/test_mem_learn"
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror \
@@ -861,7 +917,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
         tests/pc/test_dmem_holders.c tests/pc/psvr2_null.c $rt/xr_instance.c $rt/xr_session.c $rt/xr_gpustart.c $rt/xr_clock.c $rt/xr_prof.c $rt/xr_input.c \
         $rt/xr_vulkan.c $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c $rt/xr_frames.c $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 |
         grep -v 'ld: warning' || true
-    ASAN_OPTIONS=detect_leaks=0 "$out/test_dmem_holders" || fail=1
+    ASAN_OPTIONS=detect_leaks=0 timed "$out/test_dmem_holders" || fail=1
     # the same haptics inside PS5XR: a game, its controllers and the host's pad played by the test (xr_feel.c)
     cc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Werror -fsanitize=address,undefined -DPS5XR_HOSTED=1 -I$rt -Icore \
         -Ipc/ps5xr/third_party/openxr/include -I"$vk/include" -o "$out/test_feel" tests/pc/test_feel.c $rt/xr_feel.c &&
@@ -876,7 +932,7 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
         $rt/xr_exports.c $rt/xr_set.c $rt/xr_menu.c $rt/xr_feel.c $rt/xr_comfort.c $rt/xr_buttons.c $rt/xr_perf.c \
         $rt/xr_made.c $rt/xr_log.c $rt/xr_tv.c core/*.c -L"$vk/lib" -lvulkan -Wl,-rpath,"$vk/lib" 2>&1 | grep -v 'ld: warning' || true
     mkdir -p "$out/made120" "$out/made90" "$out/turbo90" "$out/held120" "$out/eyes120" "$out/eyes90"
-    made() { PW_PS5XR_OUTPUT_SCALE=0.5 "$out/test_made" "$@" >"$out/test_made.txt" 2>"$out/test_made.log" &&
+    made() { PW_PS5XR_OUTPUT_SCALE=0.5 timed "$out/test_made" "$@" >"$out/test_made.txt" 2>"$out/test_made.log" &&
         tail -1 "$out/test_made.txt" || { grep FAIL "$out/test_made.txt"; tail -5 "$out/test_made.log"; fail=1; }; }
     made scenes 1000 1024
     made scenes 1000 1024 tenbit
@@ -886,6 +942,11 @@ if [ -f "$vk/lib/libvulkan.dylib" ] || [ -f "$vk/lib/libvulkan.so" ]; then
     made live "$out/eyes90" 90 turns
     made live "$out/held120" 120 heldup # a loading screen holds the headset's thread up once: every refresh is still answered after it
     made live "$out/turbo90" 90 turbo # xrEndFrame doesn't wait for the GPU: a game that took turns with it gets its full rate
+    # A game slower than its buffers have refreshes for, on a headset whose times move away as Hmd2's do (739, "fg doesnt
+    # sems to do much": 0.0 made a second): every refresh gets a picture and every frame its made ones, with 5 buffers and 7
+    mkdir -p "$out/slow5" "$out/slow7"
+    made slow "$out/slow5" 5
+    made slow "$out/slow7" 7
     # Frame generation asked for with no room for its buffers (707, "fg 2x doing nothing"): the log says which memory, the
     # performance view "off: memory", the game plays on
     rm -rf "$out/madeshort" && mkdir -p "$out/madeshort" && made short "$out/madeshort" -
@@ -995,9 +1056,16 @@ fi
 # code where Venture can't link it (Robo Recall: Unplugged 696), the StatFs and stall lines, with a real JVM when the
 # Venture package's JDK is on the Mac
 bash tests/quest/run.sh "$out/quest" || fail=1
+# a Quest game's restart of its own process keeps its intent (quest/android/ColdRestart.java): Virtua Cop 2 VR's panel
+# starting its VR activity with the VR categories (773), through the built Venture package's framework jars
+bash tests/quest/restart/run.sh "$out/quest-restart" || fail=1
+# a Quest game with several DEX files through the package's converter, in one JVM as on the PS5 and Venture's own way
+bash tests/quest/convert/run.sh "$out/quest-convert" || fail=1
 # The upscaler for DLSS, FSR and XeSS games (pc/upscale) under Wine on the Mac's GPU, with a game, stand-in AI back ends, and
 # the real FSR 3.1 and OptiScaler if their packages are here (tests/win/run.sh)
 bash tests/win/run.sh "$out/upscale" || fail=1
+# Serious Engine's AMD GPU Services under the Mac's Wine: the games' own AGS 5.0 fails without AMD's driver, the kit's built-in answers
+bash tests/win/ags/run.sh "$out/ags" | tail -3; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # The 32-bit wineopenxr.dll's OpenXR conversion (pc/wineopenxr/gen_xr32.py) under Wine's WoW64, against a mock PS5XR
 # reading the x86-64 structures (pc/wineopenxr/test/xr32_test.c)
 if [ -x "$oc_wine/bin/wine" ] && command -v i686-w64-mingw32-gcc >/dev/null; then
@@ -1013,6 +1081,9 @@ if [ -x "$oc_wine/bin/wine" ] && [ -f "${GVR_DXVK:-$HOME/.local/opt/dxvk-macOS-1
 else
     echo "gl: skipped (no Wine at $oc_wine or no DXVK)"
 fi
+# What the game itself has of the gamepad, in REFramework's log (pc/refw/ps5vr_settings.lua, 742), its Lua API played
+if command -v lua >/dev/null; then lua tests/refw/test_ps5vr_settings.lua pc/refw/ps5vr_settings.lua || fail=1
+else echo "ps5vr_settings: skipped (no lua)"; fi
 # What our REFramework script sets in an RE Engine game, and what it must leave to the player (tests/refw/settings_test.lua)
 if command -v lua >/dev/null; then
     lua tests/refw/settings_test.lua >"$out/refw-settings.txt" 2>&1 && tail -1 "$out/refw-settings.txt" ||
@@ -1067,6 +1138,14 @@ if [ -x "$oc_wine/bin/wine" ] && command -v x86_64-w64-mingw32-gcc >/dev/null; t
 else
     echo "fault: skipped (no Wine at $oc_wine or no mingw)"
 fi
+# What holds the game process's own memory when the console's runs low (pc/wineopenxr/pe/memnote.h, HL:A 744)
+if [ -x "$oc_wine/bin/wine" ] && command -v x86_64-w64-mingw32-gcc >/dev/null && command -v i686-w64-mingw32-gcc >/dev/null; then
+    MEMNOTE_TEST_OUT="$out/memnote" pc/wineopenxr/test/run_memnote.sh >"$out/memnote.txt" 2>&1 &&
+        [ "$(grep -c '^memnote (.*-bit): [0-9]* checks, 0 failed' "$out/memnote.txt")" = 2 ] && grep '^memnote' "$out/memnote.txt" ||
+        { grep -E '^FAIL|error|^memnote' "$out/memnote.txt" | head -20; fail=1; }
+else
+    echo "memnote: skipped (no Wine at $oc_wine or no mingw)"
+fi
 # uevr_loader under Wine (tests/uevr_loader): the backend still loads after the window, and the watch names the module
 # that owns the game window's procedure, the modules loaded after UEVR and UEVR's log going quiet (Returnal 374).
 if [ -x "$oc_wine/bin/wine" ] && command -v x86_64-w64-mingw32-gcc >/dev/null; then
@@ -1104,6 +1183,7 @@ node --no-warnings tests/app/test_entry.mjs || fail=1
 node --no-warnings tests/app/test_steamonline.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_reports.mjs || fail=1
 node --no-warnings tests/app/test_report_runs.mjs || fail=1 # runs.txt: the runs before the one sent (720)
+node --no-warnings tests/app/test_mod_logs.mjs || fail=1 # a VR mod's own logs and settings, a KEX game's, the sizes a run drew at (Turok 2 761)
 node --no-warnings tests/app/test_report_search.mjs || fail=1 # a PS4 report with no run found: search.txt (DOOM 3 VR w30)
 node --no-warnings tests/app/test_net.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_confirm.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
@@ -1159,6 +1239,9 @@ node --no-warnings tests/app/test_catalogviews.mjs | grep -E '^ℹ (pass|fail)' 
 node --no-warnings tests/app/test_typing.mjs | grep -E '^ℹ (pass|fail)' | xargs; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 node --no-warnings tests/app/test_pages.mjs | grep -E '^ℹ (pass|fail)' | xargs; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 tests/app/test_tool_copy.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+# a 7z the app refuses for memory, unpacked in gv-tool as it is read (engine/gv_unpack7z.c; OptiScaler for the upscaler, 769)
+tests/app/test_tool_unpack7z.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
+node --no-warnings tests/app/test_unpack_fallback.mjs | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # a PC game added and started on 14.23, where the app, gv-tool and the game are users who can't override one another
 # (tests/fw1423/owners.c): fails as the console did 12-24 before the fix; needs a built kit, else skipped (2)
 tests/fw1423/run.sh | tail -1; case "${PIPESTATUS[0]}" in 0|2) ;; *) fail=1 ;; esac

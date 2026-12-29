@@ -86,6 +86,14 @@ typedef struct {
   int shift;                   /* the record layout the open used (avc_shift_for) */
 } avc_t;
 
+#ifdef GV_AVCAP_KERNEL_FW
+/* gv-capture.elf is a payload: the payload SDK reads the firmware from the kernel, as gv-tool's does, and finds a
+ * library's function by its NID. */
+extern uint32_t kernel_get_fw_version(void);
+extern int kernel_dynlib_handle(int pid, const char *basename, uint32_t *handle);
+extern intptr_t kernel_dynlib_resolve(int pid, uint32_t handle, const char *nid);
+#endif
+
 /* ---- library binding -------------------------------------------------------- */
 
 static struct {
@@ -163,9 +171,16 @@ static int avc_load(avc_log_fn log) {
   g_avc.RaChangeState = avc_sym(ra, "sceResourceArbitratorChangeState");
   g_avc.ReadTsc = avc_sym(kern, "sceKernelReadTsc");
   g_avc.TscFrequency = avc_sym(kern, "sceKernelGetTscFrequency");
-  /* NID-only in the library: a title has no kernel resolver, so HEVC needs these by name */
-  g_avc.ReserveMemory = dlsym(av, "sceAvcap2ReserveMemory");
-  g_avc.FreeMemory = dlsym(av, "sceAvcap2FreeMemory");
+  /* The library exports these two by NID alone, so dlsym finds neither (GitHub issue 3: "open failed at encoder
+   * memory"). gv-capture.elf is a payload, whose SDK looks a NID up; a title can't, and stays with H.264. */
+#ifdef GV_AVCAP_KERNEL_FW
+  uint32_t handle = 0;
+  if (!kernel_dynlib_handle(-1, "libSceAvcap2.sprx", &handle)) {
+    g_avc.ReserveMemory = (int (*)(const void *, void *, void *))kernel_dynlib_resolve(-1, handle, "yN0w4tWivqs");
+    g_avc.FreeMemory = (int (*)(void *, void *))kernel_dynlib_resolve(-1, handle, "96UQhNnBlxc");
+  }
+  AVC_LOG("avcap: encoder memory calls %s", g_avc.ReserveMemory && g_avc.FreeMemory ? "found" : "missing: no HEVC");
+#endif
   if (!g_avc.Initialize || !g_avc.Terminate || !g_avc.OpenVideo || !g_avc.Start || !g_avc.Stop ||
       !g_avc.Close || !g_avc.ReadVideo || !g_avc.GetVideoOutMode || !g_avc.GetParams ||
       !g_avc.RaSetCallback || !g_avc.RaIsExecutable || !g_avc.RaChangeState)
@@ -251,10 +266,6 @@ static uint32_t avc_system_version(void) {
   avc_put64(v, 0, sizeof v);
   return sceKernelGetSystemSwVersion(v) == 0 ? avc_get32(v, 0x24) : 0;
 }
-#ifdef GV_AVCAP_KERNEL_FW
-/* gv-capture.elf is a payload: the payload SDK reads the firmware from the kernel, as gv-tool's does. */
-extern uint32_t kernel_get_fw_version(void);
-#endif
 static int avc_fw_from_kernel; /* 1: avc_fw_version() is the kernel's */
 static uint32_t avc_fw_version(void) {
 #ifdef GV_AVCAP_KERNEL_FW

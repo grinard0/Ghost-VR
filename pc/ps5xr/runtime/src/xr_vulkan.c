@@ -2371,7 +2371,8 @@ static void pic_record(ps5xr_session *s, VkCommandBuffer cb, ps5xr_swapchain *co
         ps5xr_swapchain *sc = src[e];
         VkImage img = sc->images[sc->last_released];
         VkBufferImageCopy regions[PIC_GRID * PIC_GRID];
-        const int32_t w = si->imageRect.extent.width, h = abs(si->imageRect.extent.height);
+        /* an upside-down image has a negative height, counted up from its offset: read inside it, top row first */
+        const int32_t w = si->imageRect.extent.width, h = si->imageRect.extent.height;
         for (int y = 0; y < PIC_GRID; y++)
             for (int x = 0; x < PIC_GRID; x++) {
                 VkBufferImageCopy *r = &regions[y * PIC_GRID + x];
@@ -2440,7 +2441,7 @@ static void pic_report(ps5xr_session *s, int buf, ps5xr_swapchain *const src[2],
 
 /* The GPU is done with a composed picture: waits for it, and reads what it took. */
 static uint64_t g_composed; /* pictures composed since the start, for the log */
-static VkResult compose_done(ps5xr_session *s, int buf, uint32_t slot, bool timed, uint32_t njobs)
+static VkResult compose_done(ps5xr_session *s, int buf, uint32_t slot, bool timed, uint32_t njobs, uint64_t sent)
 {
     const uint64_t t0 = psvr2_now_us();
     const VkResult r = s->vk.WaitForFences(s->vk_device, 1, &s->fence[buf], VK_TRUE, 500000000ull);
@@ -2448,8 +2449,13 @@ static VkResult compose_done(ps5xr_session *s, int buf, uint32_t slot, bool time
     static uint64_t worst;
     if (waited > worst)
         worst = waited;
+    cost_add(FC_GPU, waited);
     if (r == VK_SUCCESS && timed)
         timing_read(s, slot);
+    /* sent: when the picture was handed over, if that was just now. What it took longer than its own work, the GPU was
+     * still at the game's: a game whose GPU isn't done by then is held up by it, one near 0 by its threads. */
+    if (r == VK_SUCCESS && timed && sent)
+        cost_behind((float)(t0 + waited - sent) / 1000.0f - s->perf.comp_gpu_ms);
     if (++g_composed % 900 == 1)
         XRLOG("compositor: frame %lu, GPU wait %.2f ms (worst %.2f), %u layer passes; GPU app %.2f ms, ours %.2f ms",
               (unsigned long)g_composed, waited / 1000.0, worst / 1000.0, njobs, (double)s->perf.app_gpu_ms,
@@ -2457,6 +2463,62 @@ static VkResult compose_done(ps5xr_session *s, int buf, uint32_t slot, bool time
     if (r != VK_SUCCESS)
         XRLOG("compositor: fence -> %d", r);
     return r;
+}
+
+/* A field of view whose down is above its up is a picture drawn upside down ("the content of the view must be flipped
+ * vertically", XrFovf). The base's tangents are the frustum Hmd2 gets and its rows go out as they are, so it is turned
+ * back here: the same view with its angles in order, its image read from the bottom. */
+static const XrCompositionLayerProjection *base_upright(const XrCompositionLayerProjection *p,
+                                                        XrCompositionLayerProjection *copy, XrCompositionLayerProjectionView v[4])
+{
+    bool over = false;
+    for (uint32_t i = 0; i < p->viewCount && i < 4; i++)
+        over |= p->views[i].fov.angleUp < p->views[i].fov.angleDown;
+    if (!over || p->viewCount > 4)
+        return p;
+    memcpy(v, p->views, p->viewCount * sizeof *v);
+    for (uint32_t i = 0; i < p->viewCount; i++) {
+        if (!(v[i].fov.angleUp < v[i].fov.angleDown))
+            continue;
+        const float up = v[i].fov.angleUp;
+        v[i].fov.angleUp = v[i].fov.angleDown, v[i].fov.angleDown = up;
+        XrRect2Di *const r = &v[i].subImage.imageRect;
+        r->offset.y += r->extent.height, r->extent.height = -r->extent.height;
+    }
+    *copy = *p;
+    copy->views = v;
+    return copy;
+}
+
+/* How the game's picture is turned, beside the headset (Into the Radius 2 765 "upside down": nothing in the log said
+ * whether the game drew it so): the way its left view looks and its top points, at the time it was drawn for, its field
+ * of view and image as the game gave them. Once, and when it turns over or back. */
+static void views_turned(ps5xr_session *s, const XrFrameEndInfo *info, const XrCompositionLayerProjection *given, xpose view)
+{
+    static int was = -1;
+    static unsigned said;
+    float tan[4], q[3], look[3], top[3];
+    xpose head;
+    sess_eye_view(s, info->displayTime, 0, &head, tan);
+    const xpose rel = xp_mul(xp_inv(head), view);
+    xq_rot(rel.q, (const float[3]){0, 0, -1}, look);
+    xq_rot(rel.q, (const float[3]){0, 1, 0}, top);
+    xq_rot(head.q, (const float[3]){0, 1, 0}, q);
+    const XrFovf *const f = &given->views[0].fov;
+    const XrRect2Di *const r = &given->views[0].subImage.imageRect;
+    const bool fov_over = f->angleUp < f->angleDown, image_over = r->extent.height < 0;
+    const int now = (top[1] < 0.0f) | fov_over << 1 | image_over << 2 | (q[1] < 0.0f) << 3;
+    if (now == was || said >= 16)
+        return;
+    was = now;
+    said++;
+    const float ahead = fminf(fmaxf(-look[2], -1.0f), 1.0f);
+    XRLOG("compositor: the game's picture: drawn %.1f degrees from where the headset looks, its top %.0f degrees from the "
+          "headset's%s; field of view up %.1f down %.1f degrees%s; image %dx%d at %d,%d%s; the headset itself is %s",
+          (double)(acosf(ahead) * 57.29578f), (double)fabsf(atan2f(-top[0], top[1]) * 57.29578f), top[1] < 0.0f ? " (UPSIDE DOWN)" : "",
+          (double)(f->angleUp * 57.29578f), (double)(f->angleDown * 57.29578f), fov_over ? " (flipped)" : "", r->extent.width,
+          r->extent.height, r->offset.x, r->offset.y, image_over ? " (flipped)" : "",
+          q[1] < 0.0f ? "UPSIDE DOWN" : q[1] < 0.5f ? "on its side" : "upright");
 }
 
 XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, float tan_l[4], float tan_r[4],
@@ -2467,7 +2529,7 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
     if (!s->out_started)
         return XR_SUCCESS;
     if (s->in_flight >= 0) { /* turbo: the frame before has had this one's time to finish; never two at once */
-        const VkResult r = compose_done(s, s->in_flight, s->in_flight_slot, s->in_flight_timed, 0);
+        const VkResult r = compose_done(s, s->in_flight, s->in_flight_slot, s->in_flight_timed, 0, 0);
         s->in_flight = -1;
         if (r == VK_ERROR_DEVICE_LOST)
             return XR_ERROR_SESSION_LOST;
@@ -2475,11 +2537,14 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
     /* The first projection layer is the base: its views are the frustum Hmd2 gets, and its
      * pictures are copied as they are. A frame without one (a loading screen of quads) gets the
      * headset's own views over black. Layers before the base are under an opaque picture. */
-    const XrCompositionLayerProjection *proj = NULL;
+    const XrCompositionLayerProjection *proj = NULL, *given = NULL;
+    XrCompositionLayerProjection turned;
+    XrCompositionLayerProjectionView turned_views[4];
     uint32_t first = 0;
     for (uint32_t i = 0; i < info->layerCount && !proj; i++)
         if (info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
-            proj = (const XrCompositionLayerProjection *)info->layers[i];
+            given = (const XrCompositionLayerProjection *)info->layers[i];
+            proj = base_upright(given, &turned, turned_views);
             first = i;
         }
     float *const tan[2] = {tan_l, tan_r};
@@ -2513,6 +2578,7 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
                 return XR_ERROR_VALIDATION_FAILURE;
         }
         *view_space = proj->space;
+        views_turned(s, info, given, eye[0]);
         static bool said_under;
         if (first && !said_under) {
             said_under = true;
@@ -2625,7 +2691,8 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
         for (uint32_t i = proj ? first : 0; i < info->layerCount; i++) {
             const bool base = proj && i == first;
             uint32_t before = njobs;
-            XrResult r = base && copy_base ? XR_SUCCESS : layer_jobs(s, info, info->layers[i], base, eye, tan, jobs, &njobs);
+            const XrCompositionLayerBaseHeader *const l = base ? (const XrCompositionLayerBaseHeader *)proj : info->layers[i];
+            XrResult r = base && copy_base ? XR_SUCCESS : layer_jobs(s, info, l, base, eye, tan, jobs, &njobs);
             if (XR_FAILED(r))
                 return r;
             if (!base)
@@ -2785,7 +2852,9 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
     VkSubmitInfo sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
     sub.commandBufferCount = 1;
     sub.pCommandBuffers = &cb;
+    const uint64_t sent = psvr2_now_us();
     VkResult r = s->vk.QueueSubmit(s->queue, 1, &sub, s->fence[buf]);
+    cost_add(FC_HAND, psvr2_now_us() - sent);
     if (r != VK_SUCCESS) {
         XRLOG("compositor: submit -> %d", r);
         return r == VK_ERROR_DEVICE_LOST ? XR_ERROR_SESSION_LOST : XR_ERROR_RUNTIME_FAILURE;
@@ -2802,7 +2871,7 @@ XrResult vk_compose(ps5xr_session *s, const XrFrameEndInfo *info, int *buf_out, 
         return XR_SUCCESS;
     }
     /* The app's frame and the copy finish before Hmd2 is told about it. */
-    r = compose_done(s, buf, s->ts_slot, timed, njobs);
+    r = compose_done(s, buf, s->ts_slot, timed, njobs, sent);
     if (r != VK_SUCCESS)
         return r == VK_ERROR_DEVICE_LOST ? XR_ERROR_SESSION_LOST : XR_SUCCESS;
     if (pic_due) {

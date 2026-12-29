@@ -304,9 +304,10 @@ void psvr2_repeat_frame(uint64_t frame)
 	q3.repeats++;
 }
 
-void psvr2_haptic(int side, float amplitude, float seconds)
+int psvr2_haptic(int side, float amplitude, float seconds)
 {
 	fprintf(stderr, "quest3: haptic %s amplitude %.2f for %.3f s\n", side ? "right" : "left", amplitude, seconds);
+	return 0;
 }
 void psvr2_headset_haptic(float amplitude) { (void)amplitude; }
 void psvr2_set_trigger(int side, uint32_t m, const uint8_t data[4]) { (void)side, (void)m, (void)data; }
@@ -354,6 +355,19 @@ int psvr2_hand_joints(int side, uint64_t time_us, psvr2_hand *out) { (void)side,
 uint64_t psvr2_direct_largest_free(void)
 {
 	return UINT64_MAX;
+}
+
+/* no outline: PS5XR's games are told there is none */
+int psvr2_play_area(float *xz, int max, int *rc)
+{
+	(void)xz, (void)max;
+	*rc = 0;
+	return 0;
+}
+
+void psvr2_inject_play_area(const float *xz, int n)
+{
+	(void)xz, (void)n;
 }
 
 int psvr2_libc_heap(uint64_t *in_use, uint64_t *most, uint64_t *system)

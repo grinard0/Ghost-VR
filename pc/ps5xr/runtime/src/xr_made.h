@@ -21,7 +21,11 @@ typedef struct {
     int count;                 /* pictures to make */
     float t[MADE_MAX][2];      /* each one's time, an eye each: 0 the older, 1 the newer, more after it */
     VkBuffer out[MADE_MAX];
+    VkQueryPool ts;            /* NULL, or a time after each part of the work goes to MADE_TIMES of its queries from ts_at on */
+    uint32_t ts_at;
 } made_job;
+
+enum { MADE_SMALL, MADE_MOTION, MADE_DRAWN, MADE_TIMES }; /* the pictures made small; the motion found; the new ones drawn */
 
 bool made_ready(ps5xr_session *s); /* its pipelines and pictures, made at the first call; false = this device can't */
 void made_record(ps5xr_session *s, VkCommandBuffer cb, const made_job *j); /* the passes; the caller syncs around them */

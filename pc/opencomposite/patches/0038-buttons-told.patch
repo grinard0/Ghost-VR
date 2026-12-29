@@ -1,0 +1,245 @@
+Ghost VR: what a game that reads the controllers the old way is told, press by press, and who has the focus.
+
+Synth Riders (/gvr 737, 1.4.12; 577 and 610 before it: "hands work but no button"): the trigger reaches the legacy state
+("Trigger pulled: the hand the game gets for device 2 ... read with GetControllerState"), and the log had no line of what
+the game's own reads said of the button. 0028's 60 lines went on SteamVR's Unity plugin 1.x looking once at each of the 64
+device slots (opencomposite.log: devices 0, 3 to 59 "not valid" at 04:12:27.976-28.030), 13 s before the first pull.
+
+Now a hand's presses have their own lines, for GetControllerState (Unity's own input) and GetControllerStateWithPose (that
+plugin) apart, each with how many reads the button was down; the empty slots get one line together. Also told: which device
+the game is told is each hand (GetTrackedDeviceIndexForControllerRole), the events it takes (PollNextEvent: each kind once,
+a hand's buttons 24 times), and on a pull of the trigger whose window has the focus: Unity's own input module drops clicks
+without it (VRTK's, which this game's strings name, doesn't look).
+Test: tests/oc/run_unity_menu.sh (a 64-slot client: 0037 writes its 60 lines and none has a press).
+
+diff --git a/OpenOVR/Misc/gv_asks.h b/OpenOVR/Misc/gv_asks.h
+index dcbeb84..727507a 100644
+--- a/OpenOVR/Misc/gv_asks.h
++++ b/OpenOVR/Misc/gv_asks.h
+@@ -99,6 +99,8 @@ inline void HandIs(uint32_t device, int prop, const std::string& answer)
+ 	}
+ }
+ 
++inline void WindowInFront();
++
+ // On a pull of the trigger: where the pose the game gets for that hand (its OpenVR device pose) points from where the head
+ // looks and where it is from it. A game with OpenVR's poses gets neither of the two PS5XR logs: its hand is the grip turned
+ // 20.6 degrees down, as SteamVR has a Touch controller's (699). "through" says how the game reads its buttons: a game with
+@@ -113,6 +115,7 @@ inline void HandPulled(uint32_t device, const char* through)
+ 	const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+ 	if (pulls >= 30 || (at[device] && now - at[device] < 2000))
+ 		return;
++	WindowInFront();
+ 	vr::TrackedDevicePose_t head{}, hand{};
+ 	BackendManager::Instance().GetSinglePose(vr::TrackingUniverseStanding, 0, &head, ETrackingStateType::TrackingStateType_Now);
+ 	BackendManager::Instance().GetSinglePose(vr::TrackingUniverseStanding, device, &hand, ETrackingStateType::TrackingStateType_Now);
+@@ -141,7 +144,7 @@ inline void HandPulled(uint32_t device, const char* through)
+ 
+ // What the game reads from a hand (GetControllerState), beside the buttons: each push of its stick, and on a pull of the
+ // trigger the hand's place (HandPulled).
+-inline void HandRead(uint32_t device, const vr::VRControllerState_t& state)
++inline void HandRead(uint32_t device, const vr::VRControllerState_t& state, bool withPose)
+ {
+ 	struct Told {
+ 		std::atomic<bool> pushed{ false }, pulled{ false };
+@@ -164,7 +167,108 @@ inline void HandRead(uint32_t device, const vr::VRControllerState_t& state)
+ 		return;
+ 	}
+ 	if (!mine.pulled.exchange(true))
+-		HandPulled(device, "read with GetControllerState");
++		HandPulled(device, withPose ? "read with GetControllerStateWithPose" : "read with GetControllerState");
++}
++
++// The buttons a game is told, on every press and release of a hand's, for each of its two ways to ask: GetControllerState
++// (Unity's own input reads that) and GetControllerStateWithPose (SteamVR's Unity plugin 1.x, 64 devices a frame). They used to
++// share 60 lines with the other device slots, and that plugin's first look at those used them up before anybody pressed
++// anything: Synth Riders 737 (577's "hands work but no button" again) had no line for a press. A release says how many times the game read the button down: 0 is a press it never saw.
++inline void ButtonsRead(uint32_t device, bool hand, bool withPose, bool valid, const vr::VRControllerState_t& state)
++{
++	struct Told {
++		std::atomic<uint64_t> pressed{ 0 };
++		std::atomic<uint32_t> reads{ 0 }, since{ 0 };
++		std::atomic<int> lines{ 0 };
++	};
++	static Told told[2][2];
++	static std::atomic<uint64_t> empty{ 0 };
++	const char* how = withPose ? "GetControllerStateWithPose" : "GetControllerState";
++	if (!hand || device < 1 || device > 2) {
++		if (device >= vr::k_unMaxTrackedDeviceCount)
++			return;
++		const uint64_t bit = 1ull << device, was = empty.fetch_or(bit);
++		if (!was)
++			OOVR_LOGF("The game reads device %u with %s, which is no hand (%s); others like it aren't told", device, how, valid ? "valid" : "not valid");
++		return;
++	}
++	Told& mine = told[withPose][device - 1];
++	const uint32_t reads = ++mine.reads;
++	const uint64_t now = state.ulButtonPressed, was = mine.pressed.exchange(now);
++	if (reads != 1 && was == now)
++		return;
++	const uint32_t held = reads - mine.since.exchange(reads);
++	if (mine.lines.fetch_add(1) >= 40)
++		return;
++	OOVR_LOGF("The game reads device %u (read %u, %s): buttons 0x%llx, trigger %.2f, stick %.2f %.2f (%s; 0x%llx in the %u reads before)",
++	    device, reads, valid ? "valid" : "not valid", (unsigned long long)now, state.rAxis[1].x, state.rAxis[0].x, state.rAxis[0].y, how,
++	    (unsigned long long)was, reads == 1 ? 0 : held);
++}
++
++// Which device a game is told is the left or the right hand (GetTrackedDeviceIndexForControllerRole): the first answer and
++// each other one. A game that asked before the hands were there, and keeps "none", moves them and hears no button of theirs.
++inline void RoleAsked(int role, uint32_t device)
++{
++	static std::atomic<uint32_t> last[2] = { { ~1u }, { ~1u } };
++	static std::atomic<int> lines{ 0 };
++	if (role != vr::TrackedControllerRole_LeftHand && role != vr::TrackedControllerRole_RightHand)
++		return;
++	const bool right = role == vr::TrackedControllerRole_RightHand;
++	if (last[right].exchange(device) == device || lines.fetch_add(1) >= 16)
++		return;
++	if (device == vr::k_unTrackedDeviceIndexInvalid)
++		OOVR_LOGF("The game asks which device is the %s hand: none yet", right ? "right" : "left");
++	else
++		OOVR_LOGF("The game asks which device is the %s hand: %u", right ? "right" : "left", device);
++}
++
++// The events a game takes (PollNextEvent): the first of each kind, and of a hand's buttons the first 24. Some games act on
++// VREvent_ButtonPress alone (Google Earth VR's tour), and nothing said whether a game takes them at all.
++inline void EventTaken(const vr::VREvent_t& e)
++{
++	static std::atomic<uint32_t> kinds[24]{};
++	static std::atomic<int> presses{ 0 };
++	if (e.eventType == vr::VREvent_ButtonPress || e.eventType == vr::VREvent_ButtonUnpress) {
++		if (presses.fetch_add(1) < 24)
++			OOVR_LOGF("The game takes the event: device %u's button %u %s", e.trackedDeviceIndex, e.data.controller.button,
++			    e.eventType == vr::VREvent_ButtonPress ? "pressed" : "released");
++		return;
++	}
++	for (std::atomic<uint32_t>& slot : kinds) {
++		uint32_t was = 0;
++		if (slot.compare_exchange_strong(was, e.eventType)) {
++			OOVR_LOGF("The game takes the event %u (device %d), the first of its kind", e.eventType, (int)e.trackedDeviceIndex);
++			return;
++		}
++		if (was == e.eventType)
++			return;
++	}
++}
++
++// Whose window has the focus when a trigger is pulled: Unity's own input module drops clicks while the game's window hasn't
++// got it (StandaloneInputModule, EventSystem.isFocused; VRTK's doesn't look), and the hands move all the same. Told once,
++// and again when it changes.
++inline void WindowInFront()
++{
++#ifdef _WIN32
++	static std::atomic<int> last{ -1 };
++	static std::atomic<int> lines{ 0 };
++	const HWND front = GetForegroundWindow();
++	DWORD owner = 0;
++	if (front)
++		GetWindowThreadProcessId(front, &owner);
++	const int now = !front ? 0 : owner == GetCurrentProcessId() ? 1 : 2;
++	if (last.exchange(now) == now || lines.fetch_add(1) >= 8)
++		return;
++	char name[64] = "", title[64] = "";
++	if (front) {
++		GetClassNameA(front, name, sizeof(name));
++		if (now == 2) // asking for the game's own title sends its window a message, and that thread may be waiting for this one
++			GetWindowTextA(front, title, sizeof(title));
++	}
++	OOVR_LOGF("The window with the focus, as the trigger is pulled: %s%s%s%s%s", now == 0 ? "none" : now == 1 ? "the game's own" : "another program's",
++	    *name ? ", class " : "", name, *title ? ", titled " : "", title);
++#endif
+ }
+ 
+ // A named place on a controller the game asks for (IVRRenderModels::GetComponentState: "tip", "handgrip", "base"), with
+diff --git a/OpenOVR/Reimpl/BaseSystem.cpp b/OpenOVR/Reimpl/BaseSystem.cpp
+index 4462b30..b32b516 100644
+--- a/OpenOVR/Reimpl/BaseSystem.cpp
++++ b/OpenOVR/Reimpl/BaseSystem.cpp
+@@ -309,11 +309,9 @@ vr::TrackedDeviceIndex_t BaseSystem::GetTrackedDeviceIndexForControllerRole(vr::
+ 	}
+ 
+ 	std::shared_ptr<ITrackedDevice> dev = BackendManager::Instance().GetDevice(unDeviceIndex);
+-	if (!dev) {
+-		return -1; // This is what SteamVR does for unknown devices
+-	} else {
+-		return unDeviceIndex;
+-	}
++	const vr::TrackedDeviceIndex_t answer = dev ? unDeviceIndex : -1; // -1 is what SteamVR does for unknown devices
++	gv_asks::RoleAsked(unDeviceType, answer);
++	return answer;
+ }
+ 
+ vr::ETrackedControllerRole BaseSystem::GetControllerRoleForTrackedDeviceIndex(vr::TrackedDeviceIndex_t unDeviceIndex)
+@@ -670,6 +668,7 @@ bool BaseSystem::PollNextEventWithPose(ETrackingUniverseOrigin eOrigin, VREvent_
+ 	events.pop();
+ 
+ 	memcpy(pEvent, &e, std::min((size_t)uncbVREvent, sizeof(e)));
++	gv_asks::EventTaken(e);
+ 
+ 	if (pTrackedDevicePose) {
+ 		*pTrackedDevicePose = info.pose;
+@@ -689,30 +688,21 @@ HiddenAreaMesh_t BaseSystem::GetHiddenAreaMesh(EVREye eEye, EHiddenAreaMeshType
+ }
+ 
+ bool BaseSystem::GetControllerState(vr::TrackedDeviceIndex_t controllerDeviceIndex, vr::VRControllerState_t* controllerState, uint32_t controllerStateSize)
++{
++	return ControllerStateFor(controllerDeviceIndex, controllerState, controllerStateSize, false);
++}
++
++bool BaseSystem::ControllerStateFor(vr::TrackedDeviceIndex_t controllerDeviceIndex, vr::VRControllerState_t* controllerState,
++    uint32_t controllerStateSize, bool withPose)
+ {
+ 	const bool valid = ReadControllerState(controllerDeviceIndex, controllerState, controllerStateSize);
+ 
+-	// What the game itself was told, for its first presses: buttons that do nothing are either never asked for, or asked
+-	// for and not used (Synth Riders, /gvr 577)
+-	if (controllerDeviceIndex < k_unMaxTrackedDeviceCount) {
+-		struct Told {
+-			std::atomic<uint64_t> pressed{ 0 };
+-			std::atomic<uint32_t> reads{ 0 };
+-		};
+-		static Told told[k_unMaxTrackedDeviceCount];
+-		static std::atomic<int> lines{ 0 };
+-		Told& mine = told[controllerDeviceIndex];
+-		const uint32_t reads = ++mine.reads;
+-		const uint64_t was = mine.pressed.exchange(controllerState->ulButtonPressed);
+-		if ((reads == 1 || was != controllerState->ulButtonPressed) && lines < 60) {
+-			lines++;
+-			OOVR_LOGF("The game reads device %u (read %u, %s): buttons 0x%llx, trigger %.2f, stick %.2f %.2f", controllerDeviceIndex, reads,
+-			    valid ? "valid" : "not valid", (unsigned long long)controllerState->ulButtonPressed, controllerState->rAxis[1].x,
+-			    controllerState->rAxis[0].x, controllerState->rAxis[0].y);
+-		}
+-		if (valid)
+-			gv_asks::HandRead(controllerDeviceIndex, *controllerState);
+-	}
++	// What the game itself was told: buttons that do nothing are either never asked for, or asked for and not used
++	// (Synth Riders, /gvr 577, 737)
++	const bool hand = controllerDeviceIndex == leftHandIndex || controllerDeviceIndex == rightHandIndex;
++	gv_asks::ButtonsRead(controllerDeviceIndex, hand, withPose, valid, *controllerState);
++	if (hand && valid)
++		gv_asks::HandRead(controllerDeviceIndex, *controllerState, withPose);
+ 	return valid;
+ }
+ 
+@@ -753,7 +743,7 @@ bool BaseSystem::GetControllerStateWithPose(ETrackingUniverseOrigin eOrigin, vr:
+ 	gv_asks::Asked(gv_asks::STATE_WITH_POSE);
+ 	BackendManager::Instance().GetSinglePose(eOrigin, unControllerDeviceIndex, pTrackedDevicePose, ETrackingStateType::TrackingStateType_Now);
+ 
+-	return GetControllerState(unControllerDeviceIndex, pControllerState, unControllerStateSize);
++	return ControllerStateFor(unControllerDeviceIndex, pControllerState, unControllerStateSize, true);
+ }
+ 
+ void BaseSystem::TriggerHapticPulse(vr::TrackedDeviceIndex_t unControllerDeviceIndex, uint32_t unAxisId, unsigned short usDurationMicroSec)
+diff --git a/OpenOVR/Reimpl/BaseSystem.h b/OpenOVR/Reimpl/BaseSystem.h
+index 04ec777..de1dbc4 100644
+--- a/OpenOVR/Reimpl/BaseSystem.h
++++ b/OpenOVR/Reimpl/BaseSystem.h
+@@ -49,6 +49,7 @@ public:
+ private:
+ 	void CheckControllerEvents(vr::TrackedDeviceIndex_t hand, vr::VRControllerState_t& last);
+ 	bool ReadControllerState(vr::TrackedDeviceIndex_t hand, vr::VRControllerState_t* state, uint32_t size); // GetControllerState, for our own reads too
++	bool ControllerStateFor(vr::TrackedDeviceIndex_t device, vr::VRControllerState_t* state, uint32_t size, bool withPose); // the game's own reads, told in the log
+ 
+ public:
+ 	static const vr::TrackedDeviceIndex_t leftHandIndex = 1;

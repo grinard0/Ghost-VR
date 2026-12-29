@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 theghostonline
 // entry.ini and param.json for each VR class, against COMPAT.md's class defaults.
-import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync, mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -59,6 +59,11 @@ expect('Requiem: the size cap comes from the class too', has(re9, 'PW_PS5XR_REND
 expect('RE7 DLC prefix', has(ini7, 'dlc_prefix = re_dlc_stm_'));
 expect('REFramework games are on the newest runtime (12-28)', has(ini7, `runtime = ${newest}`));
 
+// 742 Devil May Cry 5: REFramework gives it no motion controls, so the gamepad is all it has, and it reads XInput only
+// after it found a DirectInput controller. The kits after pw020 have that device (Wine's gamepad driver).
+expect('Devil May Cry 5: the newest runtime, which has a gamepad device (742)',
+  has(entryIni(entry({k: 'steam:601150', n: 'Devil May Cry 5', i: {steam: 601150}}, 'refw', 'DevilMayCry5.exe')), `runtime = ${newest}`));
+
 const hla = entry({k: 'steam:546560', n: 'Half-Life: Alyx', i: {steam: 546560}}, 'openvr', 'game/bin/win64/hlvr.exe');
 const iniH = entryIni(hla);
 expect('OpenComposite: DXVK_NO_VR', has(iniH, 'DXVK_NO_VR=1'));
@@ -97,7 +102,7 @@ const quest = makeEntry({k: 'quest:open-brush', n: 'Open Brush', i: {steam: 1634
   {dir: '/mnt/ext1/Quest Games/Open Brush', exe: 'OpenBrush_Quest_2.32.0.apk', method: 'quest', tile: 'FAKE79005'},
   '/data/ghostvr/runtime');
 const questIni = entryIni(quest);
-expect('quest: Venture from its runtime folder', quest.dir === '/data/ghostvr/runtime/venture-0324' &&
+expect('quest: Venture from its runtime folder', quest.dir === '/data/ghostvr/runtime/venture-0341' &&
   quest.exe === 'venture-runtime.exe');
 expect('quest: worker, game folder and log', quest.args ===
   '--runtime-worker --game "Z:\\mnt\\ext1\\Quest Games\\Open Brush" --log "Z:\\mnt\\ext1\\Quest Games\\Open Brush\\venture.log"');

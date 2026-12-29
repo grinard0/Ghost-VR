@@ -143,8 +143,37 @@ const RUN_SAYS = [/\[ps5xr\] settings:/, /\[ps5xr\] (?:made pictures|turbo off)/
   /\[ps5xr\] pace: (?:locked|unlocked|each frame|\d+% of frames)/, /\[ps5xr\] session: running/,
   / (?:tile exit reason|vr shutdown why)=/, /wine: Unhandled/,
   // a fault the game's own handler caught (G-Rebels 712): what and where, and the console's view; not the code line
-  /\[wineopenxr\] fault \d+(?: \(thread |: the console)/, /\[wineopenxr\] faults: \d+ in the run/];
-const RUN_LINES = 40;
+  /\[wineopenxr\] fault \d+(?: \(thread |: the console)/, /\[wineopenxr\] faults: \d+ in the run/,
+  // the GPU stopped (Stray 759: the run before the one sent ended on the same GPU timeout, and its lines here were only
+  // its frame rates): radv's summary, not its words; with RADV_PS5_TRACE (tiles.js refreshGpuTrace) the draw that
+  // didn't finish, its programs and tables, and what isn't mapped
+  /radv\/ps5: GPU stall: (?:sync wait|AGC has not|breadcrumb|[A-Z]{2} (?:program|tables) |submission \d+ (?:words \d+-\d+ did not|stopped before|draw \d+ at word|[A-Z]{2} program))/,
+  /radv\/ps5: GPU stall: .*NOT MAPPED/,
+  // pictures Hmd2 refused as their frame was given up, and how the game's picture is turned (Into the Radius 2 765, upside down)
+  /\[ps5xr\] (?:psvr2: \d+ of the game's \d+ pictures|compositor: the game's picture:)/,
+  // where a frame's time goes, once a minute (Crisis Zone VR 764, "playable with dips": its earlier runs, with other
+  // settings, had only their frame rates here)
+  /\[(?:ps5xr|wineopenxr)\] frame cost:/];
+const RUN_LINES = 60;
+/* A game that can't hold a rate says so all the time: Turok 2 761's run before the last had "(242 lines left out)", its pace
+ * going back and forth, and only two of its frame rates were left. So these go first, down to PACE_LINES at each end. */
+const PACE_SAYS = /\[ps5xr\] pace: /, PACE_LINES = 5;
+
+/** The sizes a run drew at, each once and in order: the game's window (DXVK's swapchain), the full screen it asked for and
+ * each eye. A mod can draw the eyes as big as the window: Turok 2 761 "have to change an option to fullscreen to see it
+ * properly" had 1920x1080 an eye once that was done, and nothing said what the window was before. null without a window. */
+function pictureSizes(run) {
+  const window = [], full = [], eye = [];
+  const add = (sizes, size) => { if (size && !sizes.includes(size)) sizes.push(size); };
+  for (const line of run) {
+    add(window, / WINE info: +Buffer size: +(\d+x\d+)/.exec(line)?.[1]);
+    add(full, / WINE info: +Setting display mode: (\S+)/.exec(line)?.[1]);
+    add(eye, /\[ps5xr\] compositor: eye image (-?\d+x-?\d+) of /.exec(line)?.[1]);
+  }
+  if (!window.length) return null;
+  const said = sizes => `${sizes.slice(0, 8).join(', then ')}${sizes.length > 8 ? `, and ${sizes.length - 8} more` : ''}`;
+  return `picture sizes: the game's window ${said(window)}; ${full.length ? `full screen ${said(full)}` : 'no full screen asked for'}; ${eye.length ? `each eye ${said(eye)}` : 'no eyes drawn'}`;
+}
 
 /** The tile's earlier runs of the game it starts now, still in the session-log ring: newest first, `most` of them, each a
  * few lines (RUN_SAYS) under when it started. The report sends the newest run whole; Ace Combat 7 720 ("bad performance
@@ -169,9 +198,15 @@ function earlierRuns(tile, entryText, most = 3) {
     const head = chunkOf(run.find(line => line.startsWith('PW_REPORT/')) || '');
     const when = head ? new Date(Number(head[3]) * 1000).toISOString().replace(/\.\d+Z$/, 'Z') : 'at an unknown time';
     let said = run.filter(line => RUN_SAYS.some(re => re.test(line))).map(line => line.replace(/^REC seq=\d+ /, ''));
+    const pace = said.length > RUN_LINES ? said.filter(line => PACE_SAYS.test(line)) : [];
+    if (pace.length > 2 * PACE_LINES) {
+      const out = new Set(pace.slice(PACE_LINES, -PACE_LINES)), first = said.indexOf(pace[PACE_LINES]);
+      said = said.flatMap((line, i) => i === first ? [`(${out.size} pace lines left out)`] : out.has(line) ? [] : [line]);
+    }
     if (said.length > RUN_LINES) said = [...said.slice(0, 10), `(${said.length - RUN_LINES} lines left out)`, ...said.slice(-(RUN_LINES - 10))];
     const ended = explainRun(run.join('\n'));
-    out.push(`== run ${head ? `pid ${head[2]} ` : ''}started ${when}`, ...(said.length ? said : ['(no VR runtime lines)']),
+    const sizes = pictureSizes(run);
+    out.push(`== run ${head ? `pid ${head[2]} ` : ''}started ${when}`, ...(sizes ? [sizes] : []), ...(said.length ? said : ['(no VR runtime lines)']),
       ...(ended ? [`ended: ${ended.text}`] : []), '');
   }
   return out.length ? out.join('\n') : null;
@@ -198,6 +233,9 @@ function endOf(run) {
   if (/vr shutdown why=wine-exit loaded=0/.test(run) && !/msgbox:MSGBOX_OnInit/.test(run)) return 'early';
   return / (?:tile exit reason|vr shutdown why)=/.test(run) ? 'clean' : null;
 }
+
+/** A box's text that asks for Valve's Steam client, as pw_message_box_steam in pc/vrtitle 0013 tells it. */
+const STEAM_CLIENT_BOX = /steamclient|steam isn|steam is not running|steam (?:must|needs to) be running|steam to be running|steam is required|steam client|(?:start|launch|run) steam/i;
 
 /** What ended a PC game's run, in a line a player can read: the tile only says "CE-108255-1" (its
  * shell exits after Wine has), and the cause is the last thing Wine said (reports 100-102). A fault
@@ -248,6 +286,16 @@ export function explainRun(text, info = null) {
   // written (Resident Evil 3 648); the tile removes the cache at its next start (pc/vrtitle 0015)
   if (wine.some(line => /^err:vulkan:vkCreate\w*Pipelines Exception 0x/.test(line)))
     return {exit, text: 'The graphics driver crashed on its saved shaders. They’re made new the next time you start it'};
+  // A message box asking for Valve's Steam client while the emulator stood in for Steam (the run's "tile steam: state="
+  // line; Steam online logs "tile steam: online"): nothing in the run can answer it, and the game ended after.
+  // Hogwarts Legacy 756 "Unable to load library steamclient64.dll" (its own load by name; a Valve steam_api has loaded
+  // the client from Steam's folder by then), Subnautica 2 751 "Steam isn't running..." (a Steam loader beside the
+  // program). The shell's notification says the same (pc/vrtitle 0013 pw_message_box_steam, 0023).
+  const emulated = lines.some(line => / PW_WINE64 tile steam: state=/.test(line));
+  const asked = emulated && wine.map(line => /^trace:msgbox:MSGBOX_OnInit L"(.*)"$/.exec(line)?.[1]).filter(Boolean)
+    .map(text => text.replace(/\\[nrt]/g, ' ').replace(/\\(["\\])/g, '$1').replace(/\s+/g, ' ').trim()).find(text => STEAM_CLIENT_BOX.test(text));
+  if (asked) return {exit, text: `It stopped at a message asking for Valve’s Steam client (“${asked.length > 80 ? `${asked.slice(0, 80)}…` : asked}”), `
+    + 'which Ghost VR’s Steam emulator doesn’t run: use Steam online (see the manual)'};
   const times = lines.map(line => Number(/ t=([\d.]+)/.exec(line)?.[1] || 0)).filter(Boolean);
   const secs = times.length ? times[times.length - 1] - times[0] : 0;
   if (exit === 'wine-exit' && secs > 0 && secs < 15 && info?.steamstub)
@@ -326,6 +374,12 @@ function unityLog(entryIni) {
   // so another game's folder there is not this one's.
   const dir = iniValue(entryIni, 'dir'), exe = iniValue(entryIni, 'exe');
   const data = unityDataOf(dir, exe);
+  const own = text => !/Z:\//.test(text.slice(0, 4096)) || text.slice(0, 4096).includes(`Z:${dir}/`);
+  // a game built without a log is started with this one (tiles.js unityLogArg)
+  if (/(^|\s)-logFile C:\/users\/prospero\/AppData\/LocalLow\/Player\.log(\s|$)/.test(iniValue(entryIni, 'args'))) {
+    const ours = tail(`${low}/Player.log`, 512 * 1024);
+    if (ours && own(ours)) return ours;
+  }
   const info = data ? tail(`${data}/app.info`, 4096) : null;
   const [company, product] = (info || '').split(/\r?\n/).map(part => part.trim());
   if (company && product) {
@@ -346,7 +400,6 @@ function unityLog(entryIni) {
   const old = data ? tail(`${data}/output_log.txt`, 512 * 1024) : null;
   if (old) return old;
   // none where app.info points (VR Kanojo 389 sent no Player.log): any of this game's under LocalLow
-  const own = text => !/Z:\//.test(text.slice(0, 4096)) || text.slice(0, 4096).includes(`Z:${dir}/`);
   for (const company of list(low)) {
     for (const game of list(`${low}/${company.name}`)) {
       for (const name of ['Player.log', 'output_log.txt']) {
@@ -626,7 +679,7 @@ export function refwVrLines(path, bytes = 64 * 1024) {
   if (!text) return null;
   const seen = new Map();
   for (const line of String(text).split('\n')) {
-    if (!/\[VR\]|VR::|VR: |OpenXR|openxr|\[error\]|\[warning\]|\[critical\]/.test(line)) continue;
+    if (!/\[VR\]|VR::|VR: |OpenXR|openxr|\[error\]|\[warning\]|\[critical\]|\[ps5vr\] pad/.test(line)) continue;
     const key = line.replace(/^\[[^\]]*\] /, '');
     const was = seen.get(key);
     if (was) was.count += 1;
@@ -715,6 +768,31 @@ function nexusLine(game) {
   return mods.length ? [`nexus mods: ${mods.join(', ')}`] : [];
 }
 
+// meta.js's own lines in app.log, the forms that carry nothing of the account (up to 1.0.25 one named it)
+const META_NOTE = /^meta: (sign-in started|sign-in stopped: |the browser's callback arrived|signed in \(key [0-9a-f]{12}\)$|signed out$)/;
+
+/** A Quest report's lines on the Meta sign-in: whether Ghost VR holds one (the three files meta.js writes and
+ * ghostvr_jitmap.dll copies into Venture) and how the last tries went. c1 (735 736 753): every run was Venture's
+ * "local" user and Meta's platform answered -20001, and 753's "signing in gives an error" was in no report: meta.js
+ * writes why a sign-in stopped to app.log, which went only with a failed install. */
+export function metaLines(dir = `${DATA_DIR}/meta`, app = [tail(`${DATA_DIR}/app.log.1`), tail(`${DATA_DIR}/app.log`)].join('\n')) {
+  const size = name => { const text = tail(`${dir}/${name}`, 64 * 1024); return text == null ? 'none' : `${text.length} bytes`; };
+  let state = 'none';
+  const session = tail(`${dir}/session.json`, 64 * 1024);
+  if (session != null) {
+    try {
+      const json = JSON.parse(session);
+      state = json?.accessToken && json?.accountId ? 'signed in' : 'session.json holds no sign-in';
+    } catch {
+      state = 'session.json unreadable';
+    }
+  }
+  const tries = (app || '').split('\n').filter(line => META_NOTE.test(line))
+    .map(line => line.replace(/^meta: signed in \(key [0-9a-f]{12}\)$/, 'meta: signed in')).slice(-8);
+  return [`meta sign-in: ${state} (account ${size('account')}, session.json ${size('session.json')}, index.json ${size('index.json')})`,
+    ...(tries.length ? tries.map(line => `meta sign-in, app.log: ${line.slice(6)}`) : ['meta sign-in, app.log: no sign-in tried'])];
+}
+
 /** A Quest game's logs: what Venture (entry.js questArgs) wrote about the run beside the game, its shim's, and the
  * game's own folder. The Thrill of the Fight 2 (12-16): venture.log alone said why it went back to Home, an Android
  * class Venture has none of, and the player had to find and copy it by hand. */
@@ -738,8 +816,27 @@ function questLogs(entry) {
     const record = [home, parentOf(home)].find(at => tail(`${at}/ghostvr.json`, 16) != null);
     if (record) add('install.json', headAndTail(`${record}/ghostvr.json`, 64 * 1024));
     add('files.txt', listing(home).join('\n'));
+    add('obb-view.txt', obbView(home).join('\n'));
   }
   return logs;
+}
+
+/** The view Venture gives a Quest game its expansion files in (<game>/.obb/<account>): each file there (a copy) or in
+ * its link table (the player's own file, queststorage.js), and Venture's record of the copies it made. 757's files.txt
+ * stopped at .obb/local/, so which files had been copied, and why Venture copied them again a day later, couldn't be told. */
+function obbView(home) {
+  const views = `${home}/.obb`, out = [];
+  for (const entry of list(views)) {
+    if (out.length >= 400) break;
+    if (entry.isDirectory) {
+      out.push(`${entry.name}/`);
+      listing(`${views}/${entry.name}`, 0, `${entry.name}/`, out);
+      const table = tail(`${views}/${entry.name}/.pw-symlinks`, 8192);
+      if (table) out.push(`${entry.name}/.pw-symlinks:`, ...table.trim().split('\n').map(line => `  ${line}`));
+    } else if (entry.name.endsWith('.json')) out.push(`${entry.name}: ${(tail(`${views}/${entry.name}`, 32 * 1024) || '').trim()}`);
+    else out.push(`${entry.name} ${entry.size ?? ''}`);
+  }
+  return out;
 }
 
 // vr-trial.txt's letter after its settings' hash (core/vrset_file.h)
@@ -770,6 +867,71 @@ function tileSettings(tile, run, runtime) {
   return `${out.join('\n')}\n`;
 }
 
+const LOG_FILE = /(?:\.log|log[\w-]*\.txt)$/i;
+const SETTINGS_FILE = /\.(?:ini|cfg|toml)$/i;
+const stemAt = path => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '').toLowerCase();
+/* the logs that go under names of their own (pcLogs) */
+const KNOWN_LOGS = /^(?:opencomposite|uevr_loader|re2_framework_log|RealVR(?:64)?|steam_api.*|LogOutput|OptiScaler|UE4SS)\.(?:log|txt)$/i;
+
+/** What a PC game's VR mod wrote down here and how it's set, by Ghost VR's record of the files it put in (`home` is the
+ * record's folder): {logs: {'mod.log', 'mod-more.txt', 'mod-settings.txt'}, paths}. Its logs are the ones named as its files
+ * are, and all those in a folder that has its settings. Turok 2 761 "poor performance": the mod times its frames in
+ * turok2vr/turok2vr.log and copies the engine's log beside it, and the report had their names and sizes alone (files.txt).
+ * mod.log is the one named as the mod: its maker may get it when the player says yes (modlogs.js), so the rest, which can be
+ * the game's, goes as a .txt, which the site never sends on. */
+function modFiles(home) {
+  let files;
+  try { files = JSON.parse(tail(`${home}/ghostvr.json`, 1024 * 1024)).files.filter(file => file.path && !file.original).map(file => file.path); }
+  catch { return {logs: {}, paths: []}; }
+  const stems = new Map(), settled = new Set();   // each folder's names; the folders with its settings
+  for (const path of files) {
+    const folder = path.includes('/') ? parentOf(path) : '';
+    if (!stems.has(folder)) stems.set(folder, new Set());
+    stems.get(folder).add(stemAt(path));
+    if (folder && SETTINGS_FILE.test(path)) settled.add(folder);
+  }
+  const found = [];
+  for (const [folder, names] of [...stems].slice(0, 24)) {
+    for (const file of list(folder ? `${home}/${folder}` : home)) {
+      if (file.isDirectory || file.size === 0 || !LOG_FILE.test(file.name) || KNOWN_LOGS.test(file.name)) continue;
+      const stem = stemAt(file.name), named = [...names].some(name => name.length > 2 && stem.startsWith(name));
+      if (named || settled.has(folder)) found.push({path: folder ? `${folder}/${file.name}` : file.name, named, modified: file.modified || 0});
+    }
+  }
+  found.sort((a, b) => b.modified - a.modified || a.path.length - b.path.length);
+  const logs = {}, parts = (paths, bytes) => paths.map(path => [path, headAndTail(`${home}/${path}`, bytes)])
+    .filter(([, text]) => text).map(([path, text]) => `--- ${path}\n${text}`).join('\n');
+  const its = found.find(file => file.named) || found[0];
+  const newest = its && headAndTail(`${home}/${its.path}`, 64 * 1024);
+  const more = parts(found.filter(file => file !== its).slice(0, 3).map(file => file.path), 48 * 1024);
+  const settings = parts(files.filter(path => SETTINGS_FILE.test(path)).slice(0, 8), 16 * 1024);
+  if (newest) logs['mod.log'] = newest;
+  if (more) logs['mod-more.txt'] = more;
+  if (settings) logs['mod-settings.txt'] = settings;
+  return {logs, paths: found.map(file => `${home}/${file.path}`)};
+}
+
+/** A KEX Engine game's own settings (its window, its size, the graphics) and log: beside the game in older builds, under the
+ * player's Nightdive Studios folder in newer ones. Without its key binds and anything of an account. When there's none,
+ * where it was looked for: Turok 2 761 has none in its folder, and which one its build uses isn't known. */
+function kexFiles(dir, user) {
+  if (!list(dir).some(file => !file.isDirectory && /\.kpf$/i.test(file.name))) return {};
+  const homes = [['', dir]];
+  for (const place of user ? ['Saved Games', 'AppData/Roaming', 'AppData/Local', 'Documents'] : [])
+    for (const game of list(`${user}/${place}/Nightdive Studios`)) if (game.isDirectory)
+      homes.push([`${place}/Nightdive Studios/${game.name}/`, `${user}/${place}/Nightdive Studios/${game.name}`]);
+  const newest = name => homes.flatMap(([label, home]) => list(home).filter(file => !file.isDirectory && file.name.toLowerCase() === name)
+    .map(file => ({label: `${label}${file.name}`, path: `${home}/${file.name}`, modified: file.modified || 0}))).sort((a, b) => b.modified - a.modified)[0];
+  const config = newest('kexengine.cfg'), log = newest('kexengine.log');
+  const text = config && headAndTail(config.path, 64 * 1024);
+  const lines = (text || '').split('\n').filter(line => !/^\s*(?:un)?bind/i.test(line) && !/token|passw|account|secret|session|e-?mail/i.test(line));
+  const saved = user ? list(`${user}/Saved Games`).map(file => file.name).slice(0, 12) : [];
+  const out = {'game-config.txt': config ? `--- ${config.label}\n${lines.join('\n')}`
+    : `kexengine.cfg: not found in the game's folder or a Nightdive Studios folder; Saved Games has ${saved.join(', ') || 'nothing'}`};
+  const said = log && headAndTail(log.path, 64 * 1024);
+  return said ? {...out, 'game-log.txt': said} : out;
+}
+
 function pcLogs(entry) {
   if (iniValue(entry, 'method') === 'quest') return questLogs(entry);
   const logs = {};
@@ -783,6 +945,7 @@ function pcLogs(entry) {
   const exeDir = exe ? parentOf(`${dir}/${exe}`) : dir;
   const user = profile ? `${PREFIXES}/${profile}/drive_c/users/prospero` : null;
   const runtime = iniValue(entry, 'runtime');
+  let modOwn = [];   // the VR mod's logs, sent as its own
   if (runtime) add('ps5xr.ini', `/data/ghostvr/runtime/${runtime}/pcvr/ps5xr.ini`, 64 * 1024);
   // What PS5XR's size learner decided for each game (picture size, memory verdicts), the graphics memory DXVK is
   // told (dxvk.conf) and the profile the shell wrote: a memory failure can't be judged without them.
@@ -833,6 +996,12 @@ function pcLogs(entry) {
     // Ghost VR's record sits in the game's folder, which an RE Engine tile's dir can be a level below (entry.js programHome)
     const record = [dir, parentOf(dir), parentOf(parentOf(dir))].find(at => at && tail(`${at}/ghostvr.json`, 16) != null);
     if (record) add('install.json', `${record}/ghostvr.json`, 64 * 1024);
+    if (record && iniValue(entry, 'method') === 'mod') {
+      const mod = modFiles(record);
+      Object.assign(logs, mod.logs);
+      modOwn = mod.paths;
+    }
+    Object.assign(logs, kexFiles(dir, user));
     const deep = exeDir !== dir && exeDir.startsWith(`${dir}/`);
     const files = [...listing(dir), ...(deep ? listing(exeDir, 0, `${exeDir.slice(dir.length + 1)}/`) : [])];
     // An Unreal game's packed content, which files.txt stops above: Ziggy 553/559 ended on "Failed to open
@@ -947,12 +1116,22 @@ function pcLogs(entry) {
   // ...or a log beside the program (Time Crisis VR 540/541: "Startup failed. See timecris.log next to the executable"),
   // not one of ours
   const ours = /^(opencomposite|uevr_loader|re2_framework_log|RealVR(64)?|steam_api.*)\.(log|txt)$/i;
-  const newestLog = folder => list(folder).filter(file => !file.isDirectory && /\.log$/i.test(file.name) && !ours.test(file.name))
+  const ALL_RUNS = /\.all\.log$/i;   // Serious Engine's every-run copy (game-runs.txt below), never the last run's log
+  const newestLog = (folder, runs = false) => list(folder).filter(file => !file.isDirectory && /\.log$/i.test(file.name) && !ours.test(file.name) && !modOwn.includes(`${folder}/${file.name}`) && (runs || !ALL_RUNS.test(file.name)))
     .sort((a, b) => (b.modified || 0) - (a.modified || 0) || a.name.length - b.name.length)[0];
-  const ownLog = dir && newestLog(`${dir}/Log`);
-  const besideLog = !ownLog && exeDir && newestLog(exeDir);
+  const ownLog = dir && (newestLog(`${dir}/Log`) || newestLog(`${dir}/Log`, true));
+  // or its error log as a .txt (Synth Riders 577, 610, 737: ErrorLog.txt, 79 to 237 bytes, listed in files.txt and never sent)
+  const errorText = folder => list(folder).filter(file => !file.isDirectory && /^(error|debug|crash|exception)s?[ _-]?logs?[\w-]*\.txt$/i.test(file.name) && file.size !== 0)
+    .sort((a, b) => (b.modified || 0) - (a.modified || 0))[0];
+  const besideLog = !ownLog && !logs['game-log.txt'] && exeDir && (newestLog(exeDir) || errorText(exeDir));
   if (ownLog) add('game-log.txt', `${dir}/Log/${ownLog.name}`, 64 * 1024);
   else if (besideLog) add('game-log.txt', `${exeDir}/${besideLog.name}`, 64 * 1024);
+  // Serious Engine starts its log again each run and keeps every run in <name>.All.log beside it. Serious Sam 3 VR 768 "hangs
+  // on loading screen" after the driver box, but the player started it once more before the report: its Sam3_VR.log held
+  // only that last start, stopped at the box, and the run that hung was only in Sam3_VR.All.log (215 KB), which wasn't sent.
+  const allRuns = ownLog && !ALL_RUNS.test(ownLog.name) &&
+    list(`${dir}/Log`).find(file => !file.isDirectory && file.name.toLowerCase() === ownLog.name.toLowerCase().replace(/\.log$/, '.all.log'));
+  if (allRuns) add('game-runs.txt', `${dir}/Log/${allRuns.name}`, 192 * 1024);
   add('app.log', '/data/ghostvr/app.log', 64 * 1024);
   if (logs['app.log']) logs['app.log'] = withoutMetaAccount(logs['app.log']);   // up to 1.0.25 it named the Meta account
   return logs;
@@ -1050,7 +1229,7 @@ export function collectLogs(game, failed, played = {mods: [], logs: {}, lines: [
   logs['context.txt'] = context(game, [`tile ${tile}`, prefixLine(tile, entry), `method ${iniValue(entry, 'method')}`, `runtime ${iniValue(entry, 'runtime')}`,
     ...freeSpace(iniValue(entry, 'dir')),
     `runtime release ${tail(`/data/ghostvr/runtime/${iniValue(entry, 'runtime')}/.ghostvr-runtime`, 256) || 'dev'}`,
-    ...(ended ? [`ended ${ended.text}`] : []), ...(iniValue(entry, 'method') === 'quest' ? [] : vrDllLines(run, iniValue(entry, 'dir'))), ...played.lines]);
+    ...(ended ? [`ended ${ended.text}`] : []), ...(iniValue(entry, 'method') === 'quest' ? metaLines() : vrDllLines(run, iniValue(entry, 'dir'))), ...played.lines]);
   // Venture prints its log on the session's output too, and a game can print who plays it
   if (iniValue(entry, 'method') === 'quest') for (const name of Object.keys(logs)) logs[name] = withoutMetaAccount(logs[name]);
   return {logs};
@@ -1071,7 +1250,7 @@ export const LOG_ABOUT = {
   'entry.ini': 'How the game’s tile starts it.',
   'files.txt': 'The names and sizes of the files in the game’s folder.',
   'steam.txt': 'The Steam download’s steps for this game: which parts it took or left out and why. No account or sign-in.',
-  'game-config.txt': 'The game’s own settings file (RE Engine games: texture quality, graphics API).',
+  'game-config.txt': 'The game’s own settings file: its graphics and its window (RE Engine and KEX Engine games).',
   'install.json': 'What the install found and put beside the game.',
   'kernel.txt': 'The console’s crash record for the game.',
   'ends.txt': 'How the game’s last runs ended, from the console’s own log: closed, crashed or exited.',
@@ -1086,6 +1265,7 @@ export const LOG_ABOUT = {
   'opencomposite.log': 'OpenComposite’s log (OpenVR games).',
   'upscaler.log': 'OptiScaler’s log: what the game asked of its upscaler.',
   'game-log.txt': 'The game’s own log from its Log folder.',
+  'game-runs.txt': 'The game’s log of its last few starts (Serious Engine keeps every run in one file).',
   'sksevr.log': 'SKSEVR’s log: what it and its plugins loaded (Skyrim VR with mods).',
   'sksevr_loader.log': 'How SKSEVR started inside the game (Skyrim VR with mods).',
   'f4sevr.log': 'F4SEVR’s log: what it and its plugins loaded (Fallout 4 VR with mods).',
@@ -1098,11 +1278,14 @@ export const LOG_ABOUT = {
   'jitmap.log': 'What Ghost VR’s part of the Quest emulator did.',
   'venture-build.txt': 'Which build of the Quest emulator the game ran on.',
   'plan.json': 'The Quest game’s package name, version and files.',
+  'obb-view.txt': 'Which of the Quest game’s expansion files the emulator copied and which it reads from your folder.',
   'reframework.log': 'REFramework’s log (RE Engine games).',
   'reframework-vr.txt': 'REFramework’s VR and error lines from its whole log (RE Engine games).',
   'uevr.log': 'UEVR’s log (Unreal games).',
   'uevr-scripts.txt': 'What the UEVR profile’s own scripts wrote down about themselves (Unreal games).',
   'mod.log': 'The mod’s own log of its last run.',
+  'mod-more.txt': 'The mod’s other logs: the run before, or what it kept of the game’s.',
+  'mod-settings.txt': 'How the mod is set: its own settings files.',
   'mod-setup.log': 'The mod’s own log of its one-time step.',
   'ue4ss.log': 'UE4SS’s log (Unreal games with a mod it loads).',
   'vr-text.txt': 'What a Unity game’s own code says about SteamVR and OpenXR, such as a message it shows.',
@@ -1151,15 +1334,47 @@ const utf8Length = text => {
   return n;
 };
 
-/** The report's body, its biggest logs cut (start and end kept) until it fits BODY_MAX. */
+/** A log line's kind: its words with the session ring's and a game's own time stamps left out and every number (with
+ * what is joined to it, 5=7b, 0x80e588, 3392x3456) one #, so a line that comes again with other numbers is the same kind.
+ * Only a line's start is looked at: one long line without a digit kept the pattern busy for its length squared. */
+const lineKind = line => line.slice(0, 240).replace(/^REC seq=\d+ t=[\d.]+ /, '').replace(/^\s*[\d.]+\s+\d+\s+/, '')
+  .replace(/^(STDOUT )?\[[\d:.]+\]\[\w+\s*\]\s*/, '$1').replace(/[\w.=+-]*\d[\w.=+-]*/g, '#').replace(/#([ ,;|/]+#)+/g, '#')
+  .slice(0, 48);
+
+/** What a cut keeps of the part it takes out: the first and the last line of each kind of line there, the rarest kinds
+ * first, in at most `budget` characters, in the log's order. A run's settings show in lines that come once, soon after
+ * the start (PS5XR's "performance view:", "made pictures", "psvr2: triggers"; a Quest game's own "SETTINGS when=panel"),
+ * and a game's chatter pushed all of them into the cut part (774: seq 740 to 3102 of session.log and the middle of
+ * venture.log gone, so which setting didn't take wasn't known). */
+export function cutKeeps(part, budget) {
+  const lines = part.split('\n').slice(1, -1); // the first and the last are cut through
+  const kinds = new Map();
+  lines.forEach((line, i) => {
+    const kind = lineKind(line), seen = kinds.get(kind);
+    if (seen) seen.n++, seen.last = i;
+    else kinds.set(kind, {n: 1, first: i, last: i});
+  });
+  const kept = new Set();
+  let size = 0;
+  for (const {first, last} of [...kinds.values()].sort((a, b) => a.n - b.n))
+    for (const i of first === last ? [first] : [first, last])
+      if (size + lines[i].length + 1 <= budget) kept.add(i), size += lines[i].length + 1;
+  return [...kept].sort((a, b) => a - b).map(i => lines[i]);
+}
+
+/** The report's body, its biggest logs cut (start and end kept, and cutKeeps' lines of the part between) until it fits
+ * BODY_MAX. */
 export function reportBody(head, logs) {
   let fitted = {...logs};
   let body = JSON.stringify({...head, logs: fitted});
   for (let round = 0; round < 24 && utf8Length(body) > BODY_MAX; round++) {
     const name = Object.keys(fitted).sort((a, b) => fitted[b].length - fitted[a].length)[0];
     const text = fitted[name];
-    const keep = Math.floor(text.length * 0.7), start = Math.floor(keep / 4);
-    fitted = {...fitted, [name]: `${text.slice(0, start)}\n[... cut to fit the report ...]\n${text.slice(text.length - (keep - start))}`};
+    const keep = Math.floor(text.length * 0.7), start = Math.floor(keep / 4), end = text.length - (keep - start);
+    const kept = cutKeeps(text.slice(start, end), Math.floor((end - start) / 10));
+    const cut = '\n[... cut to fit the report ...]\n';
+    const middle = kept.length ? `${cut}[... ${kept.length} lines of the cut part, the first and last of each kind ...]\n${kept.join('\n')}${cut}` : cut;
+    fitted = {...fitted, [name]: `${text.slice(0, start)}${middle}${text.slice(end)}`};
     body = JSON.stringify({...head, logs: fitted});
   }
   return body;

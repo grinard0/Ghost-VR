@@ -44,7 +44,7 @@ const code = readFileSync(join(app, 'data/tgovr.js'), 'utf8')
   .replace("'./state.js'", `'${url('state.mjs')}'`)
   .replace("import TGOVR_BUILD from './tgovr_build.json';", "const TGOVR_BUILD = {agent: 'dfd53f3d'};");
 writeFileSync(join(stubs, 'tgovr.mjs'), code);
-const {settleSwapDefaults, SWAP_NOW_DEFAULT, runningBuild, tgovrStale, tgovrLine, staleLine, PROFILES, flagsOf, tgovrProfiles, writeGameProfiles, writeTgovrProfiles, tgovrAutoload, setTgovrAutoload, applyAutoloadDefault, handsOn, setHands, TGOVR_HANDS, PLDMGR_AUTOLOAD, TGOVR_PAYLOAD} = await import(url('tgovr.mjs'));
+const {settleSwapDefaults, swapDefaults, runningBuild, tgovrStale, tgovrLine, staleLine, PROFILES, flagsOf, tgovrProfiles, writeGameProfiles, writeTgovrProfiles, tgovrAutoload, setTgovrAutoload, applyAutoloadDefault, handsOn, setHands, TGOVR_HANDS, PLDMGR_AUTOLOAD, TGOVR_PAYLOAD} = await import(url('tgovr.mjs'));
 
 let failed = 0;
 const expect = (name, ok) => { if (!ok) failed += 1; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); };
@@ -55,8 +55,8 @@ expect('Squadrons: every region gets the memory flag', ['CUSA15080', 'CUSA15089'
 expect('Astro Bot: every region gets its flags', ['CUSA12431', 'CUSA12392', 'CUSA13610', 'CUSA14802', 'CUSA12307', 'CUSA11436', 'CUSA12308']
   .every(id => real[id] === '7'));
 expect('Beat Saber: every region gets the Sense hand angle (report 338)', ['CUSA12878', 'CUSA14143', 'CUSA32319'].every(id => real[id] === '100000'));
-// 13 + DEEMO -Reborn-'s 6 regions + Arashi's 3 (Move 0 the left hand) + 9 with no hand tracking
-expect('no other game gets flags', Object.keys(real).length === 31);
+// 13 + DEEMO -Reborn-'s 6 regions + Arashi's 3 + Megaton Rainfall's 3 (Move 0 the left hand) + 9 with no hand tracking
+expect('no other game gets flags', Object.keys(real).length === 34);
 const odd = byId(tgovrProfiles([{k: 'ps4:A', t: 'psvr', i: {ps4: ['CUSA00001']}}, {k: 'ps4:B', t: 'psvr', i: {ps4: ['CUSA00002']}},
   {k: 'steam:1', t: 'openvr', i: {steam: 1}}], key => ({'ps4:A': {tgovr: '4; rm'}, 'ps4:B': {tgovr: 'FF'}, 'steam:1': {tgovr: '1'}})[key] || {}));
 expect('a value that isn\'t hex is dropped, hex is lower case, PC games never', JSON.stringify(odd) === '{"CUSA00002":"ff"}');
@@ -64,7 +64,7 @@ expect('a value that isn\'t hex is dropped, hex is lower case, PC games never', 
 const root = join(temp, 'console');
 writeTgovrProfiles(root);
 const us = join(root, PROFILES, 'CUSA15080');
-expect('written under /data/tgovr/profiles', readFileSync(us, 'utf8') === '40\n' && globalThis.__gvNotes.length === 31);
+expect('written under /data/tgovr/profiles', readFileSync(us, 'utf8') === '40\n' && globalThis.__gvNotes.length === 34);
 utimesSync(us, 1000, 1000);
 writeFileSync(join(root, PROFILES, 'CUSA12431'), '1\n');
 globalThis.__gvNotes = [];
@@ -220,6 +220,10 @@ rmSync(temp, {recursive: true, force: true});
 }
 // DEEMO -Reborn- 398 and Arashi 167 take Move 0 as the left hand: their data says so for every region
 expect('DEEMO and Arashi: Move 0 is the left hand in their data', real['CUSA13140'] === '8' && real['CUSA28024'] === '8');
+// Megaton Rainfall 771 ran as CUSA06563 with profile 0x0: 'move: Open(... index 0) -> 0x4d0000 (right Sense controller)'
+expect('Megaton Rainfall (771): Move 0 is the left hand in every region',
+  ['CUSA06983', 'CUSA10186', 'CUSA06563'].every(id => real[id] === '8'));
+expect('the swapped games are the data\'s own', swapDefaults().sort().join() === 'ps4:CUSA06983,ps4:CUSA13242,ps4:CUSA28024');
 expect('hand tracking never starts where its start took the console down (DOOM 3 VR 409, Spice and Wolf, KTANE, Richie\'s Plank)',
   ['CUSA23402', 'CUSA23403', 'CUSA16705', 'CUSA16667', 'CUSA16637', 'CUSA06477', 'CUSA06561', 'CUSA14576', 'CUSA13902'].every(id => real[id] === '200000'));
 {
@@ -231,6 +235,26 @@ expect('hand tracking never starts where its start took the console down (DOOM 3
   globalThis.__gvSwapped.add('ps4:CUSA13242');   // pressed again now: kept
   expect('a press after that stays', settleSwapDefaults().length === 0 && globalThis.__gvSwapped.has('ps4:CUSA13242'));
   globalThis.__gvSwapped.delete('ps4:CUSA13242');
+  // an app that had settled DEEMO and Arashi before: a Megaton Rainfall press goes, DEEMO's newer one stays
+  globalThis.__gvPrefs.swapDefaultsSettled = ['ps4:CUSA13242', 'ps4:CUSA28024'];
+  globalThis.__gvSwapped = new Set(['ps4:CUSA13242', 'ps4:CUSA06983']);
+  expect('a game added later is settled on its own', settleSwapDefaults().join() === 'ps4:CUSA06983'
+    && [...globalThis.__gvSwapped].join() === 'ps4:CUSA13242');
+  // a game whose swap comes with the live fixes, after start: settled when the profiles are written again
+  const root = mkdtempSync(join(tmpdir(), 'gv-tgovr-live-'));
+  const gornKey = gorn.k;
+  const file = join(root, PROFILES, gorn.i.ps4[0]);
+  globalThis.__gvSwapped = new Set([gornKey]);
+  writeTgovrProfiles(root);
+  const before = readFileSync(file, 'utf8');
+  const own = globalThis.__gvData;
+  globalThis.__gvData = key => (key === gornKey ? {tgovr: '8'} : own(key));
+  writeTgovrProfiles(root);
+  expect('a swap that comes with the live fixes doesn\'t cross the hands of a player who had pressed Swap hands',
+    before === '8\n' && readFileSync(file, 'utf8') === '8\n' && !globalThis.__gvSwapped.has(gornKey));
+  globalThis.__gvData = own;
+  globalThis.__gvSwapped = new Set();
+  rmSync(root, {recursive: true, force: true});
 }
 console.log(failed ? `tgovr: ${failed} failed` : 'tgovr: all passed');
 process.exit(failed ? 1 : 0);

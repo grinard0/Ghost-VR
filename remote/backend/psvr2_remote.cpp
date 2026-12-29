@@ -1370,6 +1370,16 @@ int psvr2_libc_heap(uint64_t * in_use, uint64_t * most, uint64_t * system)
 	return hmd_psvr2_libc_heap ? hmd_psvr2_libc_heap(in_use, most, system) : -1;
 }
 
+// A streamed headset's room: its client sends the stage's place but not its outline, so games are told there is none.
+int psvr2_play_area(float *, int, int * rc)
+{
+	*rc = 0;
+	return 0;
+}
+
+void psvr2_inject_play_area(const float *, int)
+{}
+
 void psvr2_tv_mode(uint32_t w, uint32_t h)
 {
 	auto & b = B();
@@ -1651,11 +1661,11 @@ void psvr2_get_controller(int side, uint64_t time_us, psvr2_controller * out)
 
 void psvr2_repeat_frame(uint64_t) {} // the headset reprojects the last frame itself
 
-void psvr2_haptic(int side, float amplitude, float seconds)
+int psvr2_haptic(int side, float amplitude, float seconds)
 {
 	auto l = B().get();
 	if (!l)
-		return;
+		return PSVR2_NO_CONTROLLER;
 	try
 	{
 		l->cnx->send_stream(wv::to_headset::haptics{
@@ -1664,11 +1674,13 @@ void psvr2_haptic(int side, float amplitude, float seconds)
 		        .frequency = 0, // the runtime's default
 		        .amplitude = amplitude,
 		});
+		return 0;
 	}
 	catch (std::exception & e)
 	{
 		XRLOG("remote: haptics: %s", e.what());
 	}
+	return PSVR2_NO_CONTROLLER;
 }
 
 void psvr2_headset_haptic(float) {}

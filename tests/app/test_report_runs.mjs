@@ -66,9 +66,27 @@ put('data/prospero-win/logs/session-1.log', run(168, 1798001400, 700,
   ...noise(30),
   'WINESERVER [ps5xr] performance: 22 fps, 1% low 14, 44 shown of 120 Hz; GPU game 41.0 ms, ours 6.2; game CPU 12.0 ms',
   'WINESERVER [ps5xr] made pictures: a second 22.0 of the game\'s, 22.0 made, 0.0 shown again; 0 cuts, 3 late, 5.1 ms GPU',
+  // Crisis Zone VR 764 (PS5XR's and the bridge's wording since): where a frame's time goes
+  'WINESERVER [ps5xr] frame cost: 60 s at 44.8 a second, 2.1 cores at work; each 22.3 ms: the game between frames 10.9 (10.7 at work), held in xrWaitFrame 1.2, xrBeginFrame 0.1, the game\'s frame 7.2 (3.1 at work), xrEndFrame 2.9 (0.3 at work) (to the GPU 0.2, waiting for it 2.6, the GPU 1.1 behind with the game\'s)',
+  'WINESERVER [wineopenxr] frame cost: the OpenGL game\'s pictures take 4.4 ms of each of 2688 frames: 1.1 waiting for the GPU to draw them, 2.6 copying 22.5 MB (4 threads), 0.7 until D3D11 has them',
   'WINESERVER [wineopenxr] fault 1 (thread 0024): read 0x100fc1d902 at G_Rebels-Win64-Shipping.exe+0x13ba20b, before the game\'s handlers; Wine: reserved, not committed',
   'WINESERVER [wineopenxr] fault 1: the console maps nothing there (the next mapping, \'anon\' prot 0x33 type 12, starts 9.7 KB above, at 0x100fc20000)',
   'WINESERVER [wineopenxr] fault 1: code 0f b6 44 08 02; rax=100fc1d900',
+  // Into the Radius 2 765 (PS5XR's wording since): pictures refused as their frame was given up, how the picture is turned
+  'WINESERVER [ps5xr] psvr2: 312 of the game\'s 312 pictures had no frame left at Hmd2 (given up for a later one, or not begun): refused',
+  'WINESERVER [ps5xr] compositor: the game\'s picture: drawn 0.3 degrees from where the headset looks, its top 180 degrees from the headset\'s (UPSIDE DOWN); field of view up 53.0 down -53.0 degrees; image 3400x3472 at 0,0; the headset itself is upright',
+  // Stray 759: the GPU stopped (radv's own lines), and with RADV_PS5_TRACE the draw (the kits' radv_ps5_winsys.c wording)
+  'WINESERVER radv/ps5: GPU stall: sync wait waited for submission 615284; the GPU has run up to 615283 of 615285, 2 in flight, no progress for 10000 ms',
+  'WINESERVER radv/ps5: GPU stall: AGC has not returned from submitting 615285 for 10000 ms',
+  'WINESERVER radv/ps5: GPU stall: submission 615284 word 575 waits until memory 0x21dbb0000 & 0xffffffff == 0x000833ad (ME)',
+  'WINESERVER radv/ps5: GPU stall: submission 615284 stopped before the barrier at word 3878: the counter at 0x21dbb0000 holds 0x000833b5, the barrier waits for 0x000833b6',
+  'WINESERVER radv/ps5: GPU stall: submission 615284 words 1996-3878 did not finish: 37 draws, 0 dispatches, 55 DMA',
+  'WINESERVER radv/ps5: GPU stall: submission 615284 PS program 0x21dcb4500 bound by word 3878',
+  'WINESERVER radv/ps5: GPU stall: submission 615284 @3646: 80000020 c0042700 00006774 10a01d34 00000094 00005d00 00000000 c0017600',
+  'WINESERVER radv/ps5: GPU stall: breadcrumb 0x58540012: submission 615284 finished 18 of its 56 draws and dispatches',
+  'WINESERVER radv/ps5: GPU stall: submission 615284 draw 19 at word 2210 (opcode 0x2d) did not finish',
+  'WINESERVER radv/ps5: GPU stall: PS tables 2: 9 images, 3 buffers, 1 not mapped',
+  'WINESERVER radv/ps5: GPU stall: PS user data 4 word 8: image 0x21e000000 is NOT MAPPED (00000000 00000000 00000000 00000000)',
   'WINE secret line the summary leaves out', 'PW_WINE64 tile exit reason=wine-exit'));
 // slot 0: another game's run in between
 put('data/prospero-win/logs/session-0.log', [`PW_REPORT/1 build=2692c7d-vr profile=fake79004 cycle=0 pid=160 time=1798001300`,
@@ -76,7 +94,7 @@ put('data/prospero-win/logs/session-0.log', [`PW_REPORT/1 build=2692c7d-vr profi
   rec(2, 601, 'WINESERVER [ps5xr] settings: frames 4'), ''].join('\n'));
 // slot 7: the oldest one of this tile, long: its many lines are cut in the middle
 put('data/prospero-win/logs/session-7.log', run(158, 1798001000, 400,
-  ...Array.from({length: 60}, (_, i) => `WINESERVER [ps5xr] performance: ${30 + i} fps, 1% low 20, 60 shown of 120 Hz; GPU game 16.0 ms, ours 2.0; game CPU 9.0 ms`)));
+  ...Array.from({length: 80}, (_, i) => `WINESERVER [ps5xr] performance: ${30 + i} fps, 1% low 20, 60 shown of 120 Hz; GPU game 16.0 ms, ours 2.0; game CPU 9.0 ms`)));
 put('data/prospero-win/logs/next.txt', '3\n');
 globalThis.__gvInstalled['steam:502500'] = {tile: TILE};
 
@@ -94,12 +112,21 @@ expect('made pictures and the frame rate', runs.includes('[ps5xr] made pictures 
 expect('a fault the game caught: what, where and the console\'s view, not its code line (G-Rebels 712)',
   runs.includes('[wineopenxr] fault 1 (thread 0024): read 0x100fc1d902 at G_Rebels-Win64-Shipping.exe+0x13ba20b') &&
   runs.includes('[wineopenxr] fault 1: the console maps nothing there') && !runs.includes('rax=100fc1d900'));
+expect('the GPU stopped (Stray 759): radv\'s summary and the traced draw, not its words or waits',
+  ['sync wait waited for submission 615284', 'AGC has not returned from submitting 615285', 'stopped before the barrier at word 3878',
+    'words 1996-3878 did not finish: 37 draws', 'PS program 0x21dcb4500 bound', 'breadcrumb 0x58540012', 'draw 19 at word 2210',
+    'PS tables 2: 9 images', 'image 0x21e000000 is NOT MAPPED'].every(text => runs.includes(text)) &&
+  !runs.includes('@3646:') && !runs.includes('word 575 waits'), runs);
+expect('refused pictures and how the game\'s picture is turned (Into the Radius 2 765)',
+  runs.includes('312 of the game\'s 312 pictures had no frame left') && runs.includes('its top 180 degrees from the headset\'s (UPSIDE DOWN)'), runs);
+expect('where a frame\'s time goes, PS5XR\'s lines and the bridge\'s (Crisis Zone VR 764)',
+  runs.includes('[ps5xr] frame cost: 60 s at 44.8 a second') && runs.includes('[wineopenxr] frame cost: the OpenGL game\'s pictures take 4.4 ms'), runs);
 expect('the line prefix goes, the time stays', runs.includes('t=') && !runs.includes('REC seq='));
 expect('only what a run says of itself', !runs.includes('secret line') && !runs.includes('Hmd2 predicts'));
 expect('another game\'s run left out', !runs.includes('settings: frames 4') && !runs.includes('pid 160'));
 const old = runs.slice(at158).split('\n');
 expect('a long run cut in the middle', old.includes('(20 lines left out)') && old.some(l => l.includes('performance: 30 fps')) &&
-  old.some(l => l.includes('performance: 89 fps')) && !old.some(l => l.includes('performance: 45 fps')), old.length);
+  old.some(l => l.includes('performance: 109 fps')) && !old.some(l => l.includes('performance: 45 fps')), old.length);
 expect('the send screen says what it is', /runs before this one/.test(LOG_ABOUT['runs.txt'] || ''));
 
 // a tile with one run only: no runs.txt

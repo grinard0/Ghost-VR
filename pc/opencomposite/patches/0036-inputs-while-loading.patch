@@ -1,0 +1,95 @@
+Ghost VR: a game thread that reads the controllers while another loads the inputs reads nothing, not the unattached actions.
+
+Space Channel 5 (/gvr 746, 1.4.10) closed with "OpenXR Call failed, aborting. BaseInput.cpp:2902 ... Error code:
+XR_ERROR_ACTIONSET_NOT_ATTACHED xrGetActionStateBoolean" one millisecond after "Loading virtual empty manifest", then
+"Frames stopped: ... Submit 8 calls, inside one for 16.0 s". LoadEmptyManifestIfRequired (and LoadActionManifest) set
+hasLoadedActions first, then make the legacy controller actions, suggest every profile's bindings and only then attach
+the set (BindInputsForSession). Every other reader went past the hasLoadedActions test and read the new actions: the
+render thread in Submit too (XrBackend::SubmitFrames -> BaseSystem::_OnPostFrame -> CheckControllerEvents ->
+ReadControllerState, once the game has read a controller), so the box sat inside Submit. Two readers at once also both
+loaded the inputs, and a runtime without XR_PS5XR_reattach_action_sets refused the second attach
+(XR_ERROR_ACTIONSETS_ALREADY_ATTACHED).
+
+Now one thread loads them (loadingActions.exchange), and GetLegacyControllerState / TriggerLegacyHapticPulse wait for
+legacySetAttached, set when the attach returns: until then a read is a blank state, as before the inputs were made.
+tests/oc/run.sh's Unity client (render thread + main thread + a second reader, the stub refusing unattached sets as PS5XR
+does): before, reattach 3 of 3 aborted (-46) and stopped frames, restart 3 of 3 attached twice (-47); after, reattach
+3 of 3 pass.
+
+diff --git a/OpenOVR/Reimpl/BaseInput.cpp b/OpenOVR/Reimpl/BaseInput.cpp
+index e79dfd6..5da999c 100644
+--- a/OpenOVR/Reimpl/BaseInput.cpp
++++ b/OpenOVR/Reimpl/BaseInput.cpp
+@@ -393,6 +393,7 @@ EVRInputError BaseInput::SetActionManifestPath(const char* pchActionManifestPath
+ 		for (std::unique_ptr<ActionSet>& as : actionSets.GetItems()) {
+ 			OOVR_FAILED_XR_ABORT(xrDestroyActionSet(as->xr));
+ 		}
++		legacySetAttached = false; // Ghost VR: the legacy controller reads stop before the set goes
+ 		OOVR_FAILED_XR_ABORT(xrDestroyActionSet(legacyInputsSet));
+ 		legacyInputsSet = XR_NULL_HANDLE;
+ 		actions.Reset();
+@@ -704,7 +705,13 @@ void BaseInput::LoadEmptyManifestIfRequired()
+ 	if (hasLoadedActions)
+ 		return;
+ 
+-	loadingActions = true; // before MaybeRestartForInputs takes the lock XrBackend::ReadPointers suggests bindings under
++	// Ghost VR: one thread loads the inputs. Every game thread reading the controllers comes here first (ReadControllerState),
++	// and two at once both loaded them: two sets of legacy actions, and without XR_PS5XR_reattach_action_sets a second
++	// attach (XR_ERROR_ACTIONSETS_ALREADY_ATTACHED, tests/oc Unity client with a second reader). The others go on and read
++	// a blank state until the set is attached (legacySetAttached). Also set before MaybeRestartForInputs takes the lock
++	// XrBackend::ReadPointers suggests bindings under; a game loading its action manifest has set it too.
++	if (loadingActions.exchange(true))
++		return;
+ 	restartingSession = true;
+ 	XrBackend::MaybeRestartForInputs();
+ 	restartingSession = false;
+@@ -793,6 +800,8 @@ void BaseInput::BindInputsForSession()
+ 	attachInfo.actionSets = sets.data();
+ 	attachInfo.countActionSets = sets.size();
+ 	OOVR_FAILED_XR_ABORT(xrAttachSessionActionSets(xr_session.get(), &attachInfo));
++	if (!legacySetAttached.exchange(true))
++		OOVR_LOG("Legacy controller actions attached: the game's controller reads see them from now on");
+ 
+ 	// Setup hand tracking if supported
+ 	if (xr_gbl->handTrackingProperties.supportsHandTracking) {
+@@ -2917,6 +2926,15 @@ bool BaseInput::GetLegacyControllerState(vr::TrackedDeviceIndex_t controllerDevi
+ 		return false;
+ 	LegacyControllerActions& ctrl = legacyControllers[hand];
+ 
++	// Ghost VR: another thread is loading the inputs and hasn't attached their set yet (legacySetAttached): nothing
++	// pressed, as before they were made. Reading the new actions now was XR_ERROR_ACTIONSET_NOT_ATTACHED and an abort (746).
++	if (!legacySetAttached) {
++		static std::atomic<bool> told{ false };
++		if (loadingActions && !told.exchange(true))
++			OOVR_LOG("The game reads a controller while the inputs load on another thread: nothing pressed until they are attached");
++		return true;
++	}
++
+ 	auto bindButton = [state](XrAction action, XrAction touch, int shift) {
+ 		XrActionStateGetInfo getInfo = { XR_TYPE_ACTION_STATE_GET_INFO };
+ 		XrActionStateBoolean xs = { XR_TYPE_ACTION_STATE_BOOLEAN };
+@@ -3020,6 +3038,8 @@ void BaseInput::TriggerLegacyHapticPulse(vr::TrackedDeviceIndex_t controllerDevi
+ 		OOVR_LOG_ONCE("Cannot trigger haptic pulse, no haptic action present");
+ 		return;
+ 	}
++	if (!legacySetAttached) // Ghost VR: made, not attached yet (another thread loads the inputs, 746)
++		return;
+ 
+ 	XrHapticActionInfo info = { XR_TYPE_HAPTIC_ACTION_INFO };
+ 	info.action = ctrl.haptic;
+diff --git a/OpenOVR/Reimpl/BaseInput.h b/OpenOVR/Reimpl/BaseInput.h
+index 3a706d4..6ffe003 100644
+--- a/OpenOVR/Reimpl/BaseInput.h
++++ b/OpenOVR/Reimpl/BaseInput.h
+@@ -815,6 +815,11 @@ private:
+ 
+ 	bool hasLoadedActions = false;
+ 	std::atomic<bool> loadingActions{ false }; // set before the first of the game's bindings is suggested
++	// Ghost VR: the legacy controller actions' set is attached to the session. hasLoadedActions comes before that: the
++	// loader sets it, makes the actions, suggests every profile's bindings and only then attaches (BindInputsForSession).
++	// A game thread reading the controllers meanwhile read actions of an unattached set: XR_ERROR_ACTIONSET_NOT_ATTACHED,
++	// abort (/gvr 746, Space Channel 5: two threads aborted right after "Loading virtual empty manifest").
++	std::atomic<bool> legacySetAttached{ false };
+ 	// hasLoadedActions came from LoadEmptyManifestIfRequired: a legacy game, not one with an action manifest
+ 	bool usingEmptyManifest = false;
+ 	std::string loadedActionsPath;

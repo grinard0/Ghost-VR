@@ -94,9 +94,11 @@ for runtime in kit012 pw020 kit028; do
 done
 # Wine's Unix modules we change, laid only over the builds each one's replaces.txt lists by size (tiles.js
 # unixFixFor): winebus with the PS5's special controllers (pc/winebus/build_unix.sh), wineserver that lets go
-# of mapped files and wineps5 with the microphone (pc/wine-kit/build.sh, on Linux), and ntdll whose waits look at their
-# event for a moment before they sleep (pc/ntdll/build.sh: RESIDENT EVIL 7, 12-28).
-for module in winebus wineserver wineps5 ntdll; do
+# of mapped files and wineps5 with the microphone (pc/wine-kit/build.sh, on Linux), wowprospero for 32-bit games
+# (pc/wowprospero/build.sh, made here: 10 seconds, and it checks itself against the kit's), and ntdll whose waits look at
+# their event for a moment before they sleep (pc/ntdll/build.sh: RESIDENT EVIL 7, 12-28).
+bash pc/wowprospero/build.sh
+for module in winebus wineserver wineps5 wowprospero ntdll; do
   [[ -f pc/$module/out/$module.prx ]] || { echo "no pc/$module/out/$module.prx" >&2; exit 1; }
   while read -r size _; do
     [[ $size =~ ^[0-9]+$ ]] || continue
@@ -133,7 +135,7 @@ for runtime in pc/dl/playden-kit-*-runtime; do
   [[ -f $to/winegstreamer.dll ]] && continue
   mkdir -p "$to" && python3 pc/wine-kit/patch_d3d_manager.py "$dll" "$to/winegstreamer.dll" >/dev/null
 done
-( cd "$fix" && zip -qr9X "$OLDPWD/$kit/runtime-fix.zip" win pcvr addons ntdll capture winebus wineserver wineps5 $([[ -d pe ]] && echo pe) )
+( cd "$fix" && zip -qr9X "$OLDPWD/$kit/runtime-fix.zip" win pcvr addons ntdll capture winebus wineserver wineps5 wowprospero $([[ -d pe ]] && echo pe) )
 rm -rf "$fix"
 [[ -f engine/out/gv-tool.elf ]] && cp engine/out/gv-tool.elf "$kit/"
 # G3: Ghost VR's Steam host (engine/steam-host, Playden's with C:\ghostvr paths), copied beside Valve's client by the

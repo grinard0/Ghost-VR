@@ -76,6 +76,9 @@ void gen1_flip_counts(u32 *refreshes, u32 *shown, u32 *again) { *refreshes = *sh
 #include "perf.c"
 void vr2_nap(u32 us) { sceKernelUsleep(us); } /* vr2.c's: test_made.c */
 void *vr2_spare_take(size_t size) { return 0; } /* vr2.c's: test_dmem_slot.c */
+/* reuse.c: test_eye_reuse.c */
+void reuse_before(const struct vr_frame *f) { (void)f; }
+void reuse_after(volatile u32 *label, u32 v) { (void)label, (void)v; }
 #include "compose.c"
 
 static void tsharp(u32 t[8], u64 base, u32 w, u32 h) { make_tsharp_fmt(t, base, w, h, w, 10, 0); }

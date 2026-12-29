@@ -288,6 +288,12 @@ static void sync(ps5xr_session *s, VkCommandBuffer cb) /* the next pass reads wh
 
 static uint32_t mip(uint32_t n, uint32_t l) { return n >> l ? n >> l : 1; }
 
+static void part_done(ps5xr_session *s, VkCommandBuffer cb, const made_job *j, uint32_t part)
+{
+    if (j->ts)
+        s->vk.CmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, j->ts, j->ts_at + part);
+}
+
 void made_record(ps5xr_session *s, VkCommandBuffer cb, const made_job *j)
 {
     made_state *m = s->made;
@@ -345,6 +351,7 @@ void made_record(ps5xr_session *s, VkCommandBuffer cb, const made_job *j)
         }
         a = 2;
     }
+    part_done(s, cb, j, MADE_SMALL);
     const VkImageView in[6] = {m->half[a].all, m->half[b].all, m->pyr[a].all, m->pyr[b].all, m->field.all, m->dense.all};
     const int idle = a == 2 ? !b : 2; /* half[] nobody reads now: something has to be bound to write to */
     for (int l = LEVELS; l >= 1; l--) {
@@ -355,6 +362,7 @@ void made_record(ps5xr_session *s, VkCommandBuffer cb, const made_job *j)
     }
     pass(s, cb, CALM, in, m->calm.one[0], m->half[idle].one[0], buf, m->calm.w, m->calm.h, &pc);
     sync(s, cb);
+    part_done(s, cb, j, MADE_MOTION);
     for (int i = 0; i < j->count; i++) {
         pc.k[0] = j->t[i][0];
         memcpy(&pc.size[2], &j->t[i][1], 4);
@@ -364,6 +372,7 @@ void made_record(ps5xr_session *s, VkCommandBuffer cb, const made_job *j)
         pass(s, cb, DRAW, in, m->field.one[LEVELS - 1], m->half[idle].one[0], buf, s->eye_w, s->eye_h, &pc);
         sync(s, cb);
     }
+    part_done(s, cb, j, MADE_DRAWN);
 }
 
 turn_found made_read(ps5xr_session *s)

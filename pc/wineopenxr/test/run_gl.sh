@@ -12,7 +12,7 @@ out=${GL_TEST_OUT:-${TMPDIR:-/tmp}/gvr-gl-test}
 mkdir -p "$out"
 x86_64-w64-mingw32-gcc -O1 -Wall -Wno-unused-function -Wno-cast-function-type -std=gnu11 -I"$here" -I"$here/pe" -I"$here/include" \
     -I"$ps5xr/third_party/openxr/include" -I"${RADV_INCLUDE:-$pcvr/refs/Vulkan-Headers/include}" \
-    -o "$out/gl_test.exe" "$here/test/gl_test.c" -lgdi32 -ldxgi -ldxguid -luuid -static-libgcc
+    -o "$out/gl_test.exe" "$here/test/gl_test.c" -lgdi32 -ld3d11 -ldxgi -ldxguid -luuid -static-libgcc
 cp "$dxvk/d3d11.dll" "$dxvk/d3d10core.dll" "$out/"
 cd "$out"
 WINEDEBUG=-all WINEDLLOVERRIDES="d3d11,d3d10core=n,b" timeout 120 "$wine_root/bin/wine" gl_test.exe | tr -d '\r'

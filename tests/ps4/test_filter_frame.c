@@ -28,10 +28,12 @@ static u64 clock_stub(void) { return g_clock += 10; }
 static int usleep_stub(u32 us) { g_clock += us; return 0; }
 u64 (*sceKernelGetProcessTime)(void) = clock_stub;
 int (*sceKernelUsleep)(u32) = usleep_stub;
-static int g_allocs;
+static int g_allocs, g_no_memory;
 void *vr2_dalloc(size_t size, size_t align) {
   void *p = 0;
   g_allocs++;
+  if (g_no_memory)
+    return 0;
   return posix_memalign(&p, align, size) == 0 ? memset(p, 0, size) : 0;
 }
 int gen1_queue_ready(void) { return 1; }
@@ -127,8 +129,57 @@ static void reset(float sharp, float fxaa) {
   g_submits = g_dispatches = g_allocs = 0;
 }
 
+/* Blood & Truth's pictures (747): the size goes with how busy the GPU is, tiling 14, the pitch with the size */
+static const u32 k_bt[][3] = {{1920, 2160, 1920}, {1824, 2064, 1920}, {1920, 2160, 1920}, {1856, 2080, 1920}, {1792, 2016, 1792},
+                              {1696, 1904, 1792}, {1648, 1856, 1664}, {1920, 2160, 1920}};
+#define NBT (int)(sizeof k_bt / sizeof k_bt[0])
+static void bt_frame(struct vr_frame *f, int i) {
+  frame(f, 0xe780fc0000, 0xe782450000, k_bt[i][0], k_bt[i][1], LAYER_EYES);
+  for (int e = 0; e < 2; e++)
+    f->layer[0].tsharp[e][3] = (9u << 28) | (14u << 20), f->layer[0].tsharp[e][4] = (k_bt[i][2] - 1) << 13;
+}
+/* the copy a frame was filtered through lies inside the memory taken for it */
+static int copy_fits(void) {
+  const struct slot *s = slot(g_f.seq % NSLOT);
+  const u32 *t = s->k[0][0].dst;
+  const u64 at = ((u64)t[0] | (u64)(t[1] & 0xff) << 32) << 8;
+  const u64 bytes = (u64)(((t[4] >> 13) & 0x3fff) + 1) * ((((t[2] >> 14) & 0x3fff) + 1 + 255) & ~255u) * 4;
+  return at == (u64)g_f.tmp && bytes <= g_f.tmp_size && !memcmp(s->k[0][1].src, t, 32) && !memcmp(s->k[1][0].dst, t, 32);
+}
+
 int main(void) {
   struct vr_frame f;
+
+  /* a game that changes its pictures' size as it runs: 747's log had 19 to 896 of 900 frames sharpened, by how long the
+   * size stayed what it was at the first one, so the sharpening came and went in the picture */
+  for (int first = 0; first < 2; first++) { /* the largest size first, then the smallest */
+    int done = 0, fit = 0;
+    reset(0.75f, 0);
+    for (int i = 0; i < NBT * 5; i++, g_clock += 11111) {
+      const int before = g_submits;
+      bt_frame(&f, first ? NBT - 2 - i % (NBT - 1) : i % NBT);
+      filter_frame(&f, f.layer[0].tsharp[0][2] & 0x3fff, 4000);
+      done += g_submits == before + 1, fit += copy_fits();
+    }
+    printf("  %d of %d frames sharpened, %d inside the copy's memory, %d pieces of memory taken\n", done, NBT * 5, fit, g_allocs);
+    EXPECT(first ? "sizes that grow from the smallest: every frame is sharpened" : "sizes that change: every frame is sharpened",
+           done == NBT * 5 && fit == done);
+    EXPECT("  and little memory is taken for it", g_allocs <= (first ? 4 : 2));
+  }
+  /* no memory for a larger copy: those frames as they are, the smaller ones still sharpened, and it isn't asked for again and again */
+  reset(0.75f, 0);
+  bt_frame(&f, 6), filter_frame(&f, 1648, 1856);
+  g_no_memory = 1;
+  int large = 0, small = 0, asked = g_allocs;
+  for (int i = 0; i < 20; i++, g_clock += 11111) {
+    int before = g_submits;
+    bt_frame(&f, 0), filter_frame(&f, 1920, 2160), large += g_submits - before;
+    before = g_submits;
+    bt_frame(&f, 6), filter_frame(&f, 1648, 1856), small += g_submits - before;
+  }
+  g_no_memory = 0;
+  EXPECT("no memory for a larger picture: only that one is left alone", large == 0 && small == 20 && g_allocs - asked <= 2);
+
   reset(0, 0);
   frame(&f, 0x10000000, 0x20000000, 1440, 1536, LAYER_EYES);
   for (int i = 0; i < 10; i++)

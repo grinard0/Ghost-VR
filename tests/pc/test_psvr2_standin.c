@@ -94,9 +94,24 @@ int sceKernelSendNotificationRequest(int device, const void *request, size_t siz
     snprintf(last_told, sizeof last_told, "%s", (const char *)request + 45);
     return 0;
 }
+/* the tracker's room: a 3 x 2.4 m outline of five corners on the floor, given only to a caller with the right struct */
+static int room_rc, room_calls;
+static int room_call(void *out)
+{
+    room_calls++;
+    uint32_t *head = out;
+    float *at = (float *)out + 2;
+    if (head[0] != 0xc08) return (int)0x8a740006;
+    if (room_rc) return room_rc;
+    static const float c[5][3] = {{-1.5f, .02f, -1.2f}, {0, .02f, -1.2f}, {1.5f, .02f, -1.2f}, {1.5f, .02f, 1.2f}, {-1.5f, .02f, 1.2f}};
+    head[1] = 5;
+    memcpy(at, c, sizeof c);
+    return 0;
+}
 int sceKernelDlsym(int handle, const char *name, void **out)
 {
     (void)handle;
+    if (!strcmp(name, "sceVrTracker2GetPlayAreaBoundaryGeometry")) { *out = (void *)room_call; return 0; }
     if (!strcmp(name, "sceHmd2GetFieldOfViewWithoutHandle")) { *out = (void *)fov_call; return 0; }
     if (!strcmp(name, "sceHmd2GetDeviceInformation")) { *out = (void *)devinfo_call; return 0; }
     if (!strcmp(name, "sceVrTracker2GetResult")) { *out = (void *)result_call; return 0; }
@@ -231,6 +246,57 @@ int main(void)
     psvr2_inject(2, 0, NULL, -1, NULL, 0);
     psvr2_head(0, &dev, NULL, NULL, NULL);
     CHECK("head off: the tracker's", near(dev.quat[3], 1));
+    /* it walks: up from the headset's place to standing height over 1.5 s, the turn kept */
+    memset(&p, 0, sizeof p);
+    p.quat[3] = 1;
+    psvr2_inject(2, 1, &p, -1, NULL, g_now + 60000000);
+    psvr2_head(0, &dev, NULL, NULL, NULL);
+    const float up[3] = {0.7f, 1.6f, -0.9f};
+    memcpy(p.pos, up, 12);
+    psvr2_inject(2 | PSVR2_INJECT_PLACE | PSVR2_INJECT_OVER(1500), 1, &p, -1, NULL, g_now + 60000000);
+    psvr2_head(0, &dev, NULL, lv, NULL);
+    CHECK("a walk begins at the headset", near(dev.pos[0], 0.2f) && near(dev.pos[1], 1.3f) && near(dev.pos[2], -0.4f));
+    later(750000);
+    psvr2_head(0, &dev, eyes, lv, NULL);
+    CHECK("half way there, moving", near(dev.pos[1], 1.45f) && lv[0] > 0.4f && lv[2] < -0.4f);
+    CHECK("the eyes walk along", near((eyes[0].pos[1] + eyes[1].pos[1]) / 2, dev.pos[1]));
+    later(1000000);
+    psvr2_head(0, &dev, NULL, lv, NULL);
+    CHECK("there, still", near(dev.pos[0], 0.7f) && near(dev.pos[1], 1.6f) && near(dev.pos[2], -0.9f) && lv[0] == 0);
+    p.quat[1] = s, p.quat[3] = c, p.pos[0] = 9;
+    psvr2_inject(2 | PSVR2_INJECT_OVER(400), 1, &p, -1, NULL, g_now + 60000000);
+    later(500000);
+    psvr2_head(0, &dev, NULL, NULL, NULL);
+    CHECK("a turn keeps the place", near(dev.pos[0], 0.7f) && 2 * atan2f(dev.quat[1], dev.quat[3]) * 57.29578f > 44.9f);
+    /* a hand: placed, then a punch; a button pressed in the middle doesn't stop it */
+    psvr2_controller hand;
+    psvr2_pose hp = {.pos = {0.2f, 1.3f, -0.5f}, .quat = {0, 0, 0, 1}};
+    psvr2_inject(1, 1, &hp, 0, NULL, g_now + 60000000);
+    memset(&hand, 0, sizeof hand);
+    psvr2_get_controller(1, 0, &hand);
+    CHECK("a hand placed at once", near(hand.pose.pos[2], -0.5f) && hand.tracked && hand.lin_vel[2] == 0);
+    hp.pos[2] = -1.05f;
+    psvr2_inject(1 | PSVR2_INJECT_OVER(120), 1, &hp, 0, NULL, g_now + 60000000);
+    later(60000);
+    psvr2_controller in = {.buttons = PSVR2_BTN_GRIP};
+    psvr2_inject(1, 1, &hp, 1, &in, g_now + 60000000);
+    psvr2_get_controller(1, 0, &hand);
+    CHECK("a punch half way", near(hand.pose.pos[2], -0.775f) && hand.lin_vel[2] < -6 && (hand.buttons & PSVR2_BTN_GRIP));
+    later(100000);
+    psvr2_get_controller(1, 0, &hand);
+    CHECK("the punch landed", near(hand.pose.pos[2], -1.05f) && hand.lin_vel[2] == 0);
+    psvr2_inject(1, 0, NULL, 0, NULL, 0);
+    /* the room: the system's outline as x and z, its answer when it has none, and the run's stand-in room instead */
+    float xz[2 * PSVR2_ROOM_CORNERS];
+    int rc = 5, n = psvr2_play_area(xz, PSVR2_ROOM_CORNERS, &rc);
+    CHECK("the system's outline", n == 5 && rc == 0 && near(xz[0], -1.5f) && near(xz[1], -1.2f) && near(xz[6], 1.5f) && near(xz[7], 1.2f));
+    CHECK("no more corners than asked for", psvr2_play_area(xz, 3, &rc) == 3);
+    room_rc = (int)0x8a740009;
+    CHECK("no outline: the system's answer", psvr2_play_area(xz, PSVR2_ROOM_CORNERS, &rc) == 0 && rc == (int)0x8a740009);
+    const float mine[8] = {-1, -1, 1, -1, 1, 1, -1, 1};
+    const int asked = room_calls;
+    psvr2_inject_play_area(mine, 4);
+    CHECK("the run's room", psvr2_play_area(xz, PSVR2_ROOM_CORNERS, &rc) == 4 && rc == 0 && !memcmp(xz, mine, sizeof mine) && room_calls == asked);
     /* the run ends */
     psvr2_inject(2, 1, &p, -1, NULL, g_now + 60000000);
     unlink(STANDIN_FILE);
@@ -238,6 +304,8 @@ int main(void)
     CHECK("no file: not worn", psvr2_worn() == 0);
     psvr2_head(0, &dev, NULL, NULL, NULL);
     CHECK("no file: no stand-in head", near(dev.quat[3], 1));
+    room_rc = 0;
+    CHECK("no file: the system's room", psvr2_play_area(xz, PSVR2_ROOM_CORNERS, &rc) == 5);
     file(now - 10);
     later(1100000);
     CHECK("a file whose time is up: not worn", psvr2_worn() == 0);

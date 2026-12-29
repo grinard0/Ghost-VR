@@ -1,10 +1,21 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index ff783812a52f1f0c6bbcebf9a5d53b5a8cd75ab0..03c90986f05031458984011dda26efad1b3494ef 100644
+index ff783812a52f1f0c6bbcebf9a5d53b5a8cd75ab0..269e6e02c5449eb07cea5a9b837fac71f02f1ffd 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,22 @@
+@@ -1,5 +1,33 @@
  # Changelog
  
++## Unreleased: unpacking beside a page full of pictures
++
++- An extraction in the app takes back the memory of pictures nothing shows on the next frame. The cache was trimmed
++  only while a page still waited for a picture, so on a page that had them all `Archives.extract` failed with "Not
++  enough memory to extract." on a 192 MiB heap.
++- It asks for what the archive's own headers say its decoder takes, plus 4 MiB, where it always asked for the 64 MiB
++  the preflight admits: a ZIP of stored and Deflate files, a 7z and a plain RAR5 now need a few MiB. The rest still
++  ask for 64.
++- A picture host on a port of its own that was once unreachable no longer fails every later load, and an address is
++  never looked up over DNS over HTTPS.
++
 +## Unreleased: long lists
 +
 +- `VirtualList` takes a `control` ref: `focusIndex(index, focusKey)` scrolls to an item that isn't mounted and focuses it.
@@ -235,7 +246,7 @@ index 27b180880608c941484f5d4274381f73594e424f..6cd320f4ac92b2ab232ee27fb806ef3b
  add_executable(ps5-react-text-test EXCLUDE_FROM_ALL ../../tools/tests/text_client.cpp ../shared/text_shaper.cpp "${APP_GENERATED}/assets.generated.c")
  target_compile_features(ps5-react-text-test PRIVATE cxx_std_20)
 diff --git a/native/desktop/host.cpp b/native/desktop/host.cpp
-index bb0bb809ec1570d3de00a979ef2703ee8c4f46d0..26a49e55c5775cf2d96788116ace152a05c549e8 100644
+index bb0bb809ec1570d3de00a979ef2703ee8c4f46d0..d245f99e983d7d752b7f87f3f097c77a197af565 100644
 --- a/native/desktop/host.cpp
 +++ b/native/desktop/host.cpp
 @@ -136,6 +136,7 @@ struct Host {
@@ -273,6 +284,23 @@ index bb0bb809ec1570d3de00a979ef2703ee8c4f46d0..26a49e55c5775cf2d96788116ace152a
          if (!dispatch(held_action)) return false;
        }
      }
+@@ -426,6 +429,7 @@ struct Host {
+     // From the previous frame's step to this one's, so the frame time includes the swap's vsync wait
+     // (from the end of the previous frame, it was only the few ms since that wait).
+     const std::int64_t step_us = now_us();
++    ps5_react_settle_images();
+     const bool stepped = ps5_react_frame(er_runtime_context(), std::min(50.0, (step_us - previous_step_us) / 1000.0));
+     previous_step_us = step_us;
+     er_perf_phase_end(ER_PERF_PHASE_JS);
+@@ -953,7 +957,7 @@ int main(int argc, char** argv) {
+ 
+ void archives::trace(const char*, const char*) {}
+ std::size_t archives::pipeline_bytes() { return 32 * 1024 * 1024; }
+-bool archives::hold_memory(bool hold) { images::hold_memory(hold); return true; }
++bool archives::hold_memory(bool hold, std::uint64_t) { images::hold_memory(hold); return true; }
+ bool archives::downloading() { return network::downloading(); }
+ bool archives::download_progress(const std::string& path, std::uint64_t& prefix, std::uint64_t& total) {
+   return network::progress_of(path, prefix, total);
 diff --git a/native/ps5/fcntl_compat.c b/native/ps5/fcntl_compat.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6d189fdd04de1dbc7ac9a13d3c74f92ea0f725b
@@ -478,9 +506,35 @@ index 0000000000000000000000000000000000000000..e9283e136cbdd162487c2624b31add97
 +    return by_path(path, st);
 +}
 diff --git a/native/ps5/native_host.cpp b/native/ps5/native_host.cpp
-index 6a4b0fa8014a56aebc79250232df67fc2c069aa1..836a24c1e1b2c36c76f7c9f1714ba077cf318786 100644
+index 6a4b0fa8014a56aebc79250232df67fc2c069aa1..9667c780113cd9270a26ce7c6530cf5942acfa89 100644
 --- a/native/ps5/native_host.cpp
 +++ b/native/ps5/native_host.cpp
+@@ -78,9 +78,9 @@ std::size_t archives::pipeline_bytes() {
+   return live + 64 * MiB + ring + 16 * MiB <= size ? ring : 0;
+ }
+ // The image caches drop to their low budgets for an in-process extraction (the render thread trims
+-// within a frame or two; images on screen stay), then the heap must still hold the decoder budget and
+-// the margin. pipeline_bytes() sizes the ring from what is left after the trim.
+-bool archives::hold_memory(bool hold) {
++// within a frame or two; images on screen stay), then the heap must still hold what the archive's decoder
++// takes and the margin. pipeline_bytes() sizes the ring from what is left after the trim.
++bool archives::hold_memory(bool hold, std::uint64_t decoder) {
+   images::hold_memory(hold);
+   if (!hold) return true;
+   for (int i = 0; i < 25 && images::memory().decoded > images::kLowCacheBytes; ++i) usleep(10'000);
+@@ -88,9 +88,9 @@ bool archives::hold_memory(bool hold) {
+   std::size_t size = 0, live = 0, peak = 0, blocks = 0, failures = 0;
+   hui_heap_capacity(&size, nullptr, nullptr);
+   hui_heap_stats(&live, &peak, &blocks, &failures);
+-  const bool room = !size || live + 64 * MiB + 16 * MiB <= size;
+-  async_log::write("[PS5-REACT] extraction memory: heap=%zu/%zuMiB img decoded=%zuKiB room=%d", live >> 20, size >> 20,
+-                   images::memory().decoded >> 10, room);
++  const bool room = !size || live + decoder + 16 * MiB <= size;
++  async_log::write("[PS5-REACT] extraction memory: heap=%zu/%zuMiB decoder=%lluMiB img decoded=%zuKiB room=%d", live >> 20, size >> 20,
++                   static_cast<unsigned long long>(decoder >> 20), images::memory().decoded >> 10, room);
+   return room;
+ }
+ bool archives::downloading() { return network::downloading(); }
 @@ -341,6 +341,7 @@ bool run_proof() {
    TourReport tour;
    bool gpu = false, gpu_timer = false, touring = false;
@@ -510,6 +564,14 @@ index 6a4b0fa8014a56aebc79250232df67fc2c069aa1..836a24c1e1b2c36c76f7c9f1714ba077
        pad.tick(static_cast<float>(now - previous) / 1000000.0f);
        host_platform_tick(now);
        ps5_react_set_gamepad(gamepad_state(input));
+@@ -535,6 +543,7 @@ bool run_proof() {
+       const std::int64_t vblank_us = 1000000 / refresh_hz;
+       const std::int64_t vblanks = std::max<std::int64_t>(1, (now - previous + vblank_us / 2) / vblank_us);
+       const double elapsed_ms = vblanks * 1000.0 / refresh_hz;
++      ps5_react_settle_images();
+       ok = ps5_react_frame(er_runtime_context(), elapsed_ms);
+       er_perf_phase_end(ER_PERF_PHASE_JS);
+       if (!ok) {
 diff --git a/native/ps5/network_platform.cpp b/native/ps5/network_platform.cpp
 index ac586e47a8ff5ab945b3c61872674b9c63554264..203fd6ec153a1cbbe31826f835acae4109155f37 100644
 --- a/native/ps5/network_platform.cpp
@@ -618,6 +680,19 @@ index 2bcfdc7e43894ea849cd9cf3194dc2a94351fcb1..2608f05d2c918f065d4ed9b43b9542ce
  }
  
  inline bool plain_directory(const std::string& path) {
+diff --git a/native/service/platform.cpp b/native/service/platform.cpp
+index e5de44c659f6beab2c814f636d72cb3c24ee7545..d0472c16774512072f9e6d01843f1cd6e5628c10 100644
+--- a/native/service/platform.cpp
++++ b/native/service/platform.cpp
+@@ -308,7 +308,7 @@ bool list_directory(const char* path, void (*visit)(const char*, void*), void* u
+ void trace(const char* step, const char*) { async_log::write("archive %s", step); }
+ // No renderer or image cache shares this process, but a game may be running beside it.
+ std::size_t pipeline_bytes() { return 8 * 1024 * 1024; }
+-bool hold_memory(bool) { return true; }
++bool hold_memory(bool, std::uint64_t) { return true; }
+ bool downloading() { return network::downloading(); }
+ bool download_progress(const std::string& path, std::uint64_t& prefix, std::uint64_t& total) {
+   return network::progress_of(path, prefix, total);
 diff --git a/native/shared/actions.hpp b/native/shared/actions.hpp
 index 0eba446f04fb35d30da82e29f5032066d7b4bf67..4c2de914087721f1cf06b7b51358f4989c724671 100644
 --- a/native/shared/actions.hpp
@@ -633,8 +708,97 @@ index 0eba446f04fb35d30da82e29f5032066d7b4bf67..4c2de914087721f1cf06b7b51358f498
 +constexpr unsigned repeat_interval_ms(unsigned repeats) {
 +  return repeats < 6 ? 110 : repeats < 14 ? 90 : repeats < 26 ? 72 : 58;
 +}
+diff --git a/native/shared/archive_preflight.cpp b/native/shared/archive_preflight.cpp
+index 8ae7221dba628f103645bc97d3046a3c88db3581..808869bf5fc170bfd1d5c21be6c1768bbd352670 100644
+--- a/native/shared/archive_preflight.cpp
++++ b/native/shared/archive_preflight.cpp
+@@ -35,8 +35,7 @@ namespace {
+ // inside libarchive aborts the app. 64 MiB fits that floor because an app's
+ // queue never downloads while it extracts (downloads alone peak past 100 MiB), and it admits 7-Zip ultra
+ // and WinRAR 7's default 32 MB dictionary, which libarchive doubles. Only archive-declared windows count;
+-// fixed decoder state (bzip2's 3.6 MiB, LZMA's 30 KiB) does not.
+-constexpr std::uint64_t max_decoder_memory = 64ULL * 1024 * 1024;
++// fixed decoder state (bzip2's 3.6 MiB, LZMA's 30 KiB) does not. The limit is max_decoder_memory.
+ constexpr std::uint64_t mib = 1024 * 1024;
+ constexpr std::uint64_t unbounded = UINT64_MAX;
+ constexpr unsigned max_coders = 64;
+@@ -570,6 +569,7 @@ std::string check(Volumes& in, bool partial, Declared& declared) {
+     }
+   }
+   declared.rar_in_app = plain && ended && fits(memory).empty();
++  if (declared.rar_in_app) declared.memory = memory;
+   declared.rar_total = total;
+   if (!fits(memory).empty()) declared.rar_window = memory / 2;
+   return fits(memory);
+@@ -646,8 +646,9 @@ std::uint64_t entry_window(Volumes& in, unsigned method, std::uint64_t local) {
+   return little_endian(start.data() + 5, 4);
+ }
+ 
+-// Returns false when the stream has no central directory, i.e. libarchive will not read it as ZIP.
+-bool check(Volumes& in, std::string& refusal) {
++// Returns false when the stream has no central directory, i.e. libarchive will not read it as ZIP. `memory` is the
++// largest window its entries declare (0 on entry).
++bool check(Volumes& in, std::string& refusal, std::uint64_t& memory) {
+   const auto tail_size = std::min(in.size(), end_size + max_comment);
+   std::vector<unsigned char> tail(tail_size);
+   if (tail_size < end_size || !in.read(in.size() - tail_size, tail.data(), tail.size())) return false;
+@@ -675,7 +676,7 @@ bool check(Volumes& in, std::string& refusal) {
+     refusal = too_many_entries;
+     return true;
+   }
+-  std::uint64_t at = base + directory_at, memory = 0;
++  std::uint64_t at = base + directory_at;
+   for (std::uint64_t entry = 0; entry < entries; ++entry) {
+     std::array<unsigned char, 46> central{};
+     if (!in.read(at, central.data(), central.size()) || little_endian(central.data(), 4) != central_signature) {
+@@ -733,13 +734,20 @@ std::string preflight(const std::vector<std::string>& sources, Declared& declare
+   in.read(0, magic.data(), static_cast<std::size_t>(std::min<std::uint64_t>(magic.size(), in.size())));
+   // libarchive searches executables for an embedded archive, which these checks do not follow.
+   if (starts_with(magic, "MZ") || starts_with(magic, "\x7F" "ELF")) return "Self-extracting archives are not supported.";
+-  if (starts_with(magic, "7z\xBC\xAF\x27\x1C")) return seven_zip::check(in, declared.seven_zip_memory);
++  if (starts_with(magic, "7z\xBC\xAF\x27\x1C")) {
++    const auto refusal = seven_zip::check(in, declared.seven_zip_memory);
++    if (refusal.empty()) declared.memory = declared.seven_zip_memory;
++    return refusal;
++  }
+   if (starts_with(magic, rar5::signature)) return rar5::check(in, false, declared);
+   if (starts_with(magic, rar4::signature)) return rar4::check(in, false);
+   // Compression around a TAR: only the outer layer is checked.
+   if (const auto window = std::max({xz_window(in, 0), zstd_window(in, 0), lzip_window(in)})) return fits(window);
+   std::string refusal;
+-  if (zip::check(in, refusal)) return refusal;
++  if (std::uint64_t memory = 0; zip::check(in, refusal, memory)) {
++    if (refusal.empty()) declared.memory = memory;
++    return refusal;
++  }
+   if (starts_with(magic, "PK\x03\x04")) return malformed;
+   return fits(lzma_alone_window(in));
+ }
+diff --git a/native/shared/archive_preflight.hpp b/native/shared/archive_preflight.hpp
+index 71a3e6d73d248b8b63c3a4c0297c431a20efeadd..982e46fdb224e535fe8bcd6853e17a06171d21e8 100644
+--- a/native/shared/archive_preflight.hpp
++++ b/native/shared/archive_preflight.hpp
+@@ -10,6 +10,8 @@ namespace archives {
+ // Reads the archive headers before libarchive does and returns why the archive must be refused, or an
+ // empty string when its declared decoder windows fit the console's memory budget.
+ std::string preflight(const std::vector<std::string>& sources);
++// The most decoder memory an archive may declare and still be extracted in the app.
++inline constexpr std::uint64_t max_decoder_memory = 64ULL * 1024 * 1024;
+ // What the headers say about who can extract the archive.
+ struct Declared {
+   // The decoder memory a 7z's folders declare (the largest, as they decode one at a time), 0 when its headers
+@@ -26,6 +28,9 @@ struct Declared {
+   // The largest dictionary of a RAR5 refused for the app heap's memory alone, 0 otherwise: rar-extract, which
+   // holds it once where libarchive holds it twice, can take it.
+   std::uint64_t rar_window = 0;
++  // What decoding it in the app takes at once: a ZIP's or 7z's largest window, or an in-app RAR5's (rar_in_app).
++  // Where the headers don't tell, the most the preflight admits.
++  std::uint64_t memory = max_decoder_memory;
+ };
+ std::string preflight(const std::vector<std::string>& sources, Declared& declared);
+ struct Inspection { std::string kind, refusal, game = {}; std::uint32_t unit = 0; std::string title = {}; bool unknown = false; };
 diff --git a/native/shared/archives.cpp b/native/shared/archives.cpp
-index 3135c8a1dcb6d28d4f46244301780b624aa6f2c8..012358af5e0ed5aac59ef1e2abb1e64bc0d7a17e 100644
+index 3135c8a1dcb6d28d4f46244301780b624aa6f2c8..1df126c653daea17e8b8734e6f454de6322e653b 100644
 --- a/native/shared/archives.cpp
 +++ b/native/shared/archives.cpp
 @@ -163,10 +163,11 @@ bool plain_directory(const std::string& path) {
@@ -651,7 +815,21 @@ index 3135c8a1dcb6d28d4f46244301780b624aa6f2c8..012358af5e0ed5aac59ef1e2abb1e64b
  }
  // eboot.bin and the game's ELF modules by name, since archives made on Windows carry no permissions, or
  // any file the archive marks executable.
-@@ -574,7 +575,7 @@ std::string extract(Job& job, archive* archive, const std::string& staging, Rece
+@@ -490,8 +491,11 @@ void use_utf8_names() {
+ }
+ // The host's memory hold for the libarchive path, released once the archive is freed.
+ struct MemoryHold {
+-  const bool room = hold_memory(true);
+-  ~MemoryHold() { hold_memory(false); }
++  const bool room;
++  // The fixed state no header declares (bzip2's 3.6 MiB, the read blocks) comes on top of the window.
++  explicit MemoryHold(std::uint64_t window)
++      : room(hold_memory(true, std::min<std::uint64_t>(window + 4 * 1024 * 1024, max_decoder_memory))) {}
++  ~MemoryHold() { hold_memory(false, 0); }
+ };
+ // RAR5 and RAR 1.5-4 signatures.
+ constexpr std::array<std::string_view, 2> rar_signatures{std::string_view("Rar!\x1A\x07\x01\x00", 8), std::string_view("Rar!\x1A\x07\x00", 7)};
+@@ -574,7 +578,7 @@ std::string extract(Job& job, archive* archive, const std::string& staging, Rece
        made.insert(target);
        continue;
      }
@@ -660,6 +838,57 @@ index 3135c8a1dcb6d28d4f46244301780b624aa6f2c8..012358af5e0ed5aac59ef1e2abb1e64b
      if (fd < 0) return std::strerror(errno);
      std::string digest;
      std::uint32_t crc = 0;
+@@ -924,10 +928,11 @@ bool fetch_tail(Job& job, const std::string& path, std::uint64_t& offset) {
+   trace("7z headers fetched, bytes", std::to_string(bytes.size()).c_str());
+   return true;
+ }
+-// Extracts with libarchive in this process, on the app's heap; `checksums` as in extract().
+-void extract_in_app(Job& job, const std::string& staging, Receipt& receipt, std::string& error,
++// Extracts with libarchive in this process, on the app's heap, `window` bytes of it for the decoder
++// (Declared::memory); `checksums` as in extract().
++void extract_in_app(Job& job, const std::string& staging, Receipt& receipt, std::string& error, std::uint64_t window,
+                     const std::vector<std::uint32_t>* checksums = nullptr) {
+-  const MemoryHold memory;
++  const MemoryHold memory(window);
+   std::unique_ptr<Rar5PasswordReader> decrypted;
+   auto* archive = open_archive(job, error, decrypted);
+   if (!memory.room) error = no_memory;
+@@ -1153,7 +1158,7 @@ void run(const std::shared_ptr<Job>& pointer) {
+       std::lock_guard lock(job.mutex);
+       job.snapshot.total = std::min(declared.rar_total, request.max_bytes);
+     }
+-    extract_in_app(job, staging, receipt, error, &declared.rar_checksums);
++    extract_in_app(job, staging, receipt, error, declared.memory, &declared.rar_checksums);
+     if (!error.empty() && !job.cancelled) {
+       // Without a worker, the reason libarchive gave stands.
+       const auto reason = std::exchange(error, {});
+@@ -1169,7 +1174,7 @@ void run(const std::shared_ptr<Job>& pointer) {
+     // libarchive tries it here only when the worker cannot start, and takes one with a password, which the
+     // worker does not read.
+   } else {
+-    extract_in_app(job, staging, receipt, error);
++    extract_in_app(job, staging, receipt, error, declared.memory);
+   }
+   // A RAR worker from before the "s" line never said it was finishing.
+   if (error.empty() && !job.cancelled) enter(job, "finishing");
+diff --git a/native/shared/archives.hpp b/native/shared/archives.hpp
+index 7e2f8a12a63defb3d1f4b2408663a6b23bf64a53..a99c952cb710ea7651477990b8ce34a19496cb2a 100644
+--- a/native/shared/archives.hpp
++++ b/native/shared/archives.hpp
+@@ -37,10 +37,10 @@ bool list_directory(const char* path, void (*visit)(const char* name, void* user
+ void trace(const char* step, const char* detail = "");
+ // Bytes the host lets one extraction hold for buffered writes; under 1 MiB, files are written inline.
+ std::size_t pipeline_bytes();
+-// Called with true before an in-process (libarchive) extraction opens its archive and with false after
+-// it ends. The host frees what it can for it; false means the heap lacks room even for inline writes,
++// Called with true before an in-process (libarchive) extraction opens its archive, with the bytes its decoder
++// takes, and with false after it ends. The host frees what it can for it; false means the heap lacks room even for inline writes,
+ // and the job fails with no_memory instead of the title running out of heap.
+-bool hold_memory(bool hold);
++bool hold_memory(bool hold, std::uint64_t decoder);
+ inline constexpr const char* no_memory = "Not enough memory to extract.";
+ // True while the host downloads a file; a RAR extraction then leaves it more cores. Cheap, any thread.
+ bool downloading();
 diff --git a/native/shared/host_api.cpp b/native/shared/host_api.cpp
 index f6153544de7d83ae8f8a277c3222692ba172f8d7..008166da739e9e59e6d942d0f7337a2bc8b79e7b 100644
 --- a/native/shared/host_api.cpp
@@ -731,7 +960,7 @@ index f6153544de7d83ae8f8a277c3222692ba172f8d7..008166da739e9e59e6d942d0f7337a2b
  }
  
 diff --git a/native/shared/host_api.hpp b/native/shared/host_api.hpp
-index 08fdcb98edc4d426bd12ffa52648daaf66046e3e..7397a1a7e8968a8e809231e8439e897349315b81 100644
+index 08fdcb98edc4d426bd12ffa52648daaf66046e3e..e2bad338e95257871923b31efb1b497f1db5d060 100644
 --- a/native/shared/host_api.hpp
 +++ b/native/shared/host_api.hpp
 @@ -99,7 +99,12 @@
@@ -748,8 +977,29 @@ index 08fdcb98edc4d426bd12ffa52648daaf66046e3e..7397a1a7e8968a8e809231e8439e8973
  //   text.setLanguage(tag)          ABI v6; BCP 47 language for runtime text (Han glyph forms,
  //                                  shaping); defaults to the system language
  //   shader.create(source)          ABI v10; layer ID for a GLSL 410 core fragment shader (a missing
+@@ -222,6 +227,8 @@ JSValue ps5_react_network_api(JSContext* ctx);
+ JSValue ps5_react_image_api(JSContext* ctx);
+ // Starts the image workers (after network::start) with the disk cache in the app's data directory.
+ bool ps5_react_start_images();
++// Once a frame: gives an extraction the memory of the images nothing shows (images::settle).
++void ps5_react_settle_images();
+ // Unregisters every remote image from the engine, then stops the image workers and frees them.
+ void ps5_react_stop_images();
+ // ABI v5: sounds the app imports (baked by tools/bundle.mjs), mixed on an audio thread.
+diff --git a/native/shared/image_api.cpp b/native/shared/image_api.cpp
+index 2eef62081337d526094dc9c1b0403f8f3f753a7a..377272aa5138496431ac310d6e8f18c5864b0860 100644
+--- a/native/shared/image_api.cpp
++++ b/native/shared/image_api.cpp
+@@ -132,6 +132,7 @@ bool ps5_react_start_images() {
+   return images::start(host::resolve_path("/cache0/images", cache, sizeof cache) ? cache : "");
+ }
+ 
++void ps5_react_settle_images() { images::settle(unregister); }
+ void ps5_react_stop_images() { images::stop(unregister); }
+ 
+ JSValue ps5_react_image_api(JSContext* ctx) {
 diff --git a/native/shared/image_loader.cpp b/native/shared/image_loader.cpp
-index 93831212fb8d12c5c25fc0b793d04d5f41be532d..808bba74d9ce7b51d72a42beac7144796c837f8b 100644
+index 93831212fb8d12c5c25fc0b793d04d5f41be532d..1bdea09c7f07be13a3de3837c525404087489848 100644
 --- a/native/shared/image_loader.cpp
 +++ b/native/shared/image_loader.cpp
 @@ -71,6 +71,8 @@ void* stb_realloc(void* address, std::size_t size) {
@@ -853,8 +1103,87 @@ index 93831212fb8d12c5c25fc0b793d04d5f41be532d..808bba74d9ce7b51d72a42beac714479
    std::vector<File> files_;
    std::size_t total_ = 0;
  };
+@@ -649,11 +681,7 @@ public:
+       out.push_back(report(*entry));
+       over_budget_ = over_budget_ || entry->pixels;
+     }
+-    // A lower budget (memory held, heap pressure) trims at once; a higher one waits for new images.
+-    const std::size_t budget = low_memory() ? std::min(cache_bytes.load(), kLowCacheBytes) : cache_bytes.load();
+-    const bool lowered = budget < budget_;
+-    budget_ = budget;
+-    if (over_budget_ || lowered) trim(evict);
++    apply_budget(evict);
+     std::uint64_t cached = 0, pinned = 0;
+     for (const auto& [id, entry] : by_id_)
+       if (entry->reported && entry->pixels) { ++cached; pinned += entry->refs ? 1 : 0; }
+@@ -662,6 +690,10 @@ public:
+     return out;
+   }
+ 
++  void settle(void (*evict)(std::uint32_t)) {
++    if (holds > 0 && budget_ > kLowCacheBytes) apply_budget(evict);
++  }
++
+   bool evict_unused(std::uint32_t keep, void (*evict)(std::uint32_t)) {
+     EntryPtr oldest;
+     for (const auto& [id, entry] : by_id_)
+@@ -690,6 +722,14 @@ private:
+     by_id_.erase(entry.id);
+   }
+ 
++  // A lower budget (memory held, heap pressure) trims at once; a higher one waits for new images.
++  void apply_budget(void (*evict)(std::uint32_t)) {
++    const std::size_t budget = low_memory() ? std::min(cache_bytes.load(), kLowCacheBytes) : cache_bytes.load();
++    const bool lowered = budget < budget_;
++    budget_ = budget;
++    if (over_budget_ || lowered) trim(evict);
++  }
++
+   // Evicts unused images, least recently used first, until the cache fits its budget.
+   void trim(void (*evict)(std::uint32_t)) {
+     over_budget_ = false;
+@@ -883,8 +923,11 @@ private:
+     // the host's, or nothing at all. The host switches to DoH, then to the second DoH server, and the
+     // load retries.
+     const std::string host = host_of(t.url);
+-    const bool blocked = result == CURLE_COULDNT_CONNECT || result == CURLE_COULDNT_RESOLVE_HOST ||
+-      result == CURLE_SSL_CONNECT_ERROR || result == CURLE_PEER_FAILED_VERIFICATION || result == CURLE_GOT_NOTHING;
++    // An address (a server at home) has no name to look up.
++    const auto port = host.front() == '[' ? host.find("]:") : host.find(':');
++    const bool address = host.front() == '[' || host.substr(0, port).find_first_not_of("0123456789.") == std::string::npos;
++    const bool blocked = !address && (result == CURLE_COULDNT_CONNECT || result == CURLE_COULDNT_RESOLVE_HOST ||
++      result == CURLE_SSL_CONNECT_ERROR || result == CURLE_PEER_FAILED_VERIFICATION || result == CURLE_GOT_NOTHING);
+     // Only a failure on the host's current route moves it on: the loads sent before a switch fail
+     // together, and one switch covers them all. A pinned address that stops answering is looked up
+     // again on the same server first.
+@@ -908,7 +951,8 @@ private:
+       curl_easy_getinfo(t.curl, CURLINFO_EFFECTIVE_URL, &landed);
+       if (landed && host_of(landed) == host && curl_easy_getinfo(t.curl, CURLINFO_PRIMARY_IP, &ip) == CURLE_OK && ip && *ip) {
+         const bool tls = t.url.rfind("https:", 0) == 0;
+-        const std::string entry = host + (tls ? ":443:" : ":80:") + (std::strchr(ip, ':') ? "[" + std::string(ip) + "]" : std::string(ip));
++        // A URL's own port is in `host` already; a second one made every later load of that host fail.
++        const std::string entry = host + (port != std::string::npos ? ":" : tls ? ":443:" : ":80:") + (std::strchr(ip, ':') ? "[" + std::string(ip) + "]" : std::string(ip));
+         doh_pins_.push_back(curl_slist_append(nullptr, entry.c_str()));
+         doh->second.pin = doh_pins_.back();
+         network::platform_log(("images: " + host + " pinned to " + ip + " from DoH").c_str());
+@@ -1092,6 +1136,7 @@ std::uint32_t load(const std::string& url, int width, int height, Fit fit, bool
+ void release(std::uint32_t id, bool prefetch) { service.release(id, prefetch); }
+ void warm(std::vector<std::string> urls) { service.warm(std::move(urls)); }
+ std::vector<Result> poll(void (*evict)(std::uint32_t)) { return service.poll(evict); }
++void settle(void (*evict)(std::uint32_t)) { service.settle(evict); }
+ bool evict_unused(std::uint32_t keep, void (*evict)(std::uint32_t)) { return service.evict_unused(keep, evict); }
+ void note_registry(unsigned used) { counters.registry = used; }
+ Memory memory() { return {encoded_bytes.load(), decoded_bytes.load()}; }
+@@ -1145,6 +1190,7 @@ std::uint32_t load(const std::string& url, int, int, Fit, bool, Result&, std::st
+ void release(std::uint32_t, bool) {}
+ void warm(std::vector<std::string>) {}
+ std::vector<Result> poll(void (*)(std::uint32_t)) { return {}; }
++void settle(void (*)(std::uint32_t)) {}
+ bool evict_unused(std::uint32_t, void (*)(std::uint32_t)) { return false; }
+ void note_registry(unsigned) {}
+ Memory memory() { return {}; }
 diff --git a/native/shared/image_loader.hpp b/native/shared/image_loader.hpp
-index a08c50cd78d059128685c4b1df8b4352ab5173da..e908524f77c411cbbba28bf81d20330b38a54b44 100644
+index a08c50cd78d059128685c4b1df8b4352ab5173da..acd374609d37c27001b864f800bb7a0ecf8828be 100644
 --- a/native/shared/image_loader.hpp
 +++ b/native/shared/image_loader.hpp
 @@ -24,6 +24,9 @@ constexpr std::size_t kMaxEncodedBytes = 4 * 1024 * 1024;
@@ -867,6 +1196,25 @@ index a08c50cd78d059128685c4b1df8b4352ab5173da..e908524f77c411cbbba28bf81d20330b
  // While memory is held (see hold_memory) or the heap is above kPressurePercent of its size, unused
  // decoded images are kept to kLowCacheBytes and encoded bytes to kLowEncodedBytes; a decode that would
  // take the heap past kCeilingPercent is refused and tried again later. Images re-decode when shown.
+@@ -63,6 +66,9 @@ void warm(std::vector<std::string> urls);
+ // Finished loads since the last poll. Evicts unused images over budget first, calling `evict`
+ // before their pixels are freed.
+ std::vector<Result> poll(void (*evict)(std::uint32_t id));
++// Every frame, on the render thread: the first one after hold_memory(true) trims to the low budgets. A page
++// whose images have all arrived polls for none, and a job that waited for poll() found the cache still full.
++void settle(void (*evict)(std::uint32_t id));
+ // Turns a ready image the caller could not use into a failure, freeing its pixels.
+ void discard(std::uint32_t id, const std::string& reason);
+ // Evicts the least recently used cached image nothing holds, other than `keep`, calling `evict` before
+@@ -80,7 +86,7 @@ void defer(int ms);
+ // Replaces the decoded cache budget (render thread, any time).
+ void set_cache_bytes(std::size_t bytes);
+ // Holds memory for a job that needs the heap (an extraction), or ends one hold (any thread). Holds
+-// nest; the next poll() trims to the low budgets and the normal ones return when the last ends.
++// nest; the next frame (settle) trims to the low budgets and the normal ones return when the last ends.
+ void hold_memory(bool hold);
+ // The heap the loader runs in, read on the render, fetch and decode threads (size 0: unknown).
+ struct Heap { std::size_t live = 0, size = 0; };
 diff --git a/native/shared/music_decks.cpp b/native/shared/music_decks.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..87b792b6fc418f2089ddcc815366b0ff6ef6ead3
@@ -1896,7 +2244,7 @@ index 266f5b0b3f9969eb6d4b41e54484ffbc8f23f938..7122fb1a0936eb7b6ea85dcfeda3890d
  
  /** Babel transform of one source; throws TailwindError with a location on a bad class. */
 diff --git a/tools/test_archives.py b/tools/test_archives.py
-index 8a39209cac74c525cac47bd1577b1469561720ea..6e80631f5ee5bcf9ea9d7993615620a4407e0f22 100644
+index 8a39209cac74c525cac47bd1577b1469561720ea..69ce4d24465afadb13c747b2d0fd0d67dfaa91a4 100644
 --- a/tools/test_archives.py
 +++ b/tools/test_archives.py
 @@ -155,7 +155,7 @@ def seven_zip_sdk(root,binary):
@@ -1924,7 +2272,26 @@ index 8a39209cac74c525cac47bd1577b1469561720ea..6e80631f5ee5bcf9ea9d7993615620a4
    app=root/"app.zip"
    with zipfile.ZipFile(app,"w") as z:
     z.writestr("PPSA01473-app/sce_sys/param.json","{}");z.writestr("PPSA01473-app/EBOOT.BIN",DATA)
-@@ -727,8 +727,8 @@ def main():
+@@ -458,6 +458,18 @@ def main():
+   finally:del os.environ["ARCHIVE_NO_MEMORY"]
+   assert out[0]=="failed" and out[2]=="Not enough memory to extract.",out
+   assert not (root/"zip-no-memory").exists() and not (root/"zip-no-memory.extracting").exists()
++  # A small ZIP asks for a few MiB, not for the 64 the preflight admits: with the app's covers in memory a 1.7 MB one
++  # was refused. One whose LZMA window is larger asks for that, and a TAR's bzip2, which is not looked into, for all.
++  windowed=root/"windowed.zip"
++  with zipfile.ZipFile(windowed,"w",zipfile.ZIP_LZMA) as z:z.writestr("windowed.bin",DATA)
++  tarred=root/"room.tar.bz2"
++  with tarfile.open(tarred,"w:bz2") as t:t.add(zip,"inner.zip")
++  for name,source,room,fine in (("room-zip",zip,4,True),("room-lzma-short",windowed,11,False),("room-lzma",windowed,12,True),
++                                ("room-tar-short",tarred,63,False),("room-tar",tarred,64,True)):
++   os.environ["ARCHIVE_HEAP_ROOM"]=str(room)
++   try:out=run(name,[source])
++   finally:del os.environ["ARCHIVE_HEAP_ROOM"]
++   assert out[0]=="completed" if fine else (out[0],out[2])==("failed","Not enough memory to extract."),(name,out)
+   # Real password-protected ZIP: correct password, incorrect/missing password, and ordered volumes.
+   protected=root/"protected.zip";payload=root/"protected.bin";payload.write_bytes(DATA)
+   subprocess.run(["/usr/bin/zip","-q","-P","DLPSGAME.COM",str(protected),payload.name],cwd=root,check=True)
+@@ -727,8 +739,8 @@ def main():
    assert lines[0]=="ready" and lines[-1]=="ok" and any(line.startswith("f ") and line.endswith(" payload.bin") for line in lines),lines
    assert any(line.startswith("t ") and " claim=" in line for line in lines),lines
    assert (root/"raw-7z/payload.bin").read_bytes()==DATA
@@ -2629,6 +2996,64 @@ index 0000000000000000000000000000000000000000..356b06dee394486aff4aee6eb740e668
 +
 +if __name__ == "__main__":
 +    raise SystemExit(main())
+diff --git a/tools/tests/archive_client.cpp b/tools/tests/archive_client.cpp
+index ea67d53ebabc19c0e1d71395a77a4c279b98e69c..c2ca9d13aedd1b759ea09a28aed6f980e0dc5636 100644
+--- a/tools/tests/archive_client.cpp
++++ b/tools/tests/archive_client.cpp
+@@ -11,8 +11,10 @@
+ void archives::trace(const char* step,const char* detail){if(std::getenv("ARCHIVE_TRACE"))std::cerr<<step<<" "<<detail<<"\n";}
+ // ARCHIVE_PIPELINE_BYTES=0 exercises the inline writer.
+ std::size_t archives::pipeline_bytes(){const char* v=std::getenv("ARCHIVE_PIPELINE_BYTES");return v?std::strtoull(v,nullptr,10):32u<<20;}
+-// ARCHIVE_NO_MEMORY=1 reports a heap without room for an in-process extraction.
+-bool archives::hold_memory(bool hold){return !hold||!std::getenv("ARCHIVE_NO_MEMORY");}
++// ARCHIVE_NO_MEMORY=1 reports a heap without room for an in-process extraction, ARCHIVE_HEAP_ROOM=<MiB> one with
++// that much for the decoder.
++bool archives::hold_memory(bool hold,std::uint64_t decoder){const char* room=std::getenv("ARCHIVE_HEAP_ROOM");
++ return !hold||(!std::getenv("ARCHIVE_NO_MEMORY")&&(!room||decoder<=std::strtoull(room,nullptr,10)<<20));}
+ // ARCHIVE_DOWNLOADING=1 asks rar-extract for the thread count used while downloads run.
+ bool archives::downloading(){return std::getenv("ARCHIVE_DOWNLOADING")!=nullptr;}
+ // A test stands in for a download to <path> by writing "<prefix> <total>" to <path>.avail; removing it ends the download.
+diff --git a/tools/tests/archive_stress.cpp b/tools/tests/archive_stress.cpp
+index 3a43b4957dd9a8da994f08b48f3e525ad3bea334..14120134f3900d4dd0634b9cc3a77367ccff491b 100644
+--- a/tools/tests/archive_stress.cpp
++++ b/tools/tests/archive_stress.cpp
+@@ -25,7 +25,7 @@ std::size_t archives::pipeline_bytes() {
+   const char* v = std::getenv("ARCHIVE_PIPELINE_BYTES");
+   return v ? std::strtoull(v, nullptr, 10) : 32u << 20;
+ }
+-bool archives::hold_memory(bool) { return true; }
++bool archives::hold_memory(bool, std::uint64_t) { return true; }
+ 
+ namespace {
+ int open_descriptors() {
+diff --git a/tools/tests/archive_writer_test.cpp b/tools/tests/archive_writer_test.cpp
+index 886c5a66570cf3acfd00a398b395f39796a8f676..13cc6b1e79beaafbb805dcc4772fd21d530e0085 100644
+--- a/tools/tests/archive_writer_test.cpp
++++ b/tools/tests/archive_writer_test.cpp
+@@ -15,7 +15,7 @@
+ #include <vector>
+ 
+ std::size_t archives::pipeline_bytes() { return 0; }
+-bool archives::hold_memory(bool) { return true; }
++bool archives::hold_memory(bool, std::uint64_t) { return true; }
+ void archives::trace(const char*, const char*) {}
+ bool archives::list_directory(const char*, void (*)(const char*, void*), void*) { return false; }
+ 
+diff --git a/tools/tests/image_client.cpp b/tools/tests/image_client.cpp
+index 43b82335e43ff19c2c49b57f4cba850ffe65420a..31909bb5e352e68b475f9f3fae475c8df3f225f2 100644
+--- a/tools/tests/image_client.cpp
++++ b/tools/tests/image_client.cpp
+@@ -135,8 +135,9 @@ int main(int argc, char** argv) {
+     for (std::size_t i = 1; i < ids.size(); ++i) images::release(ids[i], false);
+     wait(1, 50);
+     const auto calm = evicted.size();
++    // The trim is the next frame's, with no poll: a page whose images have all arrived makes none.
+     images::hold_memory(true);
+-    wait(1, 50);
++    images::settle([](std::uint32_t id) { evicted.push_back(id); });
+     const auto held = evicted.size();
+     const auto held_decoded = images::memory().decoded >> 20;
+     images::hold_memory(false);
 diff --git a/tools/tests/music/loop.ogg b/tools/tests/music/loop.ogg
 new file mode 100644
 index 0000000000000000000000000000000000000000..4a2df45bb6d4c79f25888e278fbeb2adbf3113ce
@@ -2869,6 +3294,32 @@ wf3Kajw0UohkLSYD_lIk0hHFk_=o}8*%L`nws4t7F_HkT%K(ha>hda=}0bFW<xc~qF
 literal 0
 HcmV?d00001
 
+diff --git a/tools/tests/rar_worker_stress.cpp b/tools/tests/rar_worker_stress.cpp
+index c8a877111086ff3ff3911444753643dcacda8e15..44d2874719c0bf1b41d9d3c5a39f673e71025b2f 100644
+--- a/tools/tests/rar_worker_stress.cpp
++++ b/tools/tests/rar_worker_stress.cpp
+@@ -24,7 +24,7 @@ bool archives::download_progress(const std::string&, std::uint64_t&, std::uint64
+ bool archives::fetch_range(const std::string&, const std::vector<std::string>&, std::uint64_t, std::uint64_t, std::string&, std::string&,
+                            const std::atomic<bool>&) { return false; }
+ std::size_t archives::pipeline_bytes() { return 32u << 20; }
+-bool archives::hold_memory(bool) { return true; }
++bool archives::hold_memory(bool, std::uint64_t) { return true; }
+ bool archives::list_directory(const char* path, void (*visit)(const char*, void*), void* user) {
+   DIR* directory = opendir(path);
+   if (!directory) return false;
+diff --git a/tools/tests/stream_client.cpp b/tools/tests/stream_client.cpp
+index 3e49966a7bd847eea7aea9671d1f93b49738aef6..042df58d73d74a0b0df3573e4316437dcc86c9cc 100644
+--- a/tools/tests/stream_client.cpp
++++ b/tools/tests/stream_client.cpp
+@@ -14,7 +14,7 @@
+ 
+ void archives::trace(const char* step, const char* detail) { std::cerr << step << " " << detail << "\n"; }
+ std::size_t archives::pipeline_bytes() { return 32u << 20; }
+-bool archives::hold_memory(bool) { return true; }
++bool archives::hold_memory(bool, std::uint64_t) { return true; }
+ bool archives::downloading() { return network::downloading(); }
+ bool archives::download_progress(const std::string& path, std::uint64_t& prefix, std::uint64_t& total) {
+   return network::progress_of(path, prefix, total);
 diff --git a/tools/text_fonts.py b/tools/text_fonts.py
 index 11a4b9c168c5848e10faeba8259f666d4953f036..e5176f268dc2899740be819ecf781000c6e04bf6 100644
 --- a/tools/text_fonts.py

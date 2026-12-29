@@ -32,3 +32,9 @@ The Mac's GPU decodes ASTC itself ("ASTC: LDR native (passed through)" in ventur
 which a GPU without ASTC gets, only runs with `VENTURE_NATIVE_ASTC=0`: run a texture-upload change both ways (round
 20261225-0007: 0.3.2.4's pooled ASTC LDR sets cost Open Brush 2.6 times the frame time there, nothing without it). Speed
 on MoltenVK isn't the console's; compare old and new on the same Mac, one run at a time, nothing else loading it.
+A first start is only one when the game's cache is gone: `Venture/cache/<package>` in the prefix's AppData/Local, and from 0.3.4 on
+`Venture/.venture-cache/<package>` (ghostvr_jitmap.dll keeps it there; without the DLL it is `.venture-cache` in the game's folder).
+Give a run its own `WINEPREFIX` (`cp -Rc` of the usual one) when another test suite may be going on: about ten of our tests end with
+`wineserver -k`, which ends every program in the prefix they share. A run cut off like that ends with 0 and no error in any log.
+An 8 GB Mac needs about 3.5 GB of free disk and little swap in use for a game's first start: on 12-29 the Mac restarted during one
+(load 64, 9 GB of swap, 400 MB of disk). Start only with room, and end the run when disk or memory runs out.

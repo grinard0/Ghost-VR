@@ -25,6 +25,10 @@ const ACCOUNTS = 'drive_c/users/prospero/AppData/Local/Venture/data/users';
 // behind a black screen at 4 MB a second (671: closed after 4 minutes, and the next start begins again), and Batman:
 // Arkham Shadow had 17 GB to copy (634: it never got there). With a link to the file in place, Venture finds that the
 // two are the same file and copies nothing. The few links Wine keeps go to the biggest; the rest are soon copied.
+// A copy Venture finished gives way to a link too: Puzzling Places' (757) were copied again at a start a day later
+// (Venture keeps a copy only while its record of both files still matches), 9.9 GB in 38 files behind a black screen.
+// FILE_LINKS is the files' share; the links the game's data folders don't take (of MAX_LINKS) are theirs as well, so the
+// two together never hold more than they did (Puzzling Places: 38 files, no data folders, all linked).
 export const FILE_LINKS = 30;
 export const SMALL_FILE = 4 * 1024 * 1024;
 const PUBLISHED = '.obb';
@@ -146,9 +150,9 @@ export function linkQuestStorage({prefix, homes, pkg, accounts}) {
   return wanted.map(({to}) => to.replace(/^external\//, ''));
 }
 
-/** The links of a game's big files for one account: [[name, the file]], the biggest first. A copy Venture finished, or
- * one the game has written to (both in its <account>.copies.json), stays. */
-export function questFileLinks(home, account, files) {
+/** The links of a game's big files for one account: [[name, the file]], the biggest first, at most `room`. A copy the
+ * game has written to (its <account>.copies.json says "written") stays; any other copy there gives way to the link. */
+export function questFileLinks(home, account, files, room = FILE_LINKS) {
   const sizes = new Map(list(home).filter(entry => !entry.isDirectory).map(entry => [entry.name, entry.size || 0]));
   const there = new Map(list(`${home}/${PUBLISHED}/${account}`).map(entry => [entry.name, entry.isDirectory ? -1 : entry.size || 0]));
   let copies = {};
@@ -156,10 +160,10 @@ export function questFileLinks(home, account, files) {
   const links = [];
   let size = 0;
   for (const name of files.filter(name => plain(name) && (sizes.get(name) || 0) >= SMALL_FILE).sort((a, b) => sizes.get(b) - sizes.get(a))) {
-    if (there.get(name) === -1 || (there.has(name) && (copies[name]?.written || (copies[name] && there.get(name) === sizes.get(name))))) continue;
+    if (there.get(name) === -1 || (there.has(name) && copies[name]?.written)) continue;
     const target = `../../${name}`;   // from the link's folder: a full path made the table too long for Batman's names
     size += bytesOf(`${name}\t${target}\n`);
-    if (links.length >= FILE_LINKS || size > MAX_TABLE) break;
+    if (links.length >= room || size > MAX_TABLE) break;
     links.push([name, target]);
   }
   return {links, stale: links.map(([name]) => name).filter(name => there.has(name))};
@@ -179,16 +183,25 @@ function moveView(home, account) {
   }
 }
 
-/** Lays those links for the account the game starts with. Returns how many there are. */
-export function linkQuestFiles({home, files, account}) {
+/** How many links the game's data folders have in its Venture data, every account's (linkQuestStorage's tables). */
+export function dataLinks(prefix, pkg) {
+  let count = 0;
+  for (const account of folders(`${prefix}/${ACCOUNTS}`))
+    for (const dir of tablesUnder(`${prefix}/${ACCOUNTS}/${account}/${pkg}`))
+      count += text(`${dir}/${LINK_TABLE}`).split('\n').filter(Boolean).length;
+  return count;
+}
+
+/** Lays those links for the account the game starts with, `room` at most. Returns how many there are. */
+export function linkQuestFiles({home, files, account, room = FILE_LINKS}) {
   moveView(home, account);
   const dir = `${home}/${PUBLISHED}/${account}`, table = `${dir}/${LINK_TABLE}`;
-  const {links, stale} = questFileLinks(home, account, files);
+  const {links, stale} = questFileLinks(home, account, files, room);
   if (!links.length) {
     if (FileSystem.exists(table)) FileSystem.remove(table);
     return 0;
   }
-  for (const name of stale) FileSystem.remove(`${dir}/${name}`);   // half a copy, or an older version's
+  for (const name of stale) FileSystem.remove(`${dir}/${name}`);   // a copy: half of one, an older version's, or a whole one
   const body = links.map(([name, target]) => `${name}\t${target}\n`).join('');
   if (text(table) === body) {
     // With the links there no big copy is started any more: one lying here is from a start that was closed
@@ -234,8 +247,10 @@ export function refreshQuestStorage(titles, prefixes) {
     const tile = questTile(title);
     if (!tile) continue;
     try {
-      const names = linkQuestStorage({prefix: `${prefixes}/${tile.profile}`, homes: tile.homes, pkg: tile.pkg, accounts});
-      const big = linkQuestFiles({home: tile.home, files: tile.files, account: accounts.at(-1)});
+      const prefix = `${prefixes}/${tile.profile}`;
+      const names = linkQuestStorage({prefix, homes: tile.homes, pkg: tile.pkg, accounts});
+      const room = FILE_LINKS + Math.max(0, MAX_LINKS - dataLinks(prefix, tile.pkg));
+      const big = linkQuestFiles({home: tile.home, files: tile.files, account: accounts.at(-1), room});
       if (big) names.push(`${big} game file${big === 1 ? '' : 's'}`);
       if (names.length) shown.push(`${title} ${names.join(' ')}`);
     } catch (error) {

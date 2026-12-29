@@ -27,7 +27,7 @@ end
 
 -- One game with these settings; run() plays the script for some seconds and returns the config, the sets and the log.
 local function run(settings, seconds, during)
-    local sets, lines, frame, clock = {}, {}, nil, 0
+    local sets, lines, frames, clock = {}, {}, {}, 0 -- the script has more than one on_frame
     local config = {}
     function config:call(name, value)
         local key = name:sub(5)
@@ -48,16 +48,18 @@ local function run(settings, seconds, during)
     local env = setmetatable({
         sdk = { find_type_definition = function() return {} end, get_native_singleton = function() return {} end,
             call_native_func = function() return config end },
-        re = { on_frame = function(f) frame = f end },
+        re = { on_frame = function(f) frames[#frames + 1] = f end },
         reframework = { get_game_name = function() return "re2" end },
-        log = { info = function(text) lines[#lines + 1] = text end },
+        log = { info = function(text) -- the gamepad's lines have a test of their own (test_ps5vr_settings.lua)
+            if not text:find("[ps5vr] pad:", 1, true) then lines[#lines + 1] = text end
+        end },
         os = { clock = function() return clock end },
     }, { __index = _G })
     assert(loadfile(script, "t", env))()
     for s = 0, seconds * 60 do
         clock = s / 60
         if during and s == 60 * 5 then during(settings) end
-        frame()
+        for _, frame in ipairs(frames) do frame() end
     end
     return settings, sets, lines
 end

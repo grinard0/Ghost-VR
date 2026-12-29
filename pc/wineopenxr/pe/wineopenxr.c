@@ -139,6 +139,19 @@ static UINT texfit_limit(void)
 #include "texfit.h"
 #undef texfit_log
 
+/* -- what holds the game process's own memory when the console's runs low (memnote.h; HL:A 744) ------------------- */
+#define memnote_log wlog
+#include "memnote.h"
+#undef memnote_log
+static UINT64 memory_left_fn; /* PS5XR's xrMemoryLeftPS5XR, 0 in an older one */
+static void memory_left_poll(void)
+{
+    struct wxr_call p = {memory_left_fn, {0}, 0};
+    if (!memory_left_fn) return;
+    ucall(WXR_CALL, &p);
+    memnote_poll(p.ret);
+}
+
 /* -- a game's first faults, before its own handlers see them (faultnote.h; G-Rebels 712) ---------------------------- */
 #include "faultnote.h"
 static fn_state faults;
@@ -454,6 +467,11 @@ typedef struct swapchain {
 
 static session *sessions;
 static swapchain *swapchains;
+/* The Vulkan images of the swapchains destroyed last (under lock): a new swapchain whose images have one of their handles
+ * says so in the log (Time Machine VR 752: a black headset after the game's swapchains were made again at a new size) */
+enum { GONE_MAX = 24 };
+static VkImage gone_images[GONE_MAX];
+static unsigned gone_next;
 static BOOL ext_d3d11, ext_d3d12, ext_win32_time, ext_vulkan, ext_opengl;
 /* Vulkan apps: the instance the game made through us, and the loader entry it gave */
 static VkInstance app_vk_instance;
@@ -480,14 +498,42 @@ static swapchain *swapchain_of(XrSwapchain h)
 #include "gl.h"
 
 /* -- the game's queue -------------------------------------------------------- */
+/* PS5XR's calls wait until DXVK (vkd3d-proton) has handed what the game drew to the GPU. The log says once a minute how
+ * long a frame waits for that: it is part of what PS5XR sees as the game's own time (VR Kanojo 763: 25 ms a frame "app",
+ * and nothing said how much of it was this). */
+static struct { volatile LONG64 ticks, worst; LONG64 from; } queue_took;
+static LONG64 queue_told_every = 60;
 static void queue_lock(session *s, BOOL drain)
 {
-    if (!s) return;
+    LARGE_INTEGER a, b;
+    if (!s || !(s->dxvk || s->d12)) return;
+    QueryPerformanceCounter(&a);
     if (s->dxvk) {
         if (drain) s->dxvk->lpVtbl->FlushRenderingCommands(s->dxvk);
         s->dxvk->lpVtbl->LockSubmissionQueue(s->dxvk);
-    } else if (s->d12)
+    } else
         s->d12->lpVtbl->LockCommandQueue(s->d12, s->d12_queue);
+    QueryPerformanceCounter(&b);
+    InterlockedExchangeAdd64(&queue_took.ticks, b.QuadPart - a.QuadPart);
+    if (b.QuadPart - a.QuadPart > queue_took.worst) /* two threads at once: one of the two stays */
+        queue_took.worst = b.QuadPart - a.QuadPart;
+}
+
+static void queue_told(const session *s) /* a frame ends */
+{
+    static LONG frames;
+    LARGE_INTEGER now, f;
+    if (!s || !(s->dxvk || s->d12)) return;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    if (!queue_took.from) queue_took.from = now.QuadPart;
+    frames++;
+    if (now.QuadPart - queue_took.from < queue_told_every * f.QuadPart) return;
+    const LONG64 all = InterlockedExchange64(&queue_took.ticks, 0);
+    wlog("frame cost: PS5XR waits %.1f ms in each of %ld frames until %s has handed the game's work to the GPU (the longest %.1f)",
+         (double)all * 1000.0 / (double)f.QuadPart / frames, frames, s->dxvk ? "DXVK" : "vkd3d-proton",
+         (double)queue_took.worst * 1000.0 / (double)f.QuadPart);
+    frames = 0, queue_took.worst = 0, queue_took.from = now.QuadPart;
 }
 
 static void queue_unlock(session *s)
@@ -1012,6 +1058,8 @@ static XrResult XRAPI_CALL w_CreateSession(XrInstance instance, const XrSessionC
     XrResult r;
     if (!info || !out)
         return XR_ERROR_VALIDATION_FAILURE;
+    if (!memory_left_fn)
+        memory_left_fn = native_proc("xrMemoryLeftPS5XR");
     s = calloc(1, sizeof *s);
     for (const XrBaseInStructure *n = info->next; n; n = n->next) {
         if (n->type == XR_TYPE_GRAPHICS_BINDING_D3D11_KHR || n->type == XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR) {
@@ -1315,8 +1363,22 @@ static XrResult wrap_images(swapchain *c)
     r = forward(NATIVE(xrEnumerateSwapchainImages), H(c->handle), n, P(&n), P(vk), 0, 0, 0, 0);
     if (XR_FAILED(r))
         return r;
-    for (uint32_t i = 0; i < n; i++)
+    char handles[160];
+    int at = 0;
+    unsigned again = 0;
+    for (uint32_t i = 0; i < n; i++) {
         c->vk[i] = vk[i].image;
+        for (unsigned g = 0; g < GONE_MAX; g++)
+            if (gone_images[g] && gone_images[g] == c->vk[i]) {
+                again++;
+                break;
+            }
+        if (at < (int)sizeof handles - 24)
+            at += snprintf(handles + at, sizeof handles - at, "%s%#llx", i ? " " : "", (unsigned long long)(uintptr_t)c->vk[i]);
+    }
+    handles[at] = 0;
+    wlog("swapchain %#llx %ux%u: %u Vulkan images %s, %u of them with a destroyed swapchain's handle",
+         (unsigned long long)c->handle, c->info.width, c->info.height, n, handles, again);
     if (s->type == TYPE_VULKAN) {
         /* VkImage is not wrapped by winevulkan: the game uses PS5XR's images as they are */
     } else if (s->type == TYPE_D3D11) {
@@ -1342,6 +1404,7 @@ static XrResult wrap_images(swapchain *c)
             gl_scope g;
             if (!gl_enter(s->gl_dc, s->gl_rc, &g))
                 return XR_ERROR_RUNTIME_FAILURE;
+            crew_start();
             const BOOL made = gl_make(c->gl, &c->info, n, s->gl_device);
             gl_leave(&g);
             wlog("swapchain %#llx: %u OpenGL textures %ux%u x%u, format %#x, copied into D3D11 ones (%s)",
@@ -1471,7 +1534,10 @@ static XrResult gl_finish(swapchain *c)
     }
     if (!ok && InterlockedIncrement(&failed) <= 5)
         wlog("OpenGL picture of swapchain %#llx could not be copied", (unsigned long long)c->handle);
-    return release_image(c, &info);
+    const LONG64 from = ticks();
+    const XrResult r = release_image(c, &info);
+    gl_took.hand += ticks() - from;
+    return r;
 }
 
 static void gl_finish_all(const session *s)
@@ -1586,6 +1652,14 @@ static XrResult XRAPI_CALL w_DestroySwapchain(XrSwapchain h)
     queue_lock(c ? c->s : NULL, TRUE);
     r = forward(NATIVE(xrDestroySwapchain), H(h), 0, 0, 0, 0, 0, 0, 0);
     queue_unlock(c ? c->s : NULL);
+    if (c) {
+        EnterCriticalSection(&lock);
+        for (uint32_t i = 0; i < c->count; i++)
+            gone_images[gone_next++ % GONE_MAX] = c->vk[i];
+        LeaveCriticalSection(&lock);
+        wlog("xrDestroySwapchain %#llx %ux%u -> %d: %u of %u images held", (unsigned long long)h, c->info.width,
+             c->info.height, r, c->held, c->count);
+    }
     free(c);
     return r;
 }
@@ -1608,13 +1682,18 @@ static XrResult XRAPI_CALL w_EndFrame(XrSession h, const XrFrameEndInfo *info)
     XrResult r;
     if (s && s->gl_device) {
         gl_finish_all(s);
+        gl_told();
         info = gl_layers(info, s->gl_frame);
     }
     queue_lock(s, FALSE);
     r = forward(NATIVE(xrEndFrame), H(h), P(info), 0, 0, 0, 0, 0, 0);
     queue_unlock(s);
-    if (InterlockedIncrement(&frames) % 900 == 1 || XR_FAILED(r))
-        wlog("xrEndFrame #%ld layers %u -> %d", frames, info ? info->layerCount : 0, r);
+    queue_told(s);
+    const LONG n = InterlockedIncrement(&frames);
+    if (n % 900 == 1 || XR_FAILED(r))
+        wlog("xrEndFrame #%ld layers %u -> %d", n, info ? info->layerCount : 0, r);
+    if (n % 30 == 0)
+        memory_left_poll(); /* twice a second at 60: a census as the console's memory passes 3 GB, 1 GB, 256 MB */
     return r;
 }
 

@@ -19,6 +19,7 @@
 #include "sense_seen.h" /* core/: whether the cameras see a Sense controller */
 #include "sense_use.h"  /* core/: who gets the cameras, the controllers or bare hands */
 #include "standin.h"    /* core/: a console run's stand-in headset */
+#include "xr_glide.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -118,6 +119,9 @@ static int pad_rumble(int h, int sense, uint8_t left, uint8_t right);
 #define DECLARE_PTR(ret, name, args) static ret(*name) args;
 HMD2_FUNCS(DECLARE_PTR)
 VRTRACKER2_FUNCS(DECLARE_PTR)
+/* The room's outline: VR runs without it (11.60's library isn't among the ones the tables were read from), so it isn't
+ * one of the functions above, which a start needs all of. */
+static int (*sceVrTracker2GetPlayAreaBoundaryGeometry)(void *out);
 
 #define SYSMODULE_HMD2 0x12a
 #define SYSMODULE_VRTRACKER2 0x12b
@@ -147,6 +151,7 @@ typedef struct { const char *name; void **slot; } slot_t;
 #define SLOT(ret, name, args) {#name, (void **)&name},
 static slot_t kHmd2Slots[] = {HMD2_FUNCS(SLOT)};
 static slot_t kVrTracker2Slots[] = {VRTRACKER2_FUNCS(SLOT)};
+static slot_t kRoomSlots[] = {SLOT(int, sceVrTracker2GetPlayAreaBoundaryGeometry, )};
 
 typedef struct {
     uint64_t size;
@@ -605,7 +610,7 @@ static struct {
     int ds_ref_set;
     /* injection */
     int inj_pose[2], inj_input[2];
-    psvr2_pose inj_pose_v[2];
+    xr_glide inj_pose_v[2];
     psvr2_controller inj_input_v[2];
     uint64_t inj_until[2];
     /* haptics */
@@ -944,8 +949,9 @@ void psvr2_poll(void)
 }
 
 static volatile int tracker_says; /* its answers have a quality, the headset's too (sense_seen.h) */
+static int standin_live(void);
 /* a console run's stand-in head (core/standin.h), further down */
-static int standin_head_pose(int tracked, psvr2_pose *device, psvr2_pose eyes[2], float lin_vel[3], float ang_vel[3]);
+static int standin_head_pose(uint64_t time_us, int tracked, psvr2_pose *device, psvr2_pose eyes[2], float lin_vel[3], float ang_vel[3]);
 
 static int tracker_get(int handle, uint64_t time_us, uint8_t *res, size_t size)
 {
@@ -970,7 +976,7 @@ int psvr2_head(uint64_t time_us, psvr2_pose *device, psvr2_pose eyes[2], float l
         return 0;
     uint8_t res[0x400] __attribute__((aligned(16)));
     if (tracker_get(H.hmd, time_us, res, sizeof res) != 0)
-        return standin_head_pose(0, device, eyes, lin_vel, ang_vel);
+        return standin_head_pose(time_us, 0, device, eyes, lin_vel, ang_vel);
     if (device) {
         memcpy(device->pos, res + 0x60, 12);
         memcpy(device->quat, res + 0x70, 16);
@@ -989,9 +995,57 @@ int psvr2_head(uint64_t time_us, psvr2_pose *device, psvr2_pose eyes[2], float l
     if (ang_vel)
         memcpy(ang_vel, res + 0x90, 12);
     const int tracked = *(uint32_t *)(res + 4) != 0;
-    if (standin_head_pose(tracked, device, eyes, lin_vel, ang_vel))
+    if (standin_head_pose(time_us, tracked, device, eyes, lin_vel, ang_vel))
         return 1;
     return tracked;
+}
+
+/* The room's outline, as the player drew it at the headset's set-up (Settings, the play area). The struct is the same
+ * from 5.50 to 14.42: its size, how many corners (256 at most), then x, y and z of each, in the space of the poses. */
+typedef struct {
+    uint32_t size, corners;
+    float at[PSVR2_ROOM_CORNERS][3];
+} play_area;
+_Static_assert(sizeof(play_area) == 0xc08, "sceVrTracker2GetPlayAreaBoundaryGeometry wants 0xc08 bytes");
+
+static struct {
+    pthread_mutex_t lock;
+    int n;
+    float xz[2 * PSVR2_ROOM_CORNERS];
+} IR = {.lock = PTHREAD_MUTEX_INITIALIZER}; /* a console run's stand-in room */
+
+void psvr2_inject_play_area(const float *xz, int n)
+{
+    pthread_mutex_lock(&IR.lock);
+    IR.n = n < 0 ? 0 : n > PSVR2_ROOM_CORNERS ? PSVR2_ROOM_CORNERS : n;
+    if (IR.n)
+        memcpy(IR.xz, xz, (size_t)IR.n * 2 * sizeof *xz);
+    pthread_mutex_unlock(&IR.lock);
+}
+
+int psvr2_play_area(float *xz, int max, int *rc)
+{
+    pthread_mutex_lock(&IR.lock);
+    int n = standin_live() ? IR.n : 0;
+    if (n > max)
+        n = max;
+    memcpy(xz, IR.xz, (size_t)n * 2 * sizeof *xz);
+    pthread_mutex_unlock(&IR.lock);
+    *rc = 0;
+    if (n)
+        return n;
+    *rc = -1;
+    if (!H.loaded || !H.tracker_on || !sceVrTracker2GetPlayAreaBoundaryGeometry)
+        return 0;
+    play_area a;
+    memset(&a, 0, sizeof a);
+    a.size = sizeof a;
+    *rc = sceVrTracker2GetPlayAreaBoundaryGeometry(&a);
+    if (*rc != 0)
+        return 0;
+    for (n = 0; n < max && n < PSVR2_ROOM_CORNERS && (uint32_t)n < a.corners; n++)
+        xz[2 * n] = a.at[n][0], xz[2 * n + 1] = a.at[n][2];
+    return n;
 }
 
 /* The DualSense stands in for both hands: they float in front of the head
@@ -1158,11 +1212,9 @@ void psvr2_get_controller(int side, uint64_t time_us, psvr2_controller *c)
     const uint64_t now = psvr2_now_us();
     if (P.inj_until[side] && now < P.inj_until[side]) {
         if (P.inj_pose[side]) {
-            c->pose = P.inj_pose_v[side];
+            xr_glide_at(&P.inj_pose_v[side], time_us > now ? time_us : now, c->pose.pos, c->pose.quat, c->lin_vel, c->ang_vel);
             c->tracked = 1;
             c->connected = 1;
-            memset(c->lin_vel, 0, sizeof c->lin_vel);
-            memset(c->ang_vel, 0, sizeof c->ang_vel);
         }
         if (P.inj_input[side]) {
             const psvr2_controller *i = &P.inj_input_v[side];
@@ -1182,11 +1234,11 @@ void psvr2_get_controller(int side, uint64_t time_us, psvr2_controller *c)
 
 /* The stand-in head (core/standin.h; xr_debug.c `head`, as side 2 of psvr2_inject): a turn from where the headset
  * looked level when it began, at the place it was. Only while a console run stands in. */
-static int standin_live(void);
 static struct {
     pthread_mutex_t lock;
-    int on, based;
-    float rel[4], base[4], pos[3];
+    int on, based, placed;
+    float base[4], pos[3];
+    xr_glide to; /* the turn from `base`, and the place once one was given */
     uint64_t until;
 } HI = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
@@ -1209,12 +1261,13 @@ static void qrot_(const float q[4], const float v[3], float o[3])
 }
 
 /* psvr2_head with the stand-in head: 1 when it applies (the pose given is the run's) */
-static int standin_head_pose(int tracked, psvr2_pose *device, psvr2_pose eyes[2], float lin_vel[3], float ang_vel[3])
+static int standin_head_pose(uint64_t time_us, int tracked, psvr2_pose *device, psvr2_pose eyes[2], float lin_vel[3], float ang_vel[3])
 {
     pthread_mutex_lock(&HI.lock);
     if (!HI.on || psvr2_now_us() > HI.until || !standin_live()) {
         HI.on = HI.on && psvr2_now_us() <= HI.until && standin_live();
         HI.based = HI.on ? HI.based : 0;
+        HI.placed = HI.on ? HI.placed : 0;
         pthread_mutex_unlock(&HI.lock);
         return 0;
     }
@@ -1232,12 +1285,16 @@ static int standin_head_pose(int tracked, psvr2_pose *device, psvr2_pose eyes[2]
         }
         XRLOG("psvr2: stand-in head from yaw %.0f degrees", (double)(2 * atan2f(HI.base[1], HI.base[3]) * 57.29578f));
     }
-    float q[4];
-    qmul_(HI.base, HI.rel, q);
+    const uint64_t now = psvr2_now_us();
+    float q[4], turn[4], at[3], lin[3], ang[3];
+    xr_glide_at(&HI.to, time_us > now ? time_us : now, at, turn, lin, ang);
+    if (!HI.placed)
+        memcpy(at, HI.pos, 12), memset(lin, 0, 12);
+    qmul_(HI.base, turn, q);
     qnorm(q);
     const float half = (H.info.ipd > 0.04f && H.info.ipd < 0.09f ? H.info.ipd : 0.064f) / 2;
     if (device) {
-        memcpy(device->pos, HI.pos, 12);
+        memcpy(device->pos, at, 12);
         memcpy(device->quat, q, 16);
     }
     if (eyes)
@@ -1246,13 +1303,13 @@ static int standin_head_pose(int tracked, psvr2_pose *device, psvr2_pose eyes[2]
             float d[3];
             qrot_(q, off, d);
             for (int i = 0; i < 3; i++)
-                eyes[e].pos[i] = HI.pos[i] + d[i];
+                eyes[e].pos[i] = at[i] + d[i];
             memcpy(eyes[e].quat, q, 16);
         }
     if (lin_vel)
-        memset(lin_vel, 0, 12);
+        memcpy(lin_vel, lin, 12);
     if (ang_vel)
-        memset(ang_vel, 0, 12);
+        qrot_(HI.base, ang, ang_vel);
     pthread_mutex_unlock(&HI.lock);
     return 1;
 }
@@ -1260,11 +1317,22 @@ static int standin_head_pose(int tracked, psvr2_pose *device, psvr2_pose eyes[2]
 void psvr2_inject(int side, int pose_set, const psvr2_pose *pose, int input_set,
                   const psvr2_controller *input, uint64_t until_us)
 {
+    const uint32_t over = (uint32_t)side >> 4;
+    const int place = side & PSVR2_INJECT_PLACE;
+    const uint64_t now = psvr2_now_us();
+    side &= 7;
     if (side == 2) { /* the head */
         pthread_mutex_lock(&HI.lock);
+        const int was = HI.on && HI.based;
         HI.on = pose_set > 0 && pose;
-        if (HI.on)
-            memcpy(HI.rel, pose->quat, 16);
+        if (HI.on) {
+            if (place && !HI.placed) { /* it walks there from where the headset lies */
+                memcpy(HI.to.p0, HI.pos, 12), memcpy(HI.to.p1, HI.pos, 12);
+                HI.placed = 1;
+            }
+            xr_glide_to(&HI.to, now, place ? pose->pos : HI.to.p1, pose->quat, was ? over : 0);
+        } else
+            HI.placed = 0;
         HI.until = until_us;
         pthread_mutex_unlock(&HI.lock);
         return;
@@ -1274,8 +1342,10 @@ void psvr2_inject(int side, int pose_set, const psvr2_pose *pose, int input_set,
     pthread_mutex_lock(&pad_lock);
     if (pose_set >= 0) {
         P.inj_pose[side] = pose_set && pose;
-        if (pose)
-            P.inj_pose_v[side] = *pose;
+        /* the same place again (its time is made longer, a button is pressed): it goes on as it was */
+        if (pose && !(P.inj_until[side] > now && !memcmp(P.inj_pose_v[side].p1, pose->pos, 12) &&
+                      !memcmp(P.inj_pose_v[side].q1, pose->quat, 16)))
+            xr_glide_to(&P.inj_pose_v[side], now, pose->pos, pose->quat, P.inj_until[side] > now ? over : 0);
     }
     if (input_set >= 0) {
         P.inj_input[side] = input_set && input;
@@ -1372,10 +1442,11 @@ static float rumble_scale(void)
     return scale;
 }
 
-void psvr2_haptic(int side, float amplitude, float seconds)
+int psvr2_haptic(int side, float amplitude, float seconds)
 {
     if (side < 0 || side > 1)
-        return;
+        return PSVR2_NO_CONTROLLER;
+    int rc = PSVR2_NO_CONTROLLER;
     pthread_mutex_lock(&pad_lock);
     int h = -1, slot = 2;
     if (P.sense[side] >= 0 && P.sense_connected[side]) {
@@ -1387,19 +1458,18 @@ void psvr2_haptic(int side, float amplitude, float seconds)
     if (h >= 0) {
         const int sense = slot < 2;
         if (!P.vib_mode_set[slot]) {
-            int rc = -1;
+            int mode_rc = -1;
             if (sense) {
                 bind_vr_vibration();
-                rc = vr_vib_mode ? vr_vib_mode(h, 2) : -1;
+                mode_rc = vr_vib_mode ? vr_vib_mode(h, 2) : -1;
             } else {
-                rc = scePadSetVibrationMode(h, 2);
+                mode_rc = scePadSetVibrationMode(h, 2);
             }
-            XRLOG("psvr2: vibration mode (%s pad 0x%x) -> 0x%08x", sense ? "Sense" : "DualSense", h, rc);
+            XRLOG("psvr2: vibration mode (%s pad 0x%x) -> 0x%08x", sense ? "Sense" : "DualSense", h, mode_rc);
             P.vib_mode_set[slot] = 1;
         }
         float a = amplitude < 0 ? 0 : amplitude > 1 ? 1 : amplitude;
         const uint8_t v = (uint8_t)(a * rumble_scale() * 255.0f + 0.5f);
-        int rc;
         if (h == P.ds) /* A DualSense rumbles on the side the hand is. */
             rc = pad_rumble(h, 0, side ? 0 : v, side ? v : 0);
         else
@@ -1419,6 +1489,7 @@ void psvr2_haptic(int side, float amplitude, float seconds)
         P.haptic_amp[side] = a;
     }
     pthread_mutex_unlock(&pad_lock);
+    return rc;
 }
 
 /* -- adaptive triggers ----------------------------------------------------------- */
@@ -1718,6 +1789,8 @@ static int psvr2_init_impl(void)
         psvr2_tell(h < 0 ? "libSceVrTracker2" : "libSceVrTracker2 functions", h < 0 ? h : 0, TELL_REPORT);
         return -1;
     }
+    resolve_module(h, "libSceVrTracker2.sprx", kRoomSlots, COUNT(kRoomSlots), klibSceVrTracker2Tables,
+                   COUNT(klibSceVrTracker2Tables)); /* without it games are told there is no outline */
 
     uint8_t init[16] = {0};
     int rc = sceHmd2Initialize(init);
@@ -2732,6 +2805,7 @@ static void drop_pending(uint64_t frame)
 }
 
 static uint64_t gpu_sum_us, gpu_n;
+static uint64_t gave_up_n; /* pictures without a frame: Hmd2 got the last one for it (psvr2_begin_frame), or never began it */
 
 void psvr2_note_gpu(uint64_t us)
 {
@@ -2767,6 +2841,9 @@ static void stats_line(void)
         char line[192];
         gvr_stats_format(line, sizeof line, &st);
         XRLOG("%s", line);
+        if (gave_up_n)
+            XRLOG("psvr2: %lu of the game's %lu pictures had no frame left at Hmd2 (given up for a later one, or not begun): refused",
+                  (unsigned long)gave_up_n, (unsigned long)(st.handed - st.again));
     }
     t0 = now;
     fr0 = H.stats.frames;
@@ -2774,15 +2851,22 @@ static void stats_line(void)
     qf0 = H.stats.queue_full;
     err0 = H.stats.errors;
     vb0 = vb;
-    gpu_sum_us = gpu_n = 0;
+    gpu_sum_us = gpu_n = gave_up_n = 0;
 }
 
 int psvr2_submit(int buf, uint64_t frame, uint64_t display_us, const psvr2_pose *pose,
                  const float tan_left[4], const float tan_right[4])
 {
+    int begun = 0;
+    for (int i = 0; i < H.npending; i++)
+        begun |= H.pending[i].frame == frame;
+    if (!begun)
+        gave_up_n++;
     const int rc = submit_flip(buf, frame, display_us, pose, tan_left, tan_right);
     drop_pending(frame);
-    if (!rc) {
+    /* The newest picture is what a repeat shows, also when Hmd2 took the last one for this frame already: kept only when
+     * it was accepted, one old picture stayed up for good, from the head pose of back then (765). */
+    if (H.active && buf >= 0 && (uint32_t)buf < H.nbuf) {
         H.have_last = 1;
         H.last_buf = buf;
         H.last_pose = *pose;

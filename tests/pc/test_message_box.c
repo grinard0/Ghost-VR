@@ -59,6 +59,37 @@ int main(void)
             assert(strlen(notice) < size && strstr(notice, "answers it") == NULL && strstr(notice, "20 seconds.)"));
         }
     }
+    /* A box asking for Valve's Steam client, which the emulator never runs: the notification says where it is.
+     * Subnautica 2 751 (a Steam loader beside the program, answered by time, then the game left) and Hogwarts Legacy
+     * 756 (its own load of steamclient64.dll by name), the lines as their session.log has them */
+    assert(line(OPEN("0024", "Steam isn't running.\\n\\nStart Steam and sign in, then launch the game again."), 4344) == 1);
+    assert(box.steam == 1 && !strcmp(box.text, "Steam isn't running. Start Steam and sign in, then launch the game again."));
+    pw_message_box_notice(&box, notice, sizeof(notice));
+    puts(notice);
+    assert(!strcmp(notice, "The game says: Steam isn't running. Start Steam and sign in, then launch the game again. It needs "
+                           "Valve's Steam client: use Steam online (see the manual). (L3 + R3 goes on, or wait 20 seconds.)"));
+    assert(pw_message_box_key(&box, 24343, 0) == 0 && pw_message_box_key(&box, 24344, 0) == PW_MESSAGE_BOX_ENTER);
+    assert(line(OPEN("0024", "Unable to load library steamclient64.dll"), 1) == 1 && box.steam == 1);
+    assert(line(OPEN("0024", "STEAM MUST BE RUNNING TO PLAY THIS GAME (SteamAPI_Init() failed)."), 1) == 1 && box.steam == 1);
+    box.steam = 0; /* what the shell does for a game set to Steam online, or one with no Steam app */
+    pw_message_box_notice(&box, notice, sizeof(notice));
+    assert(!strstr(notice, "Steam online") && strstr(notice, "20 seconds.)"));
+    /* boxes that name Steam or nothing of it, and aren't about its client */
+    assert(line(OPEN("0024", "The Steam overlay is disabled. Press OK to continue."), 1) == 1 && box.steam == 0);
+    assert(line(OPEN("0024", "Fatal error!"), 1) == 1 && box.steam == 0);
+    assert(line(OPEN("0024", "Display driver is too old or version cannot be determined."), 1) == 1 && box.steam == 0);
+    {
+        char longest[1024] = "0024:trace:msgbox:MSGBOX_OnInit L\"steam isn't running ";
+        size_t n = strlen(longest);
+
+        while (n + 6 < sizeof(longest)) { memcpy(longest + n, "\\4f60", 5); n += 5; }
+        longest[n] = 0;
+        assert(line(longest, 1) == 1 && box.steam == 1);
+        for (size_t size = 130; size < sizeof(notice); size++) {
+            pw_message_box_notice(&box, notice, size);
+            assert(strlen(notice) < size && strstr(notice, "use Steam online (see the manual). (L3 + R3 goes on, or wait 20 seconds.)"));
+        }
+    }
     /* what isn't a box */
     assert(line("", 1) == 0 && line("0024:fixme:msgbox:other", 1) == 0 && line("Display: L\"x\"", 1) == 0 && line(":trace:msgbox:MSGBOX_OnInit L\"x\"", 1) == 0);
     assert(line("a thread id that is far too long:trace:msgbox:MSGBOX_OnInit L\"x\"", 1) == 0);

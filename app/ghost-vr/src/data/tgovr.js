@@ -76,6 +76,7 @@ export function writeGameProfiles(game, root = ON_CONSOLE ? '' : null) {
 /** Writes the files that differ; run at start and after the live fixes arrive. */
 export function writeTgovrProfiles(root = ON_CONSOLE ? '' : null) {
   if (root === null) return;
+  try { settleSwapDefaults(); } catch (error) { note(`tgovr: swap defaults: ${error.message}`); }
   for (const {id, flags: own} of tgovrProfiles()) {
     const path = `${root}${PROFILES}/${id}`;
     const flags = withLearned(own, path);
@@ -224,13 +225,16 @@ export function staleLine(text = null, root = ON_CONSOLE ? '' : null) {
     : 'An older TGOVR is running: load this version’s tgovr.elf.';
 }
 
-// Games whose data now takes Move 0 as the left hand (DEEMO -Reborn- 398 "swap hands", Arashi 167 "hands are
-// swapped": both read Move 0 as the left, TGOVR gave it the right). Swap hands turns the data's choice round, so a
-// player who had already pressed it for one of them would get the hands crossed again: that press goes, once.
-export const SWAP_NOW_DEFAULT = ['ps4:CUSA13242', 'ps4:CUSA28024'];
+// Games whose data takes Move 0 as the left hand (DEEMO -Reborn- 398 "swap hands", Arashi 167 "hands are swapped",
+// Megaton Rainfall 771 "left is right and right is left": each reads Move 0 as the left, TGOVR gave it the right).
+// Swap hands turns the data's choice round, so a player who had already pressed it for one of them would get the hands
+// crossed again: that press goes, once a game. The list is the data itself, so a game that comes with the live fixes
+// is settled as well (writeTgovrProfiles runs again when they arrive).
+export const swapDefaults = (games = VERSIONS, dataOf = gameData) => games
+  .filter(game => parseInt(flagsOf(game, dataOf, () => false) || '0', 16) & MOVE_SWAP).map(game => game.k);
 export function settleSwapDefaults(swapped = isSwapped, toggle = toggleSwapped, state = getState, set = setPref) {
   const done = state().prefs.swapDefaultsSettled || [];
-  const now = SWAP_NOW_DEFAULT.filter(key => !done.includes(key));
+  const now = swapDefaults().filter(key => !done.includes(key));
   if (!now.length) return [];
   const undone = now.filter(key => swapped(key));
   for (const key of undone) toggle(key);

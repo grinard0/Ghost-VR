@@ -277,6 +277,7 @@ def main():
     gv.press('right', 'trigger,a,grip')
     check('PS4: trigger, a, grip -> r2, cross, r1', 'press right r2,cross,r1' in ps4.got)
     check('PS4: no placed hands', 'error' in gv.hands(True))
+    check('PS4: no walking', 'error' in gv.stand(0, 0) and not any(g.startswith('stand') for g in ps4.got))
     gv.press('left', 'stick,menu', 200)
     check('PS4: stick, menu -> l3, options, with the time', 'press left l3,options 200' in ps4.got)
     gv.layer_cmd('head 45.0 -10.0')
@@ -311,6 +312,18 @@ def main():
     check('PC: the controllers given back', pc.got[-2:] == ['release left', 'release right'])
     gv.press('right', 'trigger', 50)
     check('PC: then a timed press as before', pc.got[-1] == 'press right trigger 50')
+    # walking, a punch and the room, as the layer's port takes them (xr_debug.c)
+    s = gv.load_state(); s.pop('stand', None); gv.save_state(s)
+    gv.main(['stand', '0.3', '-0.4'])
+    check('PC: walks half a metre at a walk', pc.got[-1] == 'stand 0.30 1.70 -0.40 500')
+    gv.main(['stand', '0.3', '-0.4', '1.2'])
+    check('PC: ducks where it stands', pc.got[-1] == 'stand 0.30 1.20 -0.40 150')
+    gv.main(['hand', 'right', '0', '1.5', '-0.9', '120'])
+    check('PC: a punch', pc.got[-1] == 'pose right 0.00 1.50 -0.90 0.3 0 0 0.95 900000 120')
+    gv.main(['room', '2.4', '2'])
+    check('PC: a room', pc.got[-1] == 'room 2.40 2.00')
+    gv.main(['room', 'off'])
+    check('PC: the room as it is', pc.got[-1] == 'room off')
     p, s, err = gv.headset_shot(os.path.join(scratch, 'pc.png'))
     check('PC: a shot at quarter size', p and 'shot 4' in pc.got and Image.open(p).size == (1000, 500))
 
@@ -364,6 +377,54 @@ def main():
     check('launch: through ps5-appctl, its answer read back', asked == ['launch CUSA12345'] and
           r.get('appctl') == 'launch CUSA12345 ok 1')
     check('a second launch refused: one game at a time', 'refused' in gv.launch('CUSA99999'))
+    # the virtual pad: nothing goes to the app before the user screen is passed, and no picture of that screen is kept
+    got_pad = []
+
+    def pad_server(ls):
+        while True:
+            try:
+                c, _ = ls.accept()
+            except OSError:
+                return
+            for raw in c.makefile('rb'):
+                got_pad.append(raw.decode().strip())
+                c.sendall(b'bye\n' if raw.strip() == b'quit' else b'ok\n')
+
+    def elfldr(ls):  # the payload arrives, then its port opens
+        c, _ = ls.accept()
+        n = 0
+        while True:
+            b = c.recv(65536)
+            if not b:
+                break
+            n += len(b)
+        got_pad.append(n)
+        p = socket.socket(); p.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); p.bind(('127.0.0.1', gv.PAD)); p.listen(4)
+        threading.Thread(target=pad_server, args=(p,), daemon=True).start()
+    gv.PAD, gv.ELFLDR, gv.PAD_WAIT = free_port(), free_port(), 0.05
+    gv.PAD_ELF = os.path.join(scratch, 'vpad.elf')
+    with open(gv.PAD_ELF, 'wb') as f:
+        f.write(b'x' * 1000)
+    ls = socket.socket(); ls.bind(('127.0.0.1', gv.ELFLDR)); ls.listen(1)
+    threading.Thread(target=elfldr, args=(ls,), daemon=True).start()
+    before = os.path.join(gv.out_dir(), 'before.png')
+    open(before, 'w').close()
+    os.utime(before, (time.time() - 60, time.time() - 60))
+    FakeFTP.files['/mnt/sandbox/PPSA01316_000'] = b''
+    check('pad: refused while the player\'s own app runs', 'refused' in gv.pad(['on']))
+    del FakeFTP.files['/mnt/sandbox/PPSA01316_000']
+    check('pad: loaded, and it says to look first', 'user screen' not in str(gv.pad(['on']).get('error')) and got_pad == [1000])
+    check('pad: no button before the user screen is passed', 'refused' in gv.pad(['press', 'cross']) and got_pad == [1000])
+    name_shot = os.path.join(gv.out_dir(), 'user.png')
+    open(name_shot, 'w').close()
+    r = gv.pad(['pass'])
+    check('pad: Cross on the user screen, its picture deleted, older ones kept',
+          got_pad[1:] == ['press cross'] and r['pictures_deleted'] >= 1 and not os.path.exists(name_shot) and os.path.exists(before))
+    gv.pad(['press', 'down', '200']); gv.pad(['stick', '0', '1', '-1', '0', '500'])
+    check('pad: buttons and sticks as ps5-vpad wants them', got_pad[2:] == ['press down 200', 'stick 128 1 1 128 500'])
+    check('pad: an unknown button refused', 'refused' in gv.pad(['press', 'home']))
+    check('pad: taken away', 'pad' in gv.pad(['off']) and got_pad[-1] == 'quit' and 'refused' in gv.pad(['press', 'cross']))
+
     r = gv.close('CUSA12345')
     check('close: its own game, by title (kill), only it', asked[-1] == 'kill CUSA12345' and 'closed' in r and
           gv.sandboxes() == [])

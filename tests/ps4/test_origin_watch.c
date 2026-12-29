@@ -145,6 +145,26 @@ int main(void) {
     pose_err_add(off, q, g_now);
   EXPECT("a pose from an origin of its own: 30 cm, all of it ahead", g_pose_err.max_cm > 29.5f && g_pose_err.max_cm < 30.5f
          && g_pose_err.sum_d[2] / g_pose_err.n < -0.29f && g_pose_err.sum_d[0] / g_pose_err.n < 0.01f);
+  /* how far the view has turned up or down past a frame's own (747: something at the top of the picture), whichever way
+   * the head faces, and not for a turn to the side */
+  EXPECT("the view not turned: neither up nor down", !g_pose_err.n_up && !g_pose_err.n_down && g_pose_err.up < 0.01f && g_pose_err.down < 0.01f);
+  memset(&g_pose_err, 0, sizeof g_pose_err);
+  static const float k_half[4] = {0.026177f, 0.999657f, 0.043619f, 0.999048f}; /* sin, cos of half of 3 and 5 degrees */
+  static const float k_yaw[2] = {0.573576f, 0.819152f};                        /* of half of 70 */
+  const float level[4] = {0, k_yaw[0], 0, k_yaw[1]};
+  /* the level view, then 3 degrees up in its own axes: level * pitch */
+  g_head_q[0] = k_yaw[1] * k_half[0], g_head_q[1] = k_yaw[0] * k_half[1], g_head_q[2] = -k_yaw[0] * k_half[0], g_head_q[3] = k_yaw[1] * k_half[1];
+  for (int i = 0; i < 10; i++)
+    pose_err_add(same, level, g_now);
+  EXPECT("3 degrees up, facing to the side: up, 3 degrees", g_pose_err.n_up == 10 && !g_pose_err.n_down && g_pose_err.up > 2.95f && g_pose_err.up < 3.05f);
+  memset(&g_pose_err, 0, sizeof g_pose_err);
+  g_head_q[0] = -k_half[2], g_head_q[1] = g_head_q[2] = 0, g_head_q[3] = k_half[3];
+  pose_err_add(same, q, g_now);
+  EXPECT("5 degrees down", g_pose_err.n_down == 1 && !g_pose_err.n_up && g_pose_err.down > 4.95f && g_pose_err.down < 5.05f);
+  memset(&g_pose_err, 0, sizeof g_pose_err);
+  g_head_q[0] = 0, g_head_q[1] = k_half[2], g_head_q[2] = 0, g_head_q[3] = k_half[3];
+  pose_err_add(same, q, g_now);
+  EXPECT("5 degrees to the side: neither", !g_pose_err.n_up && !g_pose_err.n_down && g_pose_err.up < 0.01f && g_pose_err.max_deg > 4.9f);
 #endif
   if (fails)
     fputs(g_log, stdout);

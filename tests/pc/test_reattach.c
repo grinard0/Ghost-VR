@@ -6,6 +6,7 @@
  *   without the extension  a second xrAttachSessionActionSets is refused (OpenXR's rule, nothing else changes)
  *   with it                the second attach takes the new sets: their actions answer, bindings follow them
  *   destroy                a set destroyed while attached leaves nothing behind for the next attach and sync
+ *   vibration              what a game asks a hand to feel reaches it, and the log says what became of it (750)
  */
 #define XR_USE_GRAPHICS_API_VULKAN
 #include <vulkan/vulkan.h>
@@ -19,7 +20,9 @@
 
 #include "ps5xr_host.h"
 #include "psvr2_null.h"
+#include "xr_feel.h"
 #include "xr_internal.h"
+#include "xr_log.h"
 
 static int failures;
 #define CHECK(c, ...)                                                                                                \
@@ -432,6 +435,66 @@ int main(void)
         xr_close();
     }
     unsetenv("PW_PS5XR_REFRESH");
+
+    /* What a game asks a hand to feel, from its call to the controller and the log (Subside 750): Unreal's two outputs, a
+     * third one of the game's nobody bound, one hand asked for, and a set that isn't attached. */
+    static char log[1 << 16];
+    xr_open(0);
+    XrAction press, shake[3], loose;
+    XrActionSet ue4 = make_set("ue4", &press, "/user/hand/right/input/a/click"), apart = make_set("apart", &loose, "/user/hand/left/input/x/click");
+    static const char *const out_name[3] = {"leftvibration", "rightvibration", "chestvibration"};
+    for (int i = 0; i < 3; i++) {
+        XrActionCreateInfo hi = {XR_TYPE_ACTION_CREATE_INFO};
+        strcpy(hi.actionName, out_name[i]), strcpy(hi.localizedActionName, out_name[i]);
+        hi.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
+        XR(xrCreateAction(ue4, &hi, &shake[i]));
+    }
+    XrActionCreateInfo li = {XR_TYPE_ACTION_CREATE_INFO};
+    strcpy(li.actionName, "apartvibration"), strcpy(li.localizedActionName, "apartvibration");
+    li.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
+    XR(xrCreateAction(apart, &li, &loose));
+    XrPath from[2];
+    XR(xrStringToPath(xi, "/user/hand/left/output/haptic", &from[0]));
+    XR(xrStringToPath(xi, "/user/hand/right/output/haptic", &from[1]));
+    XR(xrStringToPath(xi, "/user/hand/right/input/a/click", &at[0]));
+    XR(xrStringToPath(xi, "/interaction_profiles/oculus/touch_controller", &touch));
+    XrActionSuggestedBinding hb[3] = {{press, at[0]}, {shake[0], from[0]}, {shake[1], from[1]}};
+    sb.interactionProfile = touch;
+    sb.suggestedBindings = hb;
+    sb.countSuggestedBindings = 3;
+    XR(xrSuggestInteractionProfileBindings(xi, &sb));
+    XR(attach(&ue4, 1));
+    ((ps5xr_session *)ss)->state = XR_SESSION_STATE_FOCUSED;
+    g_null.ctl[0].connected = 1, g_null.ctl[1].connected = 0, g_null.buzz[0] = g_null.buzz[1] = 0;
+    feel_start(); /* as the headset's output does */
+    XrHapticVibration v = {XR_TYPE_HAPTIC_VIBRATION};
+    v.duration = 2500000000, v.amplitude = 0.82f;
+    XrHapticActionInfo hi = {XR_TYPE_HAPTIC_ACTION_INFO};
+    for (int i = 0; i < 3; i++) {
+        hi.action = shake[i];
+        r = xrApplyHapticFeedback(ss, &hi, (XrHapticBaseHeader *)&v);
+        CHECK(r == XR_SUCCESS, "%s -> %d", out_name[i], r);
+    }
+    CHECK(g_null.buzz[0] == 0.82f && g_null.buzz[1] == 0.82f, "both hands are asked: %.2f %.2f", (double)g_null.buzz[0], (double)g_null.buzz[1]);
+    XR(xrStringToPath(xi, "/user/hand/right", &hi.subactionPath));
+    hi.action = loose;
+    r = xrApplyHapticFeedback(ss, &hi, (XrHapticBaseHeader *)&v);
+    CHECK(r == XR_ERROR_ACTIONSET_NOT_ATTACHED, "a set that isn't attached -> %d", r);
+    hi.subactionPath = XR_NULL_PATH, hi.action = shake[0];
+    XR(xrStopHapticFeedback(ss, &hi));
+    CHECK(g_null.buzz[0] == 0, "stopped");
+    feel_stop();
+    ps5xr_log_tail(log, sizeof log);
+    static const char *const told[] = {
+        "input: set 'ue4' vibration: chestvibration <- none; rightvibration <- right; leftvibration <- left",
+        "haptics: the game asks the left hand for 0.82, 2500 ms: a controller took it",
+        "haptics: the game asks the right hand for 0.82, 2500 ms: no controller is there",
+        "haptics: the game's 'chestvibration' reaches no hand: no output is bound to it",
+        "haptics: the game's 'apartvibration' reaches no hand: its action set isn't attached",
+    };
+    for (unsigned i = 0; i < sizeof told / sizeof *told; i++)
+        CHECK(strstr(log, told[i]), "the log says: %s", told[i]);
+    xr_close();
 
     printf(failures ? "reattach: %d failure(s)\n" : "reattach: ok (one attach without the extension; with it the new "
                                                     "sets take over, a destroyed set leaves no trace)\n",

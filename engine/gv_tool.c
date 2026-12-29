@@ -52,7 +52,9 @@
 #include "gv_ownmem.h" // a program may read its own memory through a handle on itself (kernelbase.dll)
 #include "gv_ownwrite.h" // and write it (kernelbase.dll)
 #include "gv_unixcall.h" // code scanners stay out of the PS5's own modules (ntdll.dll)
+#include "gv_gles32.h" // a game may ask Mesa's WGL for OpenGL ES 3.2 (libgallium_wgl.dll)
 #include "gv_unbind.h" // SteamStub (Steam DRM) unwrap for a player's own copy (gv_unbind.h + gv_aes256.h)
+#include "gv_unpack7z.h" // a 7z the app's own unpacker refuses for memory (gv_unpack7z.c, third_party/lzma)
 
 #define MAX_KEYS 16
 
@@ -388,6 +390,21 @@ static int do_copy(void) {
   return 0;
 }
 
+static void unpack_said(unsigned long long done, unsigned long long total) { say("p %llu %llu", done, total); }
+
+// A 7z the app can't unpack in its own heap (PS5 React stops at 64 MiB of decoder windows), here in a process of its
+// own. limit= caps the unpacked size, as Archives.extract's maxBytes does; the answer says the memory it took.
+static int do_unpack7z(void) {
+  if (!arg("from")[0] || !arg("to")[0]) return fail("unpack7z: from and to are needed");
+  const unsigned long long limit = arg("limit")[0] ? strtoull(arg("limit"), NULL, 10) : 8ULL << 30;
+  const GvUnpack7zHow how = {make_folder, create_part, unpack_said};
+  GvUnpack7zDone done;
+  char error[512];
+  if (gv_unpack7z(arg("from"), arg("to"), limit, &how, &done, error, sizeof error)) return fail("%s", error);
+  say("ok {\"files\":%llu,\"bytes\":%llu,\"memory\":%llu}", done.files, done.bytes, done.memory);
+  return 0;
+}
+
 // What a Windows program draws with, from its import table, as Playden's probe does: an OpenGL game
 // needs Mesa in its Wine prefix. Reads only the headers and the table, so a 130 MB program is no slower.
 static uint32_t read_u32(const uint8_t *at) { return at[0] | at[1] << 8 | at[2] << 16 | (uint32_t)at[3] << 24; }
@@ -600,6 +617,8 @@ static int do_ownmem(void) { return patch_dll("ownmem", gv_ownmem, gv_ownmem_why
 static int do_ownwrite(void) { return patch_dll("ownwrite", gv_ownwrite, gv_ownwrite_why); }
 // unixcall: ntdll.dll doesn't lead code scanners into the PS5's own modules (gv_unixcall.h)
 static int do_unixcall(void) { return patch_dll("unixcall", gv_unixcall, gv_unixcall_why); }
+// gles32: Mesa's wglCreateContextAttribsARB takes OpenGL ES 3.2 as well as 3.1 (gv_gles32.h)
+static int do_gles32(void) { return patch_dll("gles32", gv_gles32, gv_gles32_why); }
 
 // Unwrap a player's own SteamStub-wrapped copy: a .bind section means Steam's DRM wrapper, which
 // closes the program at once without the Steam client. We reverse the wrapper (Steamless's
@@ -2279,9 +2298,9 @@ int main(void) {
     key_count++;
   }
   static const struct { const char *name; int (*run)(void); } verbs[] = {
-    {"art", do_art}, {"copy", do_copy}, {"open", do_open}, {"allow", do_allow}, {"remove", do_remove}, {"rmtree", do_rmtree}, {"launch", do_launch},
+    {"art", do_art}, {"copy", do_copy}, {"unpack7z", do_unpack7z}, {"open", do_open}, {"allow", do_allow}, {"remove", do_remove}, {"rmtree", do_rmtree}, {"launch", do_launch},
     {"api", do_api}, {"exports", do_exports}, {"clips", do_clips}, {"shots", do_shots}, {"shot", do_shot}, {"crashes", do_crashes}, {"titles", do_titles},
-    {"apk", do_apk}, {"meta", do_meta}, {"nxm", do_meta}, {"words", do_words}, {"near", do_near}, {"unbind", do_unbind}, {"ownmem", do_ownmem}, {"ownwrite", do_ownwrite}, {"unixcall", do_unixcall}, {"lnk", do_lnk},
+    {"apk", do_apk}, {"meta", do_meta}, {"nxm", do_meta}, {"words", do_words}, {"near", do_near}, {"unbind", do_unbind}, {"ownmem", do_ownmem}, {"ownwrite", do_ownwrite}, {"unixcall", do_unixcall}, {"gles32", do_gles32}, {"lnk", do_lnk},
     {"modinfo", do_modinfo}, {"modput", do_modput}, {"modout", do_modout},
   };
   for (size_t i = 0; i < sizeof verbs / sizeof verbs[0]; i++)

@@ -415,6 +415,25 @@ void input_on_attach(ps5xr_session *s)
         if (used)
             XRLOG("input: set '%s' bindings %u: %s", s->attached_sets[k]->name, ++part, line);
     }
+    /* The same for what a set can shake: Subside (750) was reported without vibration, and that both its outputs had a
+     * hand could only be counted from the 32 bindings of its 26 actions. */
+    for (uint32_t k = 0; k < s->attached_count; k++) {
+        char line[480];
+        size_t used = 0;
+        for (ps5xr_action *a = s->attached_sets[k]->actions; a; a = a->next) {
+            if (a->type != XR_ACTION_TYPE_VIBRATION_OUTPUT || used >= sizeof line - 1)
+                continue;
+            unsigned hands = 0;
+            for (uint32_t b = 0; b < a->bind_count; b++) {
+                const char *p = path_str(inst, a->binds[b]);
+                hands |= !strncmp(p, "/user/hand/left/output/haptic", 29) ? 1 : !strncmp(p, "/user/hand/right/output/haptic", 30) ? 2 : 0;
+            }
+            static const char *const at[] = {"none", "left", "right", "left, right"};
+            used += (size_t)snprintf(line + used, sizeof line - used, "%s%s <- %s", used ? "; " : "", a->name, at[hands & 3]);
+        }
+        if (used)
+            XRLOG("input: set '%s' vibration: %s", s->attached_sets[k]->name, line);
+    }
     XrEventDataInteractionProfileChanged e = {XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED};
     e.session = (XrSession)s;
     inst_push_event(inst, &e, sizeof e);
@@ -971,8 +990,11 @@ static XrResult haptic(XrSession session, const XrHapticActionInfo *info, float 
         return XR_ERROR_HANDLE_INVALID;
     if (a->type != XR_ACTION_TYPE_VIBRATION_OUTPUT)
         return XR_ERROR_ACTION_TYPE_MISMATCH;
-    if (!a->set->attached)
+    if (!a->set->attached) {
+        if (amp > 0)
+            feel_lost(a->name, "its action set isn't attached");
         return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+    }
     const int want = sub_hand(s, info->subactionPath);
     bool done[2] = {false, false};
     for (uint32_t i = 0; i < a->bind_count; i++) {
@@ -982,6 +1004,8 @@ static XrResult haptic(XrSession session, const XrHapticActionInfo *info, float 
         feel_hand(buttons_side(v.hand), amp, secs); /* the hand that holds it */
         done[v.hand] = true;
     }
+    if (amp > 0 && !done[0] && !done[1])
+        feel_lost(a->name, a->bind_count ? "it has no output on the hand asked for" : "no output is bound to it");
     return s->state == XR_SESSION_STATE_FOCUSED ? XR_SUCCESS : XR_SESSION_NOT_FOCUSED;
 }
 
@@ -1028,8 +1052,12 @@ static XrResult trigger(XrSession session, const XrHapticActionInfo *info, float
 static XrResult XRAPI_CALL x_ApplyHapticFeedback(XrSession session, const XrHapticActionInfo *info,
                                                  const XrHapticBaseHeader *h)
 {
-    if (!h || h->type != XR_TYPE_HAPTIC_VIBRATION)
+    if (!h || h->type != XR_TYPE_HAPTIC_VIBRATION) {
+        char why[48];
+        snprintf(why, sizeof why, "a vibration of the type %d", h ? (int)h->type : 0);
+        feel_lost("vibration", why);
         return XR_ERROR_VALIDATION_FAILURE;
+    }
     const XrHapticVibration *v = (const XrHapticVibration *)h;
     /* Any other frequency below 0 is a game's own odd number, and only the length and strength are used here: refusing it
      * lost the vibration, and ended a game that takes every error for the end (Fruit Ninja VR 2 through SteamVR, 655). */

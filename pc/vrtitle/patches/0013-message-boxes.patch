@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..4a41a9d
 --- /dev/null
 +++ b/native/pw_message_box.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,169 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +#ifndef PW_MESSAGE_BOX_H
 +#define PW_MESSAGE_BOX_H
@@ -35,6 +35,8 @@ index 0000000..4a41a9d
 +    uint64_t opened_ms, answered_ms;
 +    unsigned serial;        /* boxes seen so far */
 +    uint8_t tries, ask, cancel;
++    uint8_t steam;          /* 1: it asks for Valve's Steam client (pw_message_box_steam); the shell clears it where the
++                             * emulator doesn't stand in for Steam */
 +} PwMessageBox;
 +
 +/* Wine's L"..." as UTF-8 on one line: \n \r \t become a space, \" and \\ themselves, \xxxx its character. */
@@ -92,6 +94,21 @@ index 0000000..4a41a9d
 +    return 0;
 +}
 +
++/* 1 when the box asks for Valve's Steam client: the game, or a loader beside it, looked for steamclient64.dll or for
++ * Steam running, which never is where the offline emulator (gbe_fork) stands in for it. Hogwarts Legacy 756 (and
++ * 730/731): "Unable to load library steamclient64.dll", right after Wine's "Failed to load module L"steamclient64.dll"",
++ * a load by its bare name, which finds the client only once a Valve steam_api has loaded it from Steam's folder.
++ * Subnautica 2 751: "Steam isn't running. Start Steam and sign in, then launch the game again.", from a Steam loader
++ * beside the program (a native WINMM.dll in its folder), before any steam_api loaded. */
++static inline int pw_message_box_steam(const char *text)
++{
++    static const char *const client[] = { "steamclient", "steam isn", "steam is not running", "steam must be running",
++                                          "steam needs to be running", "steam to be running", "steam is required",
++                                          "steam client", "start steam", "launch steam", "run steam", NULL };
++
++    return pw_message_box_has(text, client);
++}
++
 +/* One line of Wine's output. 1 when it opened a box, 2 when it closed the open one, else 0. */
 +static inline int pw_message_box_line(PwMessageBox *box, const char *line, uint64_t now_ms)
 +{
@@ -112,6 +129,7 @@ index 0000000..4a41a9d
 +        box->tries = 0;
 +        box->cancel = (uint8_t)pw_message_box_has(box->text, go_on);
 +        box->ask = (uint8_t)(strchr(box->text, '?') && pw_message_box_has(box->text, loses));
++        box->steam = (uint8_t)pw_message_box_steam(box->text);
 +        box->serial++;
 +        return 1;
 +    }
@@ -141,15 +159,17 @@ index 0000000..4a41a9d
 +    return escape ? PW_MESSAGE_BOX_ESCAPE : PW_MESSAGE_BOX_ENTER;
 +}
 +
-+/* What the notification says: the box's text, then what happens next. */
++/* What the notification says: the box's text, then what happens next. A box asking for Valve's Steam client gets
++ * where that client is (Ghost VR's Steam online, MANUAL.md): the emulator can't answer it, and the game ends after. */
 +static inline void pw_message_box_notice(const PwMessageBox *box, char *out, size_t size)
 +{
 +    const char *tail = box->ask ? " (L3 + R3 answers it.)" : " (L3 + R3 goes on, or wait 20 seconds.)";
-+    const size_t room = size > 120 ? size - 120 : 0;
++    const char *steam = box->steam ? " It needs Valve's Steam client: use Steam online (see the manual)." : "";
++    const size_t keep = 120 + strlen(steam), room = size > keep ? size - keep : 0;
 +    int n = (int)strlen(box->text) < (int)room ? (int)strlen(box->text) : (int)room;
 +
 +    while (n > 0 && n < (int)strlen(box->text) && ((unsigned char)box->text[n] & 0xc0) == 0x80) n--; /* whole characters */
-+    snprintf(out, size, "The game says: %.*s%s%s", n, box->text, n < (int)strlen(box->text) ? "..." : "", tail);
++    snprintf(out, size, "The game says: %.*s%s%s%s", n, box->text, n < (int)strlen(box->text) ? "..." : "", steam, tail);
 +}
 +
 +#endif

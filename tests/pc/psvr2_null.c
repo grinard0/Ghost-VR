@@ -137,9 +137,49 @@ float psvr2_refresh_hz(void) { return g_null.paced && mode != PSVR2_MODE_90 ? 12
 float psvr2_frame_hz(void) { return g_null.paced && mode == PSVR2_MODE_120_HALF ? 60.0f : psvr2_refresh_hz(); }
 static double beat_us(void) { return g_null.paced ? 1e6 / (double)psvr2_frame_hz() : (double)period_us; }
 
+/* The times Hmd2 names, after two consoles' logs (739 and 764, "psvr2: frame N: entered ..., predicted ..."): the first
+ * refresh 2.5 ms after a picture kept as long as the last one was would be handed over, and at least one after the last. That
+ * gives 16 of the logs' 20 times; three of the others skip a refresh (frame 5 in both, 10 in 739's), as here now and then.
+ * What comes of it: whoever waits as long as the time allows gets the next one later still, 9.8 ms ahead at frame 2, 18.7 at
+ * 5, 29.7 at 10, "display ahead 45" with the game at 29 frames a second (739).
+ * It comes back, too: 764 and 759, a picture every refresh, stay "display ahead 15.0" to 16.6 for minutes. How isn't known
+ * exactly: with a picture handed over at once and two refreshes to go, 764's frame 8 got the refresh of the one before again,
+ * its frame 6 didn't. Here it always does. psvr2.c's own pace is in it: a refresh less 0.3 ms from frame to frame, one ahead of the
+ * vblanks at most. */
+static uint64_t begun_us, handed_us;
+static uint64_t hmd2_refresh(double P)
+{
+    static uint64_t last, frames, paced, vb0;
+    uint64_t now = psvr2_now_us();
+    if (begun_us && now < begun_us + (uint64_t)P - 300)
+        usleep((unsigned)(begun_us + (uint64_t)P - 300 - now)), now = psvr2_now_us();
+    const uint64_t vb = (uint64_t)((double)(now - t0_us) / P);
+    if (!vb0 || paced + 2 < vb - vb0)
+        vb0 = vb, paced = 0;
+    if (paced > vb - vb0 + 1)
+        usleep((unsigned)((double)(vb + (paced - (vb - vb0) - 1)) * P - (double)(now - t0_us) + 200)), now = psvr2_now_us();
+    paced++, frames++;
+    const double kept = begun_us && handed_us > begun_us ? (double)(handed_us - begun_us) : 0;
+    begun_us = now;
+    uint64_t r = (uint64_t)(((double)(now - t0_us) + kept + 2500) / P) + 1;
+    if (r <= last)
+        r = last + 1;
+    if (frames == 5 || frames % 500 == 10)
+        r++;
+    else if (kept < 1000 && (double)(last + 1) * P > (double)(now - t0_us) + 2 * P && r == last + 1)
+        r = last;
+    g_null.ahead_sum += (double)r * P - (double)(now - t0_us), g_null.ahead_n++;
+    return last = r;
+}
+
 int psvr2_begin_frame(uint64_t frame, uint64_t *display_us)
 {
     (void)frame;
+    if (g_null.paced && g_null.hmd2) {
+        const double P = beat_us();
+        *display_us = display_now = t0_us + (uint64_t)((double)hmd2_refresh(P) * P);
+        return 0;
+    }
     if (g_null.paced) {
         static uint64_t refresh;
         const double P = beat_us();
@@ -186,6 +226,7 @@ int psvr2_submit(int buf, uint64_t frame, uint64_t display_us, const psvr2_pose 
 {
     if (g_null.shown)
         g_null.shown(buf, display_us, 0);
+    handed_us = psvr2_now_us();
     g_null.last_buf = buf;
     g_null.last_frame = frame;
     g_null.last_pose = *pose;
@@ -225,11 +266,12 @@ void psvr2_repeat_frame(uint64_t frame)
 {
     (void)frame;
     g_null.repeats++;
+    handed_us = psvr2_now_us();
     if (g_null.shown)
         g_null.shown(g_null.last_buf, display_now, 1);
 }
 
-void psvr2_haptic(int side, float amplitude, float seconds) { (void)seconds; g_null.buzz[side & 1] = amplitude; }
+int psvr2_haptic(int side, float amplitude, float seconds) { (void)seconds; g_null.buzz[side & 1] = amplitude; return g_null.ctl[side & 1].connected ? 0 : PSVR2_NO_CONTROLLER; }
 void psvr2_headset_haptic(float amplitude) { (void)amplitude; }
 void psvr2_set_trigger(int side, uint32_t m, const uint8_t data[4]) { g_null.trigger[side & 1] = m; (void)data; }
 void psvr2_set_pad_triggers(const uint32_t m[2], const uint8_t data[8]) { (void)m; (void)data; }
@@ -279,6 +321,23 @@ void psvr2_direct_memory(uint64_t *pool, uint64_t *allocated, uint64_t *largest_
     *pool = *allocated = *largest_free = 0;
 }
 
+int g_null_room_n, g_null_room_rc; /* a test's outline */
+float g_null_room[2 * PSVR2_ROOM_CORNERS];
+int psvr2_play_area(float *xz, int max, int *rc)
+{
+    *rc = g_null_room_rc;
+    const int n = g_null_room_n < max ? g_null_room_n : max;
+    memcpy(xz, g_null_room, (size_t)n * 2 * sizeof *xz);
+    return n;
+}
+
+void psvr2_inject_play_area(const float *xz, int n)
+{
+    g_null_room_n = n;
+    if (n)
+        memcpy(g_null_room, xz, (size_t)n * 2 * sizeof *xz);
+}
+
 /* the Mac's stand-in heap: 40 MB in use, 64 at most, 96 from the system */
 int psvr2_libc_heap(uint64_t *in_use, uint64_t *most, uint64_t *system)
 {
@@ -320,6 +379,8 @@ int dh_ps5_next_map(void *ctx, uint64_t at, dh_map *out)
 
 uint64_t psvr2_direct_largest_free(void)
 {
+    if (g_null.dmem_asks)
+        return --g_null.dmem_asks ? UINT64_MAX : (g_null.dmem_asks = 1, 400ull << 20);
     return g_null.dmem_largest ? g_null.dmem_largest : UINT64_MAX;
 }
 

@@ -1,0 +1,36 @@
+diff --git a/native/wine64_main.c b/native/wine64_main.c
+index fb3b2f6..64f29f9 100644
+--- a/native/wine64_main.c
++++ b/native/wine64_main.c
+@@ -5010,12 +5010,20 @@ int main(int argc, char **argv)
+ #endif
+         {
+             char notice[600] = "";
+-            int key;
++            int key, box_steam = 0;
+ 
+             pthread_mutex_lock(&sink_lock);
+             if (message_box.serial != box_seen) {
+                 box_seen = message_box.serial;
++                /* A box asking for Valve's Steam client (pw_message_box_steam) is the emulator's only where it stands
++                 * in for Steam: a Steam game not set to Steam online (Hogwarts Legacy 756, Subnautica 2 751). */
++#ifdef PW_VR_SHELL
++                if (!entry.steam_appid[0] || tile_steam_is_online()) message_box.steam = 0;
++#else
++                message_box.steam = 0;
++#endif
+                 if (message_box.thread[0]) pw_message_box_notice(&message_box, notice, sizeof(notice));
++                box_steam = message_box.thread[0] && message_box.steam;
+             }
+             const int other = !message_box.thread[0] && dialog_other;
+ 
+@@ -5027,6 +5035,9 @@ int main(int argc, char **argv)
+                 const int rc = title_notify("", notice);
+ 
+                 PS5LOG_LOG("PW_WINE64 message box %u shown notify=%d", box_seen, rc);
++                if (box_steam)
++                    PS5LOG_LOG("PW_WINE64 message box %u asks for Valve's Steam client, which the emulator doesn't run "
++                               "(Steam online does)", box_seen);
+             }
+             if (key) {
+                 PwWineInput press = { PW_WINE_INPUT_KEY, (uint16_t)key, 0, 0, 1 }, release = press;

@@ -153,6 +153,7 @@ mtp's AstroBotVR2 work for **ASTRO BOT Rescue Mission 1.00** (CUSA12392). Open A
 
 - **Eyes:** each eye renders up to 2400x2560 and steps down in busy scenes. 2000x2136 and 1728x1840 give more
   headroom; "the game's" is its own 1440x1536.
+- **Field of view:** the game draws PS VR2's whole view, as AstroBotVR2 does, instead of PS VR's smaller one.
 - **Adaptive triggers** follow the gadget in your hand, and **Triggers on the touchpad** lets R2 press the
   touchpad, L2 pull the catapult back and R1 swipe forward.
 - **Headset vibration** when something hits your head.
@@ -161,6 +162,8 @@ mtp's AstroBotVR2 work for **ASTRO BOT Rescue Mission 1.00** (CUSA12392). Open A
 TGOVR has all of this built in. If you still load AstroBotVR2 on its own, take it out of Payload Manager.
 
 Any other copy of Astro Bot runs the same as before. The game stays at 60 fps reprojected to 120 Hz.
+If the game was already running before Ghost VR could stop it, the extras stay off for that start and the headset
+says so: close the game and start it again.
 
 ### Make it look and play better
 
@@ -431,7 +434,9 @@ shows nothing in the headset, press **Reinstall VR** on its page.
 
 A Steam game can also run with Valve's own Steam client next to it, signed in as you, the way it runs on
 a PC. The game then gets what only real Steam gives it: leaderboards, achievements, friends, online play and
-the Steam login tickets some games need. It's experimental and off until you turn it on:
+the Steam login tickets some games need. A game that stops at a message such as "Steam isn't running" or
+"Unable to load library steamclient64.dll" needs Valve's client too, and the headset says so. It's experimental
+and off until you turn it on:
 
 1. Over FTP, make the file `/data/ghostvr/features.txt` with one line in it: `online-steam`. Start Ghost VR
    again.
@@ -603,7 +608,7 @@ engine has.
 | **Game frames** (PS4) | 90 or 120 frames from the game itself instead of 60. A heavy game stays at half. If the world runs too fast, set it back |
 | **Console speed** (PS4) | **Higher** runs the console's graphics at 2200 MHz, not 1800, and every processor core at 3200 MHz: more frames. **As it is** leaves the clocks a PS4 game usually gets |
 | **Less delay** (PS4) | A newer head position, for a game with time to spare |
-| **Frame generation** | Pictures made between the game's own. PC: auto, 2x, 3x or 4x. PS4: 2x |
+| **Frame generation** | Pictures made between the game's own. PC: auto, 2x, 3x or 4x. PS4: 2x. A slow PC game (20 to 40 frames a second) gets about one for each of its own, more when graphics memory is free |
 | **Made pictures** | Between two (cleaner) or ahead (no extra delay) |
 | **Eyes drawn** (UEVR, REFramework) | The game draws one eye at a time, half the work, and the other one is filled in for the same moment |
 | **Turbo** (PC) | The game doesn't wait for the headset |
@@ -1231,6 +1236,9 @@ the one you're on.
 | A PC game can't hear you | Check your microphone isn't muted on the console (the mute button on PS VR2), then start the game again |
 | A heavily modded PC game goes white or says it has too many files open | Open Ghost VR once so it updates the runtime, then start the game again |
 | A notice says PS VR2 didn't start, with a code | Check the headset is connected and turned on, then start the game again. If the notice says to, send a report from the game's page |
+| "Not enough memory to extract" while a game is added | Update to 1.5.3 or newer. If it still comes up, close Ghost VR, open it again and add the game once more |
+| A game says your play area is 0 by 0, or puts you in the wrong place | Update to 1.5.3 or newer and draw your play area in the PS5's PS VR2 settings. Without one, games get 1 x 1 m |
+| A Quest game closes itself soon after the start | A message says why when it's Meta's check: nobody is signed in, or the account doesn't own the game. See **Signing in to Meta** under Quest games |
 | A tile you just added isn't on Home | Close Ghost VR. The console installs tiles when no app is open |
 | A game with Easy Anti-Cheat | It's marked in the list and never started. Its anti-cheat can't run here |
 | No sound from a PC game on the TV | Turn on **Settings > PC games > Game sound on the TV too** |
@@ -1564,7 +1572,8 @@ have it too. With a yes, your thread on Discord gets your mod's own log, what th
 Nothing else goes to you.
 
 For this, put your username in `discord`, and say where the mod's log is (`log`). A UEVR profile needs no `log`: UEVR
-writes its own.
+writes its own. Without `log`, a PC mod's report takes the logs named as your mod's files are, and those in the folder with
+its settings.
 
 ### Taking it down
 

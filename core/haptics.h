@@ -31,7 +31,9 @@
 enum { HAP_LEFT, HAP_RIGHT, HAP_LARGE, HAP_SMALL, HAP_SRCS };
 /* the setting `triggers` */
 enum { HAP_TRIG_OFF, HAP_TRIG_LIGHT, HAP_TRIG_GUN, HAP_TRIG_BOW, HAP_TRIG_RUMBLE };
-/* libScePad's trigger effects (scePadSetTriggerEffect, scePadVrControllerSetTriggerEffects) and their bytes */
+/* libScePad's trigger effects (scePadSetTriggerEffect, scePadVrControllerSetTriggerEffects) and their bytes. A PS5
+ * title built with an SDK before 4.00 has the first four only: the rest is 0x80920001 (libScePad 13.60 at 0xa42a, the
+ * same in 9.20 and 10.40; a PS4 game's process isn't asked for its SDK). */
 enum {
     HAP_FX_OFF,
     HAP_FX_FEEDBACK,  /* from (0..9), strength (0..8) */
@@ -62,6 +64,7 @@ typedef struct {
     float stop_s;   /* the watchdog's seconds, 0 = off */
     uint32_t sense; /* the Sense controllers that are on: bit 0 left, bit 1 right */
     float pull[2];  /* L2, R2: 0..1 */
+    int plain;      /* no effect above HAP_FX_VIBRATION (above) */
 } hap_in;
 
 typedef struct {
@@ -80,6 +83,7 @@ typedef struct {
     hap_fx fx[2];
     uint64_t fx_us[2], kick_us[2];
     float kick[2];
+    uint8_t drawn[2];            /* hap_drawn's strength now */
     uint64_t test_us;            /* 0 = no test */
     int test_on, pulled[2];
 } haptics;
@@ -111,6 +115,17 @@ static inline hap_fx hap_rest(int triggers, float force)
     case HAP_TRIG_BOW: return (hap_fx){HAP_FX_SLOPE, {1, 8, 1, hap_steps(force, 8)}};
     }
     return (hap_fx){HAP_FX_OFF, {0}};
+}
+
+/* A slope for a title that can't have it: the same line as a resistance, set anew while the trigger is drawn. It moves on
+ * past the middle between two strengths, so a trembling finger doesn't send it over and over. */
+static inline hap_fx hap_drawn(const hap_fx *s, float pull, uint8_t *at)
+{
+    const float way = (pull * 9.0f - s->p[0]) / (float)(s->p[1] - s->p[0]);
+    const float want = s->p[2] + (float)(s->p[3] - s->p[2]) * (way < 0 ? 0 : way > 1 ? 1 : way);
+    if (!*at || want - *at > 0.7f || *at - want > 0.7f)
+        *at = (uint8_t)(want + 0.5f);
+    return (hap_fx){HAP_FX_FEEDBACK, {s->p[0], *at}};
 }
 
 static inline int hap_fx_same(const hap_fx *a, const hap_fx *b)
@@ -185,6 +200,8 @@ static inline void hap_step(haptics *h, const hap_in *in, uint64_t now, hap_out 
                 h->kick_us[side] = now + HAP_KICK_US;
         }
         hap_fx want = hap_rest(in->triggers, in->force);
+        if (in->plain && want.mode == HAP_FX_SLOPE)
+            want = hap_drawn(&want, in->pull[side], &h->drawn[side]);
         if (in->triggers != HAP_TRIG_OFF && now < h->kick_us[side])
             want = (hap_fx){HAP_FX_VIBRATION, {1, hap_steps(h->kick[side] * in->force, 8), 30}};
         if (!hap_fx_same(&want, &h->fx[side]) && (now < h->fx_us[side] || now - h->fx_us[side] >= HAP_TRIGGER_US)) {

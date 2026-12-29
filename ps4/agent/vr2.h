@@ -110,6 +110,11 @@ void compose_rgba_tsharp(u32 t[8], u64 base, u32 w, u32 h, u32 pitch); /* the GC
 int compose_hmd2_tables(u32 t[2][2][8]); /* Hmd2's warp tables (gfx10 T#s): 1, or 0 without */
 int compose_lens_mask(u32 tsharp[2][8], u32 *size, float *tan); /* PS VR's lens view, per eye */
 
+/* reuse.c: whether the game draws over a picture that is still being read */
+void reuse_before(const struct vr_frame *f);    /* right before the compositor's pass goes to the GPU */
+void reuse_after(volatile u32 *label, u32 v);   /* right after: the pass writes v there when it is done */
+void reuse_end(u32 w, const struct vr_frame *f); /* the pass of frame w is done */
+
 /* made.c: a picture between two of the composed ones (the setting `double`) */
 struct made_shot {
   const struct compose_target *t;

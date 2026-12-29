@@ -14,7 +14,7 @@ import {Archives, Downloads, FileSystem, Http, Platform} from '@ps5-react/core';
 import {coverOf, loadHero} from '../art.js';
 import {typeOf} from '../theme.js';
 import {DATA_DIR, note, prefs} from './state.js';
-import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, VENTURE, VENTURE_EXE,
+import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, runtimeFor, VENTURE, VENTURE_EXE,
   DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, OLD_QUEST_RATE, REFW_CAP} from './entry.js';
 import {tool} from './engine.js';
 import {extendedGame, helperProgram, scanFolder} from './detect.js';
@@ -22,7 +22,7 @@ import {gameBySteam, gameByKey} from '../catalog/index.js';
 import {UEVR_BASE, UEVR_PROFILE, UEVR_WHOSE, nextConfig, uevrPack, withTopSettings, withoutTopSettings} from './uevr.js';
 import {needSpace} from './drives.js';
 import {STREAM_ENV, streams, streamingGames} from './remote.js';
-import {pictureScale, withPictureScale} from './picture.js';
+import {pictureScale, withPictureScale, withVentureNames} from './picture.js';
 import {handOffset, handTurn, withHandOffset, withHandTurn} from './handangle.js';
 import {pictureWidth, withPictureWidth} from './picturewidth.js';
 import {refreshTextures, withPlayersTextures} from './textures.js';
@@ -322,10 +322,18 @@ function openToAll(folder) {
   }
 }
 
-/** Makes or refreshes the game's tile; resolves with its title ID. A new tile that fails leaves
- * nothing behind, and a game only counts as installed once game.json is there, its last step. */
+/** The tile an install of this game left without its record: Ghost VR closed while it waited for Home to show the
+ * tile, which starting the game from there does (The Thrill of the Fight 2, console 12-28). The tile worked, the app
+ * didn't list the game, and adding it again made a second tile. Null when there is none. */
+export function unfinishedTile(game) {
+  return gameTitles().find(title => !FileSystem.exists(`${GAMES}/${title}/game.json`)
+    && /^name[ \t]*=[ \t]*(.*)$/m.exec(textOf(`${GAMES}/${title}/entry.ini`))?.[1].trim() === game.n) || null;
+}
+
+/** Makes or refreshes the game's tile; resolves with its title ID. A new tile that fails leaves nothing behind. A game
+ * counts as installed once game.json is there: written before Home shows the tile, as the app can close from then on. */
 export async function publishTile(game, record, progress) {
-  const title = record.tile || await freeTitle();
+  const title = record.tile || unfinishedTile(game) || await freeTitle();
   try {
     await buildTile(game, record, title, progress);
     try {
@@ -357,7 +365,7 @@ function mergeInto(from, to) {
 // reinstall: PS5XR (kit runtime-fix.zip, engine/build_kit.sh) over each runtime and each tile's own copy of
 // it, and our OpenComposite over the copy install.js put in each OpenVR game's folder. FIX names the level;
 // a folder's mark says which it has.
-const FIX = '1.5.2-3';
+const FIX = '1.5.3-1';
 const FIX_ZIP = '/app0/data/kit/runtime-fix.zip';
 // The fix zip's ntdll/<size>/ntdll.prx replaces a runtime's ntdll.prx of exactly that many bytes (the one
 // a release shipped), so a build it wasn't made from is never touched (pc/vrtitle/patch_ntdll_unregister.py).
@@ -531,8 +539,9 @@ export function ntdllFor(stage, folder) {
 
 /** The Wine Unix modules the fix can replace: ntdll's thread table fix, winebus with the special controllers
  * (pc/winebus), wineserver that lets go of mapped files (pc/wineserver, Koikatsu 354), wineps5 with the
- * microphone (pc/wineps5, Waltz of the Wizard 330). */
-export const UNIX_FIXES = ['ntdll', 'winebus', 'wineserver', 'wineps5'];
+ * microphone (pc/wineps5, Waltz of the Wizard 330), wowprospero, which runs 32-bit games' code, with the prefixes a
+ * processor ignores (pc/wowprospero, Alien: Isolation 760). */
+export const UNIX_FIXES = ['ntdll', 'winebus', 'wineserver', 'wineps5', 'wowprospero'];
 
 /** The Wine PE modules the fix can replace, each only in the build it was made from: winedmo.dll on FFmpeg (pc/winedmo:
  * the kit's winedmo has no Unix half, so every Media Foundation movie failed and Space Channel 5 456 froze on its
@@ -574,14 +583,18 @@ export function peFixFor(stage, folder, arch, name) {
  * not use on itself, and GizmoVR 537 stayed black because it couldn't ask for its own name. The same for writing
  * (engine/gv_ownwrite.h): hook libraries and mod loaders change code with WriteProcessMemory. ntdll.dll: UEVR's and
  * REFramework's code scans no longer walk into the PS5's own modules, which ends the game (engine/gv_unixcall.h,
- * RESIDENT EVIL 7 533). Answers the ones patched now; one that can't be is left as it was, with a note. */
+ * RESIDENT EVIL 7 533). Mesa's libgallium_wgl.dll (win/mesa-zink, which the shell copies into an OpenGL game's prefix
+ * at each start): an OpenGL ES 3.2 context may be asked for, its version table stopped at 3.1 (engine/gv_gles32.h,
+ * Silent Hill 3 Quest VR 738). Answers the ones patched now; one that can't be is left as it was, with a note. */
+const MESA_DIR = 'win/mesa-zink';
 const DLL_PATCHES = [['ownmem', 'x86_64-windows', 'kernelbase.dll'], ['ownmem', 'i386-windows', 'kernelbase.dll'],
   ['ownwrite', 'x86_64-windows', 'kernelbase.dll'], ['ownwrite', 'i386-windows', 'kernelbase.dll'],
-  ['unixcall', 'x86_64-windows', 'ntdll.dll']];
+  ['unixcall', 'x86_64-windows', 'ntdll.dll'],
+  ['gles32', 'x86_64-windows', 'libgallium_wgl.dll', MESA_DIR], ['gles32', 'i386-windows', 'libgallium_wgl.dll', MESA_DIR]];
 export async function patchDlls(folder) {
   const done = [];
-  for (const [verb, arch, name] of DLL_PATCHES) {
-    const path = `${folder}/${PE_DIR}/${arch}/${name}`;
+  for (const [verb, arch, name, dir = PE_DIR] of DLL_PATCHES) {
+    const path = `${folder}/${dir}/${arch}/${name}`;
     if (!FileSystem.exists(path)) continue;
     try {
       const {patched, code, reason} = await tool(verb, {path});
@@ -943,6 +956,24 @@ export function refreshQuestRate(titles = gameTitles()) {
   return done;
 }
 
+/** A tile's [env] VENTURE_<NAME> lines (Picture size on a Quest game before 1.4.14) get the name the shell's parser takes,
+ * PW_VENTURE_<NAME>: with the old one the profile was refused and prospero-win's library showed instead of the game
+ * (740 741). The new ghostvr_jitmap.dll (quest-fix.zip) gives Venture its own name back. */
+export function refreshVentureNames(titles = gameTitles()) {
+  const done = [];
+  for (const title of titles) {
+    const path = `${GAMES}/${title}/entry.ini`;
+    const text = textOf(path);
+    if (!/^[ \t]*VENTURE_/m.test(text)) continue;
+    const next = withVentureNames(text);
+    if (next === text) continue;
+    FileSystem.writeFile(path, next, {sync: true});
+    done.push(title);
+  }
+  if (done.length) note(`venture names: ${done.join(', ')}`);
+  return done;
+}
+
 /** RE Engine tiles made before 1.4.17 start at 2000x2040 per eye too (REFW_CAP). */
 export function refreshRefwCap(titles = gameTitles()) {
   const done = addClassEnv(titles, 'refw', REFW_CAP);
@@ -966,6 +997,50 @@ export function refreshOverrides(titles = gameTitles()) {
     }
   }
   if (done.length) note(`overrides ${OVERRIDES_ADDED.join(';')}: ${done.join(', ')}`);
+  return done;
+}
+
+/* Serious Engine (Croteam: Serious Sam VR, Serious Sam 3 VR: BFE, The Talos Principle VR) reads the display driver's
+ * version at start through the AMD GPU Services library it ships (Bin/x64/amd_ags_x64.dll, AGS 5.0.x, 107520 bytes). On the
+ * console that copy finds no AMD Windows driver ('Failed to load module L"atiadlxx.dll"; status=c0000135', the game: "AMD AGS
+ * initialization failed: Failed initializing AGS context (error: 4)", AGS_ERROR_MISSING_DLL), the engine logs "Version:
+ * 0.0.0.1003" and "Driver version: 1003 (required: 1100)" and opens "Display driver is too old or version cannot be
+ * determined" (reports 570 651 762 767 768; the title answers it since shell 0013, but the version stays unknown). The
+ * runtime's own AGS (prospero-win patch 1042, Proton's) answers as a recent driver: under the Mac's Wine AMD's 5.0.6 copy
+ * returns 4 and the built-in 0 with Radeon Software 99.10.2 (tests/win/ags). The console loaded the game's copy (+loaddll
+ * ': native', 767; setupapi keeps the built-in out of the system folders), so the tile asks for it by name. Not known yet:
+ * whether the console's Wine finds the built-in when asked (the next report's +loaddll line says ': builtin' or ': native'),
+ * and whether the engine's version check reads AGS (its "Driver version: N" line then says). */
+export const SERIOUS_AGS = 'amd_ags_x64=b,n';
+
+/** A Serious Engine game: its content is packed in Croteam's .gro archives, in Content/ (The Talos Principle VR's
+ * CachedShaders_D3D11.gro) or a folder down (Serious Sam 3 VR's Content/SeriousSam2017/00_All.gro). */
+export function seriousEngine(dir) {
+  const gro = entry => !entry.isDirectory && /\.gro$/i.test(entry.name);
+  const top = listDir(`${dir}/Content`);
+  return top.some(gro) || top.some(entry => entry.isDirectory && listDir(`${dir}/Content/${entry.name}`).some(gro));
+}
+
+/** A Serious Engine tile whose game ships AMD's AGS beside its program gets SERIOUS_AGS on its overrides line, once, unless
+ * the line already names amd_ags_x64 (the player's or a game's own choice). */
+export function refreshSeriousAgs(titles = gameTitles()) {
+  const done = [];
+  const value = (text, key) => new RegExp(`^${key}[ \\t]*=[ \\t]*(.*)$`, 'm').exec(text)?.[1]?.trim() || '';
+  for (const title of titles) {
+    const path = `${GAMES}/${title}/entry.ini`;
+    const text = textOf(path);
+    const dir = value(text, 'dir'), exe = value(text, 'exe');
+    if (!dir || value(text, 'method') === 'quest') continue;
+    const exeDir = exe.includes('/') ? `${dir}/${exe.slice(0, exe.lastIndexOf('/'))}` : dir;
+    if (!FileSystem.exists(`${exeDir}/amd_ags_x64.dll`) || !seriousEngine(dir)) continue;
+    const next = text.replace(/^overrides[ \t]*=[ \t]*(.*)$/m, (line, list) => (list.split(/[;,]/).some(part => /^amd_ags_x64(=|$)/i.test(part.trim()))
+      ? line : `overrides = ${[list.trim(), SERIOUS_AGS].filter(Boolean).join(';')}`));
+    if (next !== text) {
+      FileSystem.writeFile(path, next, {sync: true});
+      done.push(title);
+    }
+  }
+  if (done.length) note(`Serious Engine ${SERIOUS_AGS}: ${done.join(', ')}`);
   return done;
 }
 
@@ -1173,7 +1248,7 @@ export function sourceVrArgs(dir, args = '') {
  * OpenVR, and it carries OpenVR's plugin. On a PC the game then turns VR on through something a PS5 hasn't got:
  * Paper Beast (332, also 80 and 282) logged `XR Enabled=False`, `OculusVRSystem::IsAvailable=True`, never loaded
  * openvr_api.dll and sat on its loading screen with the sound playing. -vrmode OpenVR is Unity's own switch. */
-export function unityVrArg(dir, exe, method, args = '') {
+function unityVrSwitch(dir, exe, method, args) {
   if (method !== 'openvr' || !exe) return '';
   const source = sourceVrArgs(dir, args);
   if (source || /(^|\s)-vrmode(\s|$)/i.test(args)) return source;
@@ -1191,6 +1266,21 @@ export function unityVrArg(dir, exe, method, args = '') {
   const on = /^vr-enabled=1\s*$/m.test(boot);
   const first = /^vr-device-list=([^,\r\n]*)/m.exec(boot)?.[1]?.trim().toLowerCase();
   return on && first === 'openvr' ? '' : '-vrmode OpenVR';
+}
+
+/** Unity's log for a game built without one (boot.config `nolog=`): Synth Riders 737, 577 and 610 ("hands work but no
+ * button"), VR Kanojo 636 and 763 and Gunman Contracts 572 sent no Player.log, the one place a game's own script errors
+ * are in. -logFile wins over nolog (Unity 2019.4.40f1's own Windows player under Wine: no log with nolog alone, one with
+ * both). The path has no spaces, and reports.js unityLog reads it. The player's own -logFile or -nolog stays theirs. */
+const UNITY_LOG = '-logFile C:/users/prospero/AppData/LocalLow/Player.log';
+function unityLogArg(dir, exe, args) {
+  if (!exe || /(^|\s)-(logfile|nolog)(\s|$)/i.test(args)) return '';
+  return /^nolog=/m.test(textOf(`${dir}/${exe.replace(/\.exe$/i, '')}_Data/boot.config`)) ? UNITY_LOG : '';
+}
+
+/** What a Unity or Source game's launch line lacks, '' when nothing: its VR switch and its log. */
+export function unityVrArg(dir, exe, method, args = '') {
+  return [unityVrSwitch(dir, exe, method, args), unityLogArg(dir, exe, args)].filter(Boolean).join(' ');
 }
 
 /** Unreal's -hmd= (which VR plugin it starts) turned to the one the install serves: Steam's VR entry for Into the
@@ -1287,8 +1377,8 @@ export function windowsDir(title, name) {
 
 /** Steam's VR entry arguments (the catalog's `l`) on a tile made without them: before 0.9.10 a folder of
  * the player's own got none without a Steam sign-in (Paper Beast, report 80, needs -store steam). Only a
- * tile with an empty args line that starts the same program. Then Unity's VR switch for a game that
- * needs it, or a Source VR mod's launch line (unityVrArg), added to whatever the line holds. */
+ * tile with an empty args line that starts the same program. Then Unity's VR switch and its log for a game that
+ * needs them, or a Source VR mod's launch line (unityVrArg), added to whatever the line holds. */
 export function refreshLaunchArgs(titles = gameTitles(), lookup = gameBySteam) {
   const done = [];
   const base = path => (path || '').split('/').pop().toLowerCase();
@@ -1323,9 +1413,12 @@ export function refreshLaunchArgs(titles = gameTitles(), lookup = gameBySteam) {
     const field = name => new RegExp(`^${name}[ \\t]*=[ \\t]*(.*)$`, 'm').exec(text)?.[1]?.trim() || '';
     const extra = unityVrArg(field('dir'), field('exe'), field('method'), field('args'));
     if (!extra) continue;
-    const args = [field('args'), extra].filter(Boolean).join(' ');
-    FileSystem.writeFile(path, text.replace(/^args[ \t]*=.*$/m, `args = ${args}`), {sync: true});
-    note(`${extra.startsWith('-insecure') ? "The Source VR mod's launch line" : 'Unity VR switch'}: ${title} (${args})`);
+    // before the player's own arguments, which setCustomArgs takes off the line's end
+    const have = field('args'), own = customArgsOf(title);
+    const ours = own && (have === own || have.endsWith(` ${own}`)) ? have.slice(0, have.length - own.length).trim() : have;
+    const args = [ours, extra, ours === have ? '' : own].filter(Boolean).join(' ');
+    FileSystem.writeFile(path, text.replace(/^args[ \t]*=.*$/m, () => `args = ${args}`), {sync: true});
+    note(`${extra.startsWith('-insecure') ? "The Source VR mod's launch line" : extra === UNITY_LOG ? "Unity's own log" : 'Unity VR switch'}: ${title} (${args})`);
     done.push(`${title} (${args})`);
   }
   return done;
@@ -1455,6 +1548,76 @@ export function refreshTurns(titles = gameTitles(), runOf = title => lastRunFact
   return done;
 }
 
+// A game whose GPU stops at one place (Stray 759 and 633, "always crash in the same place") leaves radv's report, 10 s
+// after the GPU last moved: "radv/ps5: GPU stall: submission 615284 words 1996-3878 did not finish: 37 draws, 0
+// dispatches, 55 DMA". The system then ends the title, as the GPU can't stop for it: "suspendPoint timeout 200msec
+// (615285)", GPU_FAULT_SUSPENDPOINT_TIMEOUT_IN_RUN_ASYNC in the tile's ends file, the number radv's "AGC has not returned
+// from submitting 615285" names. That gives the stuck work as a range, not the draw. The kits' radv (PS5_Mesa
+// winsys/ps5, kits 0.28 to 0.48) has RADV_PS5_TRACE: a mark after each draw, and its stall report then names the draw
+// that didn't finish ("submission N draw X at word W ... did not finish"), its programs, and whether its index buffer
+// and descriptor tables are mapped ("NOT MAPPED"). 8 words a draw, so only from the start after a run that stopped so;
+// a run that ends clean takes it out again. A tile the system closed (no end line) keeps it.
+export const GPU_TRACE = 'RADV_PS5_TRACE=1';
+const GPU_STOPPED = /radv\/ps5: GPU stall: |radv\/ps5: the GPU has not reached submission /;
+const GPU_TIMEOUT = /GPU_FAULT_SUSPENDPOINT_TIMEOUT|suspendPoint timeout/;
+const ENDS = '/data/ghostvr/ends';
+const ENV_ROOM = 12;   // the shell's PW_GAME_DEBUG_ENV_MAX (pc/vrtitle 0001): it drops the lines past it
+const envCount = lines => {
+  const at = lines.findIndex(line => line.trim() === '[env]');
+  if (at < 0) return 0;
+  let n = 0;
+  for (const line of lines.slice(at + 1)) {
+    if (/^\s*\[/.test(line)) break;
+    if (line.trim() && !/^\s*[;#]/.test(line)) n++;
+  }
+  return n;
+};
+
+/** Whether a run stopped on the GPU: radv said so in it, or the system's record of how that run's pid ended (the
+ * tile's ends file, ps4/payload/tile_ends.c) names the GPU's suspend point timeout. */
+export function gpuStopped(run, ends = '') {
+  if (!run) return false;
+  if (GPU_STOPPED.test(run)) return true;
+  const pid = /PW_REPORT\/1 .*?\bpid=(\d+)/.exec(run)?.[1];
+  if (!pid || !ends) return false;
+  const blocks = String(ends).split(/^(?===\s)/m);
+  const mine = blocks.filter(block => new RegExp(`^==\\s+\\S+\\s+pid\\s+${pid}\\s+ended`).test(block)).pop();
+  return Boolean(mine && GPU_TIMEOUT.test(mine));
+}
+
+export function refreshGpuTrace(titles = gameTitles(), runOf = title => lastRunFacts(title),
+  endsOf = title => textOf(`${ENDS}/${title}.txt`)) {
+  const on = [], off = [], full = [];
+  for (const title of titles) {
+    const path = `${GAMES}/${title}/entry.ini`;
+    const text = textOf(path);
+    if (!text) continue;
+    let facts, ends;
+    try { facts = runOf(title); } catch { facts = null; }
+    if (!facts?.text) continue;
+    try { ends = endsOf(title) || ''; } catch { ends = ''; }
+    const lines = text.split('\n');
+    const has = lines.some(line => line.trim() === GPU_TRACE);
+    const stopped = gpuStopped(facts.text, ends);
+    let next = null;
+    if (stopped && !has) {
+      if (envCount(lines) >= ENV_ROOM) { full.push(title); continue; }
+      const at = lines.findIndex(line => line.trim() === '[env]');
+      next = at < 0 ? [...lines.filter((l, i) => l || i < lines.length - 1), '', '[env]', GPU_TRACE, '']
+        : [...lines.slice(0, at + 1), GPU_TRACE, ...lines.slice(at + 1)];
+      on.push(title);
+    } else if (!stopped && has && facts.end === 'clean') {
+      next = lines.filter(line => line.trim() !== GPU_TRACE);
+      off.push(title);
+    }
+    if (next) FileSystem.writeFile(path, next.join('\n'), {sync: true});
+  }
+  if (on.length) note(`gpu trace on (the last run's GPU stopped; its next stop names the draw): ${on.join(', ')}`);
+  if (off.length) note(`gpu trace off (a clean run): ${off.join(', ')}`);
+  if (full.length) note(`gpu trace: no room in [env] (${ENV_ROOM} lines): ${full.join(', ')}`);
+  return [...on, ...off];
+}
+
 // Wine 11.17's wininet (the kit012 runtime) changed a handle's list of children from many threads
 // at once with no lock and crashed walking it: Google Earth VR, reports 52, 55, 66, "Unhandled page
 // fault ... at wininet.dll+0x36ef5", inside invalidate_handle, after many refused connections.
@@ -1501,7 +1664,7 @@ export function runtimeMoves(titles = gameTitles(), dataOf = gameData) {
     // a game's own runtime (gamedata.json: RE2 on kit028 with ntdll 1900, its pw020 crashed in RADV, 481/529) first
     const appid = lineOf(text, 'steam_appid');
     const own = appid ? dataOf(`steam:${appid}`)?.runtime : null;
-    return {title, from: lineOf(text, 'runtime'), to: own || RUNTIME[lineOf(text, 'method')] || RUNTIME.default};
+    return {title, from: lineOf(text, 'runtime'), to: own || runtimeFor(lineOf(text, 'method'))};
   }).filter(move => move.from && move.from !== move.to);
 }
 
@@ -1578,6 +1741,11 @@ export function retiredVentures(titles = gameTitles()) {
 
 // The player's data folders beside a Quest game's APK (queststorage.js). A Meta sign-in gives its games another storage.
 const questStorage = () => refreshQuestStorage(gameTitles(), PREFIXES);
+/** A Quest tile just made (install.js): its links before its first start. Puzzling Places (757) had none until the app
+ * started again, so its first starts copied its expansion files one by one behind a black screen. */
+export function refreshQuestTile(title) {
+  try { return refreshQuestStorage([title], PREFIXES); } catch (error) { note(`quest storage: ${error?.message || error}`); return []; }
+}
 let followsMeta = false;
 function followMeta() {
   if (followsMeta) return;
@@ -1779,8 +1947,8 @@ async function bringUpToFix() {
   } catch (error) {
     note(`backgrounds: ${error?.message || error}`);
   }
-  for (const [what, step] of [['profiles.lst', () => listTilesInIndex()], ['winedebug', () => refreshWinedebug()], ['turns', () => refreshTurns()], ['dxvk', () => refreshDxvk()], ['textures', () => refreshTextures(gameTitles())],
-    ['overrides', () => refreshOverrides()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['RE Engine size', () => refreshRefwCap()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['turbo', () => gameTitles().forEach(title => turboOnce(title))], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(title => syncGraphics(title))], ['first person', () => gameTitles().forEach(syncFirstPerson)],
+  for (const [what, step] of [['profiles.lst', () => listTilesInIndex()], ['winedebug', () => refreshWinedebug()], ['turns', () => refreshTurns()], ['gpu trace', () => refreshGpuTrace()], ['dxvk', () => refreshDxvk()], ['textures', () => refreshTextures(gameTitles())],
+    ['overrides', () => refreshOverrides()], ['serious engine', () => refreshSeriousAgs()], ['sound', () => refreshSound()], ['quest rate', () => refreshQuestRate()], ['RE Engine size', () => refreshRefwCap()], ['venture names', () => refreshVentureNames()], ['launch', () => refreshLaunchArgs()], ['settings', () => refreshSettings()], ['program home', () => refreshProgramHome()], ['script extenders', () => refreshExtended()], ['add-on', () => refreshAddon()], ['turbo', () => gameTitles().forEach(title => turboOnce(title))], ['eyes', () => gameTitles().forEach(syncEyes)], ['graphics', () => gameTitles().forEach(title => syncGraphics(title))], ['first person', () => gameTitles().forEach(syncFirstPerson)],
     ['steam online', () => sweepOnline(gameTitles())], ['quest storage', questStorage]]) {
     try {
       step();
@@ -1982,8 +2150,12 @@ async function buildTile(game, record, title, progress) {
   if ((prefs.tvSound || streaming) && !entry.env.includes(TV_SOUND)) entry.env = [...entry.env, TV_SOUND];
   // First in [env]: the shell keeps at most 12 lines and drops the rest.
   if (streaming && !entry.env.includes(STREAM_ENV)) entry.env = [STREAM_ENV, ...entry.env];
+  // The GPU trace after a run that stopped there (refreshGpuTrace) stays, as the run it waits for hasn't come yet.
+  if (textOf(`${home}/entry.ini`).split('\n').some(line => line.trim() === GPU_TRACE) && !entry.env.includes(GPU_TRACE)
+    && entry.env.length < ENV_ROOM) entry.env = [GPU_TRACE, ...entry.env];
   const ini = withPlayersOwn(entryIni(entry), title);
   FileSystem.writeFile(`${home}/entry.ini`, ini, {sync: true});
+  refreshSeriousAgs([title]);
   // a new tile: the prefix the game's last Remove kept, before anything of ours goes into the tile's own
   if (!record.tile) takeKeptPrefix(title, game);
   await placeUevrLoaderInPrefix(title, uevrLoaderDirs({dir: record.dir, uevr: uevrHomes(record)}));
@@ -2017,6 +2189,9 @@ async function buildTile(game, record, title, progress) {
   progress(0.8);
 
   await tool('allow', {list: ALLOW_LIST, titles: gameTitles().join(' ')});
+  // Before Home shows it (register waits up to 20 seconds for that): starting the game from there closes this app.
+  FileSystem.writeFile(`${home}/game.json`, `${JSON.stringify({...record, tile: title})}\n`, {sync: true});
+  turboOnce(title);
   if (installed && faceOf() !== face) {
     // Only the console's record goes, not the folder: ShadowMount installs it again when this app
     // closes, as it does a new tile, and gv-tool's launch waits for that.
@@ -2025,8 +2200,6 @@ async function buildTile(game, record, title, progress) {
   } else {
     await register(title);
   }
-  FileSystem.writeFile(`${home}/game.json`, `${JSON.stringify({...record, tile: title})}\n`, {sync: true});
-  turboOnce(title);
   progress(1);
 }
 

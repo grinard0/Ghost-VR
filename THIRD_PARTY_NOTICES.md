@@ -18,6 +18,7 @@ https://github.com/half144/ps5-react
 | miniz 3.0.2 (Rich Geldreich, RAD Game Tools, Valve Software) | `engine/playden/third_party/miniz/` | MIT |
 | QR Code generator library, Copyright (c) Project Nayuki | `engine/playden/` | MIT |
 | LZMA SDK 24.09 (Igor Pavlov) | `engine/playden/` | public domain |
+| 7-Zip 26.06's C code (Igor Pavlov) | `engine/third_party/lzma/` | public domain |
 | zstd 1.5.6 headers (Meta Platforms) | `engine/playden/` | BSD-3-Clause |
 | stb_image, stb_image_write (Sean Barrett) | `engine/third_party/` | MIT or public domain |
 | libwebp 1.6.0's decoder (Google), for Nexus Mods' pictures | the title's `eboot.bin`; its notices are the title's `notices/libwebp-COPYING` and `notices/libwebp-PATENTS` | BSD-3-Clause |

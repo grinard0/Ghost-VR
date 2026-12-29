@@ -81,7 +81,7 @@ export async function signInMeta({onStep = () => {}} = {}) {
 
 async function signIn(onStep) {
   onStep('start');
-  note('meta: sign-in started');
+  note(`meta: sign-in started ${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}`);   // a report tells a try before the run from one after
   const begin = await post('https://meta.graph.meta.com/webview_tokens_query', {access_token: FRL});
   const challenge = begin.native_sso_token, etoken = begin.native_sso_etoken;
   if (!challenge || !etoken) throw new Error('Meta’s reply had no sign-in challenge');

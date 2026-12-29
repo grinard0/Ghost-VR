@@ -134,6 +134,11 @@ static int next_pair(void) {
     for (int k = 0; k < (int)g_copy.n; k++)
       if (p < 0 || g_copy.sent[k] < g_copy.sent[p])
         p = k;
+    static u32 forced; /* a picture that changes while it is on show: said at 1, 2, 4, 8... */
+    forced += p >= 0;
+    if (p >= 0 && (forced & (forced - 1)) == 0)
+      LOG("vr2: no pair of pictures was free after two refreshes: drawn into the oldest, which the headset may still show "
+          "(%u times so far)", forced);
   }
   return p;
 }

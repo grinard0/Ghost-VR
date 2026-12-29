@@ -1019,6 +1019,25 @@ int main(void)
             CHECK(!memcmp(pixel(out, e, eye_w * 3 / 4, eye_h / 4), (uint8_t[]){255, 255, 255, 255}, 4), "flipped base top-right");
             CHECK(!memcmp(pixel(out, e, eye_w / 4, eye_h * 3 / 4), (uint8_t[]){255, 0, 0, 255}, 4), "flipped base bottom-left");
         }
+        /* the picture check reads inside the image (it read past its bottom): the mean of quad4's red, green, blue, white */
+        CHECK(g_picture.src_read && fabsf(g_picture.src_mean[0] - 127.5f) < 0.1f && fabsf(g_picture.src_mean[1] - 127.5f) < 0.1f,
+              "picture check of a flipped image: %.1f and %.1f, not 127.5", (double)g_picture.src_mean[0], (double)g_picture.src_mean[1]);
+        /* 14a. The same picture flipped by its field of view, down above up: "the content of the view must be flipped
+         * vertically" (XrFovf). Hmd2 still gets a frustum with its up above its down. */
+        frame_with_projection(stage_space);
+        draw(&proj, (texture[2]){quad4, quad4}, VK_FORMAT_R8G8B8A8_UNORM);
+        for (int e = 0; e < 2; e++) {
+            pv[e].fov.angleUp = views_in[e].fov.angleDown;
+            pv[e].fov.angleDown = views_in[e].fov.angleUp;
+        }
+        out = end(L, 1);
+        for (int e = 0; out && e < 2; e++) {
+            CHECK(!memcmp(pixel(out, e, eye_w / 4, eye_h / 4), (uint8_t[]){0, 0, 255, 255}, 4), "flipped view top-left");
+            CHECK(!memcmp(pixel(out, e, eye_w * 3 / 4, eye_h / 4), (uint8_t[]){255, 255, 255, 255}, 4), "flipped view top-right");
+            CHECK(!memcmp(pixel(out, e, eye_w / 4, eye_h * 3 / 4), (uint8_t[]){255, 0, 0, 255}, 4), "flipped view bottom-left");
+            CHECK(g_null.last_tan[e][2] > 0.0f && g_null.last_tan[e][3] > 0.0f, "flipped view: Hmd2 gets %.2f up, %.2f down",
+                  (double)g_null.last_tan[e][2], (double)g_null.last_tan[e][3]);
+        }
     }
 
     /* 14b. Both eyes side by side in one swapchain wider than 8192, as OpenComposite makes it at the game's own

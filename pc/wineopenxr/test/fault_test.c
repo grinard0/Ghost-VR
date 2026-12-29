@@ -47,6 +47,12 @@ static uint64_t console_address(uint64_t addr, uint64_t kind, char *out, uint64_
 {
     return dh_address_text(out, (size_t)cap, addr, (int)kind, sim_next_map, NULL);
 }
+/* the console's largest free direct memory block (xrMemoryLeftPS5XR) */
+static volatile uint64_t console_left_bytes = ~0ull;
+static uint64_t console_left(void)
+{
+    return console_left_bytes;
+}
 
 NTSTATUS WINAPI xr32_test_dispatcher(unixlib_handle_t lib, unsigned int code, void *params)
 {
@@ -57,7 +63,8 @@ NTSTATUS WINAPI xr32_test_dispatcher(unixlib_handle_t lib, unsigned int code, vo
         if (strlen(logged) + strlen(p->text) + 2 < sizeof logged) { strcat(logged, p->text); strcat(logged, "\n"); }
     } else if (code == WXR_GET_PROC) {
         struct wxr_get_proc *p = params;
-        p->fn = console_on && !strcmp(p->name, "xrAddressPS5XR") ? (UINT64)(ULONG_PTR)console_address : 0;
+        p->fn = console_on && !strcmp(p->name, "xrAddressPS5XR") ? (UINT64)(ULONG_PTR)console_address :
+                console_on && !strcmp(p->name, "xrMemoryLeftPS5XR") ? (UINT64)(ULONG_PTR)console_left : 0;
     } else if (code == WXR_CALL) {
         struct wxr_call *p = params;
         UINT64 (*fn)(UINT64, UINT64, UINT64, UINT64, UINT64, UINT64, UINT64, UINT64) = (void *)(ULONG_PTR)p->fn;
@@ -233,6 +240,29 @@ int main(void)
     }
 #else
     CHECK(0, "allowed: no faultnote.h in this wineopenxr.c");
+#endif
+
+    /* 12: HL:A 744 (Wine's 6.67 GB that PS5XR could only call 'anon'): as the console's memory runs low, the frame loop's
+     * poll starts a census of the game's own memory, and its lines come through PS5XR's log */
+#ifdef MEMNOTE_H
+    memory_left_fn = native_proc("xrMemoryLeftPS5XR");
+    CHECK(memory_left_fn != 0, "744: PS5XR's memory left, found by name");
+    at = mark();
+    console_left_bytes = 5000ull << 20;
+    memory_left_poll();
+    Sleep(300);
+    CHECK(!has(at, "memory of the game's process"), "744: 5000 MB left: no census");
+    console_left_bytes = 900ull << 20;
+    memory_left_poll();
+    for (i = 0; i < 100 && (memnote_busy || !has(at, "the largest private allocations")); i++) Sleep(50);
+    CHECK(has(at, "memory of the game's process with 900 MB of the console's left: "), "744: 900 MB left: the census line");
+    CHECK(has(at, "memory of the game's process, the largest private allocations: "), "744: and the largest private allocations");
+    at = mark();
+    memory_left_poll();
+    Sleep(300);
+    CHECK(!has(at, "memory of the game's process"), "744: the same step again: no second census");
+#else
+    CHECK(0, "744: no memnote.h in this wineopenxr.c");
 #endif
     printf("fault: %d failed\n", failed);
     return failed != 0;

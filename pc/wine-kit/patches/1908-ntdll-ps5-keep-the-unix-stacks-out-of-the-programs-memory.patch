@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ghost VR <ghostvr@invalid>
+Date: Mon, 28 Dec 2026 13:30:00 +0000
+Subject: [PATCH] ntdll: Keep the Unix side's stacks out of the program's
+ memory.
+
+A thread's signal stack and kernel stack are one view, which
+NtQueryVirtualMemory reported as committed, readable and writable private
+memory. On Windows a kernel stack is nowhere in the process.
+
+Beyond: Two Souls' VR mod looks through all such memory for a game class
+and follows the pointer 0x20 bytes on. Its first search took a fault
+(caught, as on Windows); its second one, a second later, found the class in
+the signal stack of the first one's ended thread, with the address of
+pw_native_segv_handler 0x20 bytes on. The PS5 lets our modules' code be run
+and not read, so the read ended the game with SYSTEM_XO_VIOLATION, which no
+handler sees.
+
+Report that view as reserved memory without access, as is done for memory
+Wine doesn't own on i386.
+
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -380,6 +380,7 @@
+ #define VPROT_SYSTEM           0x0200  /* system view (underlying mmap not under our control) */
+ #define VPROT_PLACEHOLDER      0x0400
+ #define VPROT_FREE_PLACEHOLDER 0x0800
++#define VPROT_THREAD_DATA      0x1000  /* a thread's Unix side stacks, no memory of the program's */
+ 
+ /* Conversion from VPROT_* to Win32 flags */
+ static const BYTE VIRTUAL_Win32Flags[16] =
+@@ -5857,7 +5858,8 @@
+     SIZE_T size = signal_stack_mask + 1 + kernel_stack_size;
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+-    status = map_view( &view, NULL, size, 0, VPROT_READ | VPROT_WRITE | VPROT_COMMITTED, limit_4g, 0, 0 );
++    status = map_view( &view, NULL, size, 0, VPROT_READ | VPROT_WRITE | VPROT_COMMITTED | VPROT_THREAD_DATA,
++                       limit_4g, 0, 0 );
+     if (!status)
+     {
+         data = view->base;
+@@ -7987,6 +7989,16 @@
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+     view = get_memory_region_size( base, &alloc_base, &alloc_end, &fake_reserved );
++
++    /* On Windows a thread's kernel stack is nowhere in its process. Ours, and the
++     * signal stack before it, hold pointers into our own modules, whose code can
++     * only be run on the PS5: a program that searches its memory and follows what
++     * it finds ends there, with no exception it could catch. */
++    if (view && (view->protect & VPROT_THREAD_DATA))
++    {
++        view = NULL;
++        fake_reserved = TRUE;
++    }
+ 
+     /* Fill the info structure */
+ 

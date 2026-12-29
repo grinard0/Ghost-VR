@@ -147,7 +147,9 @@ void psvr2_poll(void);
 void psvr2_get_controller(int side, uint64_t time_us, psvr2_controller *out);
 /* The app ended frame `frame` without an image: show the last one again. */
 void psvr2_repeat_frame(uint64_t frame);
-void psvr2_haptic(int side, float amplitude, float seconds);
+/* 0: a controller took it; PSVR2_NO_CONTROLLER; else libScePad's error. */
+#define PSVR2_NO_CONTROLLER 1
+int psvr2_haptic(int side, float amplitude, float seconds);
 void psvr2_headset_haptic(float amplitude);
 /* The DualSense's triggers: L2's effect then R2's, each as psvr2_set_trigger's for a Sense controller. */
 void psvr2_set_pad_triggers(const uint32_t mode[2], const uint8_t data[8]);
@@ -163,8 +165,19 @@ void psvr2_set_weapon_triggers(int hands);
 
 /* Test overrides (from the debug server): replaces the real controller for
  * `side` until `until_us`; fields with pose_set/input_set 0 are left real. */
+/* `side` 2 is a console run's stand-in head. With PSVR2_INJECT_OVER the pose is reached over so many ms instead of at
+ * once, and PSVR2_INJECT_PLACE says a head's pose has a place too, not only a turn. */
+#define PSVR2_INJECT_PLACE 8
+#define PSVR2_INJECT_OVER(ms) ((int)(ms) << 4)
 void psvr2_inject(int side, int pose_set, const psvr2_pose *pose, int input_set,
                   const psvr2_controller *input, uint64_t until_us);
+
+/* The room the player drew when the headset was set up: its outline's corners as x, z pairs in tracker space, at most
+ * `max` of them. How many, or 0 when the system gives none; *rc is its answer (0 = asked and answered). */
+#define PSVR2_ROOM_CORNERS 256
+int psvr2_play_area(float *xz, int max, int *rc);
+/* A console run's stand-in room in its place (xr_debug.c `room`), while the run stands in; n = 0: the system's again. */
+void psvr2_inject_play_area(const float *xz, int n);
 
 int psvr2_worn(void);
 

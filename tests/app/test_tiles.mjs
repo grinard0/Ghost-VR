@@ -41,6 +41,7 @@ const entrySrc = readFileSync(join(source, 'entry.js'), 'utf8');
 const homeAt = entrySrc.indexOf('export function programHome');
 const programHomeSrc = "const folderOf = path => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');\n"
   + entrySrc.slice(homeAt, entrySrc.indexOf('\n}\n', homeAt) + 3).replace('export function', 'function') + '\n';
+const runtimeForSrc = /export (const runtimeFor = .*\n)/.exec(entrySrc)[1]; // the real one, for runtimeMoves
 // the real addonFor / addonLines (entry.js), for refreshAddon
 const legacyAt = entrySrc.indexOf('export const onLegacyReframework');
 const linesAt = entrySrc.indexOf('export function addonLines');
@@ -48,6 +49,9 @@ const addonSrc = "const clean = value => String(value ?? '').replace(/[\\r\\n]+/
   + entrySrc.slice(legacyAt, entrySrc.indexOf('\n', entrySrc.indexOf('export const addonFor')) + 1).replaceAll('export const', 'const')
   + entrySrc.slice(linesAt, entrySrc.indexOf('\n}\n', linesAt) + 3).replace('export function', 'function') + '\n';
 writeFileSync(join(temp, 'unityvr.mjs'), readFileSync(join(source, 'unityvr.js'), 'utf8'));
+// picture.js's withVentureNames as it is (740 741: a VENTURE_ line in [env] got the shell's profile refused)
+const pictureSrc = readFileSync(join(source, 'picture.js'), 'utf8');
+const ventureNamesSrc = pictureSrc.slice(pictureSrc.indexOf('export function withVentureNames('), pictureSrc.indexOf('\n}\n', pictureSrc.indexOf('export function withVentureNames(')) + 3).replace('export ', '');
 writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'utf8')
   .replace("import {Archives, Downloads, FileSystem, Http, Platform} from '@ps5-react/core';",
     "const {FileSystem, Http, Archives} = globalThis.__gv, Downloads = {}, Platform = {OS: 'ps5'};")
@@ -57,8 +61,8 @@ writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'u
   .replace("import {directCalls, isOnline, sweepOnline} from './steamonline.js';", 'const directCalls = () => false, isOnline = () => false, sweepOnline = () => [];')
   .replace("import {lastRunEnd, lastRunFacts} from './reports.js';", 'const lastRunEnd = tile => globalThis.__gv.runEnd?.[tile] ?? null, lastRunFacts = () => null;')
   .replace("import {cleanArgs} from './launchfile.js';", "const cleanArgs = text => String(text ?? '').replace(/[\\u0000-\\u001f]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 500);")
-  .replace("import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, VENTURE, VENTURE_EXE,\n  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, OLD_QUEST_RATE, REFW_CAP} from './entry.js';",
-    programHomeSrc + addonSrc + "const makeEntry = null, entryIni = null, paramJson = null, withSteamOnline = entry => entry, gameData = key => globalThis.__gv.gamedata?.[key] || {}, OLD_WINEDEBUG = ['err+all,+loaddll', 'err+all,+loaddll,+dialog,+msgbox'], WINEDEBUG = 'err+all,warn+module,+loaddll,+dialog,+msgbox', OVERRIDES_ADDED = ['vulkan-1=b'], SETTINGS_ADDED = {refw: ['re2_fw_config.txt FirstPerson_Enabled=true']}, RUNTIME = {refw: 'pw020', quest: 'kit012', default: 'kit020'}, VENTURE = 'venture-0251', VENTURE_EXE = 'venture-runtime.exe', DXVK_CONF = 'dxvk.allowMemoryOvercommit = True\\ndxgi.maxDeviceMemory = 4096\\n', DXVK_ENV = 'DXVK_CONFIG_FILE=Z:/data/ghostvr/dxvk.conf', OLD_DXVK_ENV = 'DXVK_CONFIG=dxvk.allowMemoryOvercommit=True', QUEST_RATE = 'PW_PS5XR_REFRESH=60', OLD_QUEST_RATE = 'PW_PS5XR_REFRESH=90', REFW_CAP = 'PW_PS5XR_RENDER_CAP=1';")
+  .replace("import {makeEntry, entryIni, paramJson, withSteamOnline, gameData, programHome, addonFor, addonLines, OLD_WINEDEBUG, WINEDEBUG, OVERRIDES_ADDED, SETTINGS_ADDED, RUNTIME, runtimeFor, VENTURE, VENTURE_EXE,\n  DXVK_CONF, DXVK_ENV, OLD_DXVK_ENV, QUEST_RATE, OLD_QUEST_RATE, REFW_CAP} from './entry.js';",
+    programHomeSrc + addonSrc + runtimeForSrc + "const makeEntry = null, entryIni = null, paramJson = null, withSteamOnline = entry => entry, gameData = key => globalThis.__gv.gamedata?.[key] || {}, OLD_WINEDEBUG = ['err+all,+loaddll', 'err+all,+loaddll,+dialog,+msgbox'], WINEDEBUG = 'err+all,warn+module,+loaddll,+dialog,+msgbox', OVERRIDES_ADDED = ['vulkan-1=b'], SETTINGS_ADDED = {refw: ['re2_fw_config.txt FirstPerson_Enabled=true']}, RUNTIME = {refw: 'pw020', quest: 'kit012', default: 'kit020'}, VENTURE = 'venture-0251', VENTURE_EXE = 'venture-runtime.exe', DXVK_CONF = 'dxvk.allowMemoryOvercommit = True\\ndxgi.maxDeviceMemory = 4096\\n', DXVK_ENV = 'DXVK_CONFIG_FILE=Z:/data/ghostvr/dxvk.conf', OLD_DXVK_ENV = 'DXVK_CONFIG=dxvk.allowMemoryOvercommit=True', QUEST_RATE = 'PW_PS5XR_REFRESH=60', OLD_QUEST_RATE = 'PW_PS5XR_REFRESH=90', REFW_CAP = 'PW_PS5XR_RENDER_CAP=1';")
   .replace("import {refreshQuestStorage} from './queststorage.js';", 'const refreshQuestStorage = () => [];').replace("import {subscribeMeta} from './meta.js';", 'const subscribeMeta = () => {};')
   .replace("import {needSpace} from './drives.js';", "const needSpace = (path, bytes, what) => globalThis.__gv.needSpace?.(path, bytes, what);")
   .replace("import {tool} from './engine.js';", 'const tool = async (name, args) => { globalThis.__gv.tools.push([name, args]); return globalThis.__gv.onTool?.(name, args); };')
@@ -66,7 +70,7 @@ writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'u
   .replace("import {gameBySteam, gameByKey} from '../catalog/index.js';", 'const gameBySteam = () => null; const gameByKey = () => null;')
   .replace("import {UEVR_BASE, UEVR_PROFILE, UEVR_WHOSE, nextConfig, uevrPack, withTopSettings, withoutTopSettings} from './uevr.js';", "const nextConfig = (mine, last, next, keep) => `${mine}|${last}|${next}|${keep}`, UEVR_PROFILE = 'uevr-profile', UEVR_BASE = 'base', UEVR_WHOSE = '.ghostvr-profile', uevrPack = game => (game.k === 'steam:502500' ? {kit: '502500'} : null), withTopSettings = x => `TOP\\n${x.replace(/^TOP\\n/, '')}`, withoutTopSettings = x => x.replace(/^TOP\\n/, '');")
   .replace("import {STREAM_ENV, streams, streamingGames} from './remote.js';", "const STREAM_ENV = 'PW_GV_REMOTE=1', streams = () => false, streamingGames = () => globalThis.__gv.streaming;")
-  .replace("import {pictureScale, withPictureScale} from './picture.js';", 'const pictureScale = () => null, withPictureScale = x => x;')
+  .replace("import {pictureScale, withPictureScale, withVentureNames} from './picture.js';", 'const pictureScale = () => null, withPictureScale = x => x; ' + ventureNamesSrc)
   .replace("import {handOffset, handTurn, withHandOffset, withHandTurn} from './handangle.js';", 'const handOffset = () => null, withHandOffset = x => x, handTurn = () => null, withHandTurn = x => x;')
   .replace("import {pictureWidth, withPictureWidth} from './picturewidth.js';", 'const pictureWidth = () => null, withPictureWidth = x => x;')
   .replace("import {refreshTextures, withPlayersTextures} from './textures.js';", 'const refreshTextures = () => [], withPlayersTextures = x => x;')
@@ -75,7 +79,7 @@ writeFileSync(join(temp, 'tiles.mjs'), readFileSync(join(source, 'tiles.js'), 'u
   .replace("import {eyesInTurns, turboOnce} from './vrset.js';", 'const eyesInTurns = () => false, turboOnce = title => (globalThis.__gv.turbo ||= []).push(title);').replace("import {syncEyes} from './eyes.js';", 'const syncEyes = () => false;').replace("import {syncFirstPerson} from './firstperson.js';", 'const syncFirstPerson = () => false;').replace("import {syncGraphics, unrealLinesOf} from './graphics.js';", 'const syncGraphics = () => false, unrealLinesOf = () => [];')
   .replace("import RELEASE from './runtimes.json';", 'const RELEASE = {runtimes: {kit020: [], pw020: []}};')
   .replace('async function freeTitle()', 'export async function freeTitle()'));
-const {SHADOWMOUNT_DOWN, UNIX_FIXES, addonFixesFor, patchDlls, registration, freeTitle, listTilesInIndex, refreshWinedebug, refreshTurns, TURNS, newUnrealCrash, SEH_TRACE, refreshDxvk, refreshOverrides, refreshSound, refreshLaunchArgs, hmdArgFor, setCustomArgs, customArgsOf, refreshProgramHome, refreshExtended, refreshDotnet, DOTNET_CHECK, refreshAddon, uevrLoaderDirs, placeUevrLoaderInPrefix, reclaimTileWine, applyBackdrops, refreshSettings, setPerfView, perfView, nextPerfView, perfOverWords, rumbleStrength, setRumbleStrength, nextRumble, shellBehind, runtimeMoves, switchRuntimes, retiredRuntimes, openRuntimes, ntdllFor, unixFixFor, PE_FIXES, peFixFor, placeCaptureHelper, CAPTURE_DIR, placeOpenVrRuntime, openVr32Left, is32Bit, OPENVR_0911, markOpenVr0911, OPENVR_PATHS_JSON, setOwnGraphics, ownGraphics, writeUevrScripts, uevrDpadOnce, syncUevrProfile, layUevrScripts, withHeadDpad, UEVR_DPAD, uevrFrameLagOnce, withoutFrameLag, UEVR_NO_FRAME_LAG, staleStages, ventureMoves, switchVenture, freshenVenture, retiredVentures, refreshQuestRate, refreshRefwCap, applyRuntimeFix, fixBeforeStart, removeTile, keepPrefix, takeKeptPrefix, savesIn, PREFIX_GAME} = await import(join(temp, 'tiles.mjs'));
+const {SHADOWMOUNT_DOWN, UNIX_FIXES, addonFixesFor, patchDlls, registration, freeTitle, unfinishedTile, listTilesInIndex, refreshWinedebug, refreshTurns, TURNS, refreshGpuTrace, gpuStopped, GPU_TRACE, newUnrealCrash, SEH_TRACE, refreshDxvk, refreshOverrides, refreshSeriousAgs, SERIOUS_AGS, seriousEngine, refreshSound, refreshLaunchArgs, hmdArgFor, setCustomArgs, customArgsOf, refreshProgramHome, refreshExtended, refreshDotnet, DOTNET_CHECK, refreshAddon, uevrLoaderDirs, placeUevrLoaderInPrefix, reclaimTileWine, applyBackdrops, refreshSettings, setPerfView, perfView, nextPerfView, perfOverWords, rumbleStrength, setRumbleStrength, nextRumble, shellBehind, runtimeMoves, switchRuntimes, retiredRuntimes, openRuntimes, ntdllFor, unixFixFor, PE_FIXES, peFixFor, placeCaptureHelper, CAPTURE_DIR, placeOpenVrRuntime, openVr32Left, is32Bit, OPENVR_0911, markOpenVr0911, OPENVR_PATHS_JSON, setOwnGraphics, ownGraphics, writeUevrScripts, uevrDpadOnce, syncUevrProfile, layUevrScripts, withHeadDpad, UEVR_DPAD, uevrFrameLagOnce, withoutFrameLag, UEVR_NO_FRAME_LAG, staleStages, ventureMoves, switchVenture, freshenVenture, retiredVentures, refreshQuestRate, refreshRefwCap, refreshVentureNames, applyRuntimeFix, fixBeforeStart, removeTile, keepPrefix, takeKeptPrefix, savesIn, PREFIX_GAME} = await import(join(temp, 'tiles.mjs'));
 
 let failed = 0;
 const expect = (name, ok) => { if (!ok) failed += 1; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); };
@@ -143,6 +147,60 @@ expect('no finished run: left as it is', refreshWinedebug().length === 0);
   expect('688: and only once', refreshTurns(['FAKE79000'], title => runs[title]).length === 0);
   files.delete(`/data/ghostvr/games/FAKE79000/${TURNS}`);
 }
+// Stray 759 (and 633): the GPU stopped at the same place, radv's report named submission 615284 and a range of 37 draws,
+// not the draw. After such a run the next start carries RADV_PS5_TRACE=1 (a mark after each draw: the stall report then
+// names the draw); a run the system closed keeps it, a clean run takes it off; a run with no radv lines whose pid's end
+// record says the GPU's suspend point timed out counts too, another pid's record doesn't; a full [env] gets nothing.
+{
+  const head = 'PW_REPORT/1 build=2692c7d-vr profile=fake79033 cycle=0 pid=210 time=1798250328';
+  const stall = [head,
+    'REC seq=5994 t=3236.589140557 WINESERVER [ps5xr] frame timing: 21.0 fps, per frame 47.6 ms',
+    'REC seq=6012 t=3246.930969402 WINESERVER radv/ps5: GPU stall: sync wait waited for submission 615284; the GPU has run up to 615283 of 615285, 2 in flight, no progress for 10000 ms',
+    'REC seq=6013 t=3246.930974373 WINESERVER radv/ps5: GPU stall: AGC has not returned from submitting 615285 for 10000 ms',
+    'REC seq=6025 t=3246.931293190 WINESERVER radv/ps5: GPU stall: submission 615284 words 1996-3878 did not finish: 37 draws, 0 dispatches, 55 DMA',
+    'REC seq=6210 t=3282.151706795 WINESERVER [ps5xr] psvr2: BeginFrame(28743) -> 0x8a72001a'].join('\n');
+  const quiet = [head, 'REC seq=5994 t=3236.589140557 WINESERVER [ps5xr] frame timing: 21.0 fps, per frame 47.6 ms'].join('\n');
+  const ends = ['== FAKE79033 pid 204 ended 2026-12-26T01:58:38Z',
+    'ended: crashed (0xa0d0c00c (GPU_FAULT_SUSPENDPOINT_TIMEOUT_IN_RUN_ASYNC), reason=0xa0d0c00c)',
+    'kernel: ### suspendPoint timeout 200msec (86351)',
+    '== FAKE79033 pid 210 ended 2026-12-26T02:10:11Z',
+    'ended: crashed (0xa0d0c00c (GPU_FAULT_SUSPENDPOINT_TIMEOUT_IN_RUN_ASYNC), reason=0xa0d0c00c)',
+    'kernel: ### suspendPoint timeout 200msec (615285)', ''].join('\n');
+  const entry = '[game]\nid = FAKE79033\nprofile = fake79033\n\n[env]\nPW_PS5XR_RENDER_SCALE=0.5\nMESA_VK_WSI_HEADLESS_SWAPCHAIN=true\nDXVK_CONFIG_FILE=Z:/data/ghostvr/dxvk.conf\n\n[settings]\n';
+  const path = '/data/ghostvr/games/FAKE79033/entry.ini';
+  const envOf = () => { const t = files.get(path); return t.slice(t.indexOf('[env]') + 6, t.indexOf('[settings]')).split('\n').filter(Boolean); };
+  files.set(path, entry);
+  let facts = {text: stall, end: null}, endsText = '';
+  const refresh = () => refreshGpuTrace(['FAKE79033', 'FAKE79099'], () => facts, () => endsText);
+  globalThis.__gv.notes.length = 0;
+  expect('759: radv stopped on the GPU: the next start traces each draw, first in [env], the rest kept',
+    refresh().join() === 'FAKE79033' && envOf()[0] === GPU_TRACE && envOf().length === 4 && files.get(path).includes('[settings]')
+    && globalThis.__gv.notes.some(n => /gpu trace on .*FAKE79033/.test(n)));
+  expect('759: and only once', refresh().length === 0 && envOf().filter(l => l === GPU_TRACE).length === 1);
+  facts = {text: quiet, end: null};
+  expect('a run the system closed, the GPU fine: the trace stays', refresh().length === 0 && envOf()[0] === GPU_TRACE);
+  facts = {text: quiet, end: 'clean'};
+  expect('a clean run: the trace comes off, the rest as it was', refresh().join() === 'FAKE79033' && files.get(path) === entry);
+  facts = {text: quiet.replace('pid=210', 'pid=204'), end: null};
+  endsText = ends.split('== FAKE79033 pid 210')[0];
+  expect('759 pid 204: no radv lines, the end record of its pid says suspendPoint timeout: traced', gpuStopped(facts.text, endsText)
+    && refresh().join() === 'FAKE79033' && envOf()[0] === GPU_TRACE);
+  files.set(path, entry);
+  facts = {text: quiet.replace('pid=210', 'pid=211'), end: null};
+  endsText = ends;
+  expect('another pid\'s record is not this run\'s', !gpuStopped(facts.text, endsText) && refresh().length === 0 && files.get(path) === entry);
+  expect('a run without its head line: only radv\'s own lines count', !gpuStopped(quiet.replace(head, ''), ends)
+    && gpuStopped(stall.replace(head, ''), ''));
+  const full = `[game]\nid = FAKE79033\n\n[env]\n${Array.from({length: 12}, (_, i) => `PW_X${i}=1`).join('\n')}\n`;
+  files.set(path, full);
+  facts = {text: stall, end: null};
+  globalThis.__gv.notes.length = 0;
+  expect('12 [env] lines already: nothing dropped, the app log says so', refresh().length === 0 && files.get(path) === full
+    && globalThis.__gv.notes.some(n => /gpu trace: no room/.test(n)));
+  files.set(path, '[game]\nid = FAKE79033\n');
+  expect('no [env] yet: one is made', refresh().join() === 'FAKE79033' && files.get(path).endsWith(`\n[env]\n${GPU_TRACE}\n`));
+  files.delete(path);
+}
 globalThis.__gv.runEnd = {FAKE79000: 'clean'};
 expect('a clean run: the trace comes off', refreshWinedebug().join() === 'FAKE79000' &&
   files.get('/data/ghostvr/games/FAKE79000/entry.ini').includes('winedebug = err+all,warn+module,+loaddll,+dialog,+msgbox\n'));
@@ -198,6 +256,36 @@ files.set('/data/ghostvr/games/FAKE79001/entry.ini', '[game]\noverrides = dxgi=n
 expect('vulkan-1=b added to an old tile, a hand-set one kept', refreshOverrides(['FAKE79000', 'FAKE79001']).join() === 'FAKE79000' &&
   files.get('/data/ghostvr/games/FAKE79000/entry.ini').includes('overrides = d3d8,d3d9,d3d10core,d3d11,d3d12,d3d12core,dxgi=n;openvr_api=n;vulkan-1=b\nargs'));
 expect('and only once', refreshOverrides(['FAKE79000', 'FAKE79001']).length === 0);
+
+// Serious Engine games ship AMD's AGS 5.0 (Bin/x64/amd_ags_x64.dll), which finds no AMD Windows driver on the console, and then
+// say "Display driver is too old or version cannot be determined" (570 651 762 767 768): their tiles ask for the runtime's own AGS.
+{
+  const ini = (dir, more = '') => `[game]\nid = X\ndir = ${dir}\nexe = Bin/x64/Game.exe\nmethod = openvr\noverrides = d3d8,d3d9,d3d10core,d3d11,d3d12,d3d12core,dxgi=n;vulkan-1=b;openvr_api=n${more}\nargs = \n`;
+  const game = (dir, content) => {
+    files.set(`${dir}/Bin/x64/amd_ags_x64.dll`, 'ags');
+    for (const [folder, names] of Object.entries(content)) {
+      dirs.set(`${dir}/${folder}`, names);
+      for (const name of names) if (/\.gro$/.test(name)) files.set(`${dir}/${folder}/${name}`, 'gro');
+    }
+  };
+  game('/data/ghostvr/pc/steam-567670', {Content: ['SeriousSam2017', 'Shared'], 'Content/SeriousSam2017': ['00_All.gro', '10_Game_SeriousSam3.gro'], 'Content/Shared': []});
+  game('/data/ghostvr/pc/steam-552440', {Content: ['CachedShaders_D3D11.gro', 'Talos']});
+  game('/data/ghostvr/pc/steam-601150', {'': ['re_chunk_000.pak']});   // RE Engine ships AGS too, and runs: no .gro, left alone
+  files.set('/data/ghostvr/games/FAKE79047/entry.ini', ini('/data/ghostvr/pc/steam-567670'));
+  files.set('/data/ghostvr/games/FAKE79048/entry.ini', ini('/data/ghostvr/pc/steam-552440', ';amd_ags_x64=n'));
+  files.set('/data/ghostvr/games/FAKE79049/entry.ini', ini('/data/ghostvr/pc/steam-601150'));
+  files.set('/data/ghostvr/games/FAKE79050/entry.ini', ini('/data/ghostvr/pc/steam-552440').replace('method = openvr', 'method = quest'));
+  expect('Serious Engine: a .gro in Content/ or a folder down, none in an RE Engine game', seriousEngine('/data/ghostvr/pc/steam-567670') &&
+    seriousEngine('/data/ghostvr/pc/steam-552440') && !seriousEngine('/data/ghostvr/pc/steam-601150'));
+  expect('Serious Engine: the built-in AGS on its overrides line, not over a tile\'s own amd_ags_x64, not on RE Engine or Quest',
+    refreshSeriousAgs(['FAKE79047', 'FAKE79048', 'FAKE79049', 'FAKE79050']).join() === 'FAKE79047' &&
+    files.get('/data/ghostvr/games/FAKE79047/entry.ini').includes(`dxgi=n;vulkan-1=b;openvr_api=n;${SERIOUS_AGS}\nargs = \n`) &&
+    SERIOUS_AGS === 'amd_ags_x64=b,n' && files.get('/data/ghostvr/games/FAKE79048/entry.ini').includes('openvr_api=n;amd_ags_x64=n\n'));
+  expect('Serious Engine: once', refreshSeriousAgs(['FAKE79047', 'FAKE79048', 'FAKE79049']).length === 0);
+  files.delete('/data/ghostvr/pc/steam-567670/Bin/x64/amd_ags_x64.dll');
+  files.set('/data/ghostvr/games/FAKE79047/entry.ini', ini('/data/ghostvr/pc/steam-567670'));
+  expect('Serious Engine without AGS beside its program: left alone', refreshSeriousAgs(['FAKE79047']).length === 0);
+}
 
 // Settings > Game sound on the TV too: PW_VR_AUDIO=tv in every tile's [env], and out again.
 files.set('/data/ghostvr/games/FAKE79000/entry.ini', '[game]\nid = FAKE79000\n[env]\nDXVK_NO_VR=1\n');
@@ -261,6 +349,27 @@ expect('Unity 5: "None" before OpenVR in the game\'s list: the switch; every oth
   refreshLaunchArgs(['FAKE79120', 'FAKE79121', 'FAKE79122', 'FAKE79123', 'FAKE79124', 'FAKE79125', 'FAKE79126'], () => null).join() ===
   'FAKE79120 (-vrmode OpenVR),FAKE79121 (-screen-width 1280 -vrmode OpenVR)');
 expect('Unity VR switch: only once', refreshLaunchArgs(unityTitles, () => null).length === 0);
+// Synth Riders 737: boot.config `nolog=`, so no report had its Player.log. -logFile wins over it; every way to start VR, once
+{
+  const LOG = '-logFile C:/users/prospero/AppData/LocalLow/Player.log';
+  const synth = 'gfx-enable-gfx-jobs=1\nvr-enabled=1\nvr-device-list=None,OpenVR,Oculus\nhdr-display-enabled=0\nnolog=\n';
+  unityGame('FAKE79130', synth, undefined, '');
+  unityGame('FAKE79131', synth, undefined, '-vrmode OpenVR');
+  unityGame('FAKE79132', 'wait-for-native-debugger=0\nnolog=\n', null, '', 'openxr');
+  unityGame('FAKE79133', 'nolog=\n', null, '-LOGFILE Z:/mine.log', 'openxr');
+  unityGame('FAKE79134', 'nolog=\n', null, '-nolog', 'openxr');
+  unityGame('FAKE79135', 'vr-enabled=0\nnologs=1\n', null, '', 'openxr');
+  unityGame('FAKE79136', synth, undefined, '-vrmode OpenVR -mine 1');
+  files.set('/data/ghostvr/games/FAKE79136/game.json', JSON.stringify({custom_args: '-mine 1'}));
+  const titles = ['FAKE79130', 'FAKE79131', 'FAKE79132', 'FAKE79133', 'FAKE79134', 'FAKE79135', 'FAKE79136'];
+  expect('a Unity game built without a log gets one; one with its own -logFile or -nolog is left alone',
+    refreshLaunchArgs(titles, () => null).join() ===
+    `FAKE79130 (-vrmode OpenVR ${LOG}),FAKE79131 (-vrmode OpenVR ${LOG}),FAKE79132 (${LOG}),FAKE79136 (-vrmode OpenVR ${LOG} -mine 1)`);
+  expect('and only once', refreshLaunchArgs(titles, () => null).length === 0);
+  setCustomArgs('FAKE79136', '-other');
+  expect('the player\'s own arguments stay last, so new ones take their place',
+    files.get('/data/ghostvr/games/FAKE79136/entry.ini').includes(`args = -vrmode OpenVR ${LOG} -other\n`));
+}
 // Portal 2 VR 622: the mod's bin/d3d9.dll ends the game when -insecure isn't on the line (its dllmain.cpp), and the tile had none
 const sourceGame = (title, args = '', has = ['bin/d3d9.dll', 'VR/SteamVRActionManifest/action_manifest.json'], method = 'openvr') => {
   const dir = `/mnt/ext1/${title}`;
@@ -434,6 +543,19 @@ expect('runtime: a kept runtime no tile uses goes too', retiredRuntimes(['FAKE79
     files.get(at('FAKE79008')) === own && files.get(at('FAKE79000')) === pc);
   for (const t of ['FAKE79007', 'FAKE79008', 'FAKE79009']) files.delete(at(t));
 }
+// Picture size on a Quest game before 1.4.14 (740 741): [env] VENTURE_RESOLUTION got the profile refused ("profile refused
+// ... status=unsupported") and prospero-win's library showed. The app's start gives it the name the parser takes, once.
+{
+  const at = t => `/data/ghostvr/games/${t}/entry.ini`;
+  files.set(at('FAKE79003'), '[game]\nmethod = quest\n\n[env]\nVENTURE_RESOLUTION=2584x2760\nPW_PS5XR_REFRESH=90\nPW_VR_AUDIO=tv\n\n[settings]\n');
+  files.set(at('FAKE79004'), '[game]\nmethod = quest\n\n[env]\nPW_VENTURE_RESOLUTION=1752x1880\n');
+  const pc = files.get(at('FAKE79000')), sized = files.get(at('FAKE79004'));
+  expect('venture names: the old Picture size line renamed in place', refreshVentureNames(['FAKE79003', 'FAKE79004', 'FAKE79000']).join() === 'FAKE79003' &&
+    files.get(at('FAKE79003')) === '[game]\nmethod = quest\n\n[env]\nPW_VENTURE_RESOLUTION=2584x2760\nPW_PS5XR_REFRESH=90\nPW_VR_AUDIO=tv\n\n[settings]\n');
+  expect('venture names: once, and nothing else touched', refreshVentureNames(['FAKE79003', 'FAKE79004', 'FAKE79000']).length === 0 &&
+    files.get(at('FAKE79004')) === sized && files.get(at('FAKE79000')) === pc);
+  for (const t of ['FAKE79003', 'FAKE79004']) files.delete(at(t));
+}
 // RE7 in Ghost VR (Discord 12-27): RE Engine tiles made before 1.4.17 start at 2000x2040 per eye; one with a cap of its
 // own keeps it, a tile with no [env] gets one, and no other kind of game is touched.
 {
@@ -492,6 +614,13 @@ expect('the fix lays wineserver and wineps5 too', UNIX_FIXES.includes('wineserve
 expect('wineserver: the kit it was built from gets it', unixFixFor(stage, '/data/ghostvr/runtime/kit028', 'wineserver') === `${stage}/wineserver/9`);
 expect('wineps5: the kit it was built from gets it', unixFixFor(stage, '/data/ghostvr/runtime/kit028', 'wineps5') === `${stage}/wineps5/4`);
 expect('wineserver: a runtime without that build keeps its own', unixFixFor(stage, '/data/ghostvr/runtime/kit012', 'wineserver') === null);
+// 32-bit games' processor (Alien: Isolation 760): the kits ship one and the same file, kit012 another
+files.set('/data/ghostvr/runtime/kit028/win/wine/lib/wine/x86_64-unix/wowprospero.prx', 'x'.repeat(8));
+files.set('/data/ghostvr/runtime/kit012/win/wine/lib/wine/x86_64-unix/wowprospero.prx', 'x'.repeat(6));
+files.set(`${stage}/wowprospero/8/wowprospero.prx`, 'ignored prefixes');
+expect('wowprospero: the fix lays it over the build it was made from', UNIX_FIXES.includes('wowprospero') &&
+  unixFixFor(stage, '/data/ghostvr/runtime/kit028', 'wowprospero') === `${stage}/wowprospero/8`);
+expect('wowprospero: another build keeps its own', unixFixFor(stage, '/data/ghostvr/runtime/kit012', 'wowprospero') === null);
 expect('winebus: a runtime without one, nothing', unixFixFor(stage, '/data/ghostvr/runtime/pw020', 'winebus') === null);
 // RESIDENT EVIL 7's scripts: over a runtime's own copy of the add-on, and no add-on made where there is none
 files.set(`${stage}/addons/re7-reloaded/mod/reframework/autorun/re7_vr_reload.lua`, 'faster');
@@ -536,7 +665,7 @@ expect('no file there, nothing', peFixFor(stage, '/data/ghostvr/runtime/kit012',
 {
   const gv = globalThis.__gv, kit = '/data/ghostvr/runtime/pw020', lib = `${kit}/win/wine/lib/wine`;
   const said = {};
-  gv.onTool = (name, {path}) => { if (!(path.endsWith('/ntdll.dll') ? ['unixcall'] : ['ownmem', 'ownwrite']).includes(name)) throw new Error(name); if (said[path] instanceof Error) throw said[path]; return said[path] || {patched: true, code: 0, reason: 'patched'}; };
+  gv.onTool = (name, {path}) => { if (!(path.endsWith('/ntdll.dll') ? ['unixcall'] : path.endsWith('/libgallium_wgl.dll') ? ['gles32'] : ['ownmem', 'ownwrite']).includes(name)) throw new Error(name); if (said[path] instanceof Error) throw said[path]; return said[path] || {patched: true, code: 0, reason: 'patched'}; };
   gv.tools.length = 0; gv.notes.length = 0;
   const ntdll = files.get(`${lib}/x86_64-windows/ntdll.dll`); files.delete(`${lib}/x86_64-windows/ntdll.dll`);
   expect('own memory: a runtime without the files is left', (await patchDlls(kit)).length === 0 && !gv.tools.length);
@@ -552,6 +681,17 @@ expect('no file there, nothing', peFixFor(stage, '/data/ghostvr/runtime/kit012',
   gv.notes.length = 0; files.set(`${lib}/x86_64-windows/ntdll.dll`, 'n'); files.set(`${lib}/i386-windows/ntdll.dll`, 'n32'); said[`${lib}/x86_64-windows/kernelbase.dll`] = {patched: false, code: 1, reason: 'already patched'};
   said[`${lib}/i386-windows/kernelbase.dll`] = said[`${lib}/x86_64-windows/kernelbase.dll`];
   expect('code scans: the 64-bit ntdll.dll only', (await patchDlls(kit)).join(' ') === 'x86_64-windows,ntdll.dll' && !gv.notes.length);
+  // Silent Hill 3 Quest VR 738: Mesa's WGL in win/mesa-zink takes OpenGL ES 3.2, both widths; one done already says nothing
+  const mesa = `${kit}/win/mesa-zink`;
+  files.set(`${mesa}/x86_64-windows/libgallium_wgl.dll`, 'm'); files.set(`${mesa}/i386-windows/libgallium_wgl.dll`, 'm32');
+  said[`${lib}/x86_64-windows/ntdll.dll`] = said[`${lib}/x86_64-windows/kernelbase.dll`];
+  expect('OpenGL ES 3.2: Mesa of both widths, in its own folder', (await patchDlls(kit)).join(' ') === 'x86_64-windows,libgallium_wgl.dll i386-windows,libgallium_wgl.dll' && !gv.notes.length &&
+    gv.tools.some(t => JSON.stringify(t).includes(`${mesa}/i386-windows/libgallium_wgl.dll`)));
+  said[`${mesa}/x86_64-windows/libgallium_wgl.dll`] = said[`${lib}/x86_64-windows/kernelbase.dll`];
+  said[`${mesa}/i386-windows/libgallium_wgl.dll`] = {patched: false, code: 4, reason: "its version check isn't the one known (none, or more than one)"};
+  expect('OpenGL ES 3.2: done says nothing, another build is noted', (await patchDlls(kit)).length === 0 && gv.notes.length === 1 && gv.notes[0].includes('i386-windows/libgallium_wgl.dll'));
+  for (const arch of ['x86_64', 'i386']) files.delete(`${mesa}/${arch}-windows/libgallium_wgl.dll`);
+  delete said[`${lib}/x86_64-windows/ntdll.dll`]; gv.notes.length = 0;
   files.delete(`${lib}/i386-windows/ntdll.dll`); if (ntdll === undefined) files.delete(`${lib}/x86_64-windows/ntdll.dll`); else files.set(`${lib}/x86_64-windows/ntdll.dll`, ntdll);
   delete gv.onTool; gv.notes.length = 0; gv.tools.length = 0;
   for (const arch of ['x86_64', 'i386']) files.delete(`${lib}/${arch}-windows/kernelbase.dll`);
@@ -1147,6 +1287,16 @@ expect('U12: stale unpacked kits go, clips and this level stay',
   const build = src.slice(src.indexOf('async function buildTile'), src.indexOf('\n}\n', src.indexOf('async function buildTile')));
   expect('w10: buildTile takes the kept prefix right after entry.ini, for a new tile', build.indexOf('if (!record.tile) takeKeptPrefix(title, game);') > build.indexOf("FileSystem.writeFile(`${home}/entry.ini`")
     && build.indexOf('if (!record.tile) takeKeptPrefix(title, game);') < build.indexOf('placeUevrLoaderInPrefix('));
+  // 12-28: the app closed while Home was still taking the tile: the next Add finishes that one instead of making a second
+  const TOTF = {k: 'quest:5479643155418422', n: 'The Thrill of the Fight 2'};
+  tile('FAKE79011', TOTF.k, TOTF.n);
+  expect('a finished tile is not taken for another Add', unfinishedTile(TOTF) === null);
+  files.delete(`${G}/FAKE79011/game.json`);
+  expect('a tile without its record is finished by the next Add', unfinishedTile(TOTF) === 'FAKE79011');
+  expect('only by the same game', unfinishedTile(TMNT) === null);
+  const wrote = build.indexOf('FileSystem.writeFile(`${home}/game.json`');
+  expect('the record is there before Home shows the tile', wrote > build.indexOf('/sce_sys/param.json`, paramJson(') && wrote < build.indexOf('await register(title)')
+    && build.indexOf('turboOnce(title)') < build.indexOf('await register(title)'));
   for (const name of [...dirs.keys()]) if (name.startsWith(P) || name.startsWith(G)) dirs.delete(name);
   for (const name of [...files.keys()]) if (name.startsWith(P) || name.startsWith(G)) files.delete(name);
   dirs.delete('/data/prospero-win');

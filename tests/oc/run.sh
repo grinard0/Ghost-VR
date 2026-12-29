@@ -159,6 +159,9 @@ fi
 # `Session restart successful!`). Two ways, a few runs each:
 #   reattach  PS5XR's XR_PS5XR_reattach_action_sets (patch 0006): the inputs go on the running session, no restart
 #   restart   a runtime without it: OpenComposite's own restart, which must still finish
+# The client's second thread reads the controllers too, and each binding suggestion takes 2 ms: one thread loads the inputs
+# while the other reads (746, Space Channel 5: "XR_ERROR_ACTIONSET_NOT_ATTACHED" right after "Loading virtual empty
+# manifest"; before patch 0036 here the reattach way aborted, the restart way attached twice and hung).
 run="$out/unity"
 rm -rf "$run"; mkdir -p "$run/inc"
 cp "$src/OpenVRHeaders/openvr-1.0.10.h" "$run/inc/openvr.h"
@@ -168,7 +171,7 @@ for way in $([ "${OC_TEST_ONLY:-}" = x32 ] || echo reattach restart); do
     for n in $(seq 1 "${OC_UNITY_RUNS:-3}"); do
         rm -f "$oclog"
         set +e
-        GVR_STUB_REATTACH=$([ $way = reattach ] && echo 1 || echo 0) GVR_STUB_PROFILE=1 \
+        GVR_STUB_REATTACH=$([ $way = reattach ] && echo 1 || echo 0) GVR_STUB_PROFILE=1 GVR_STUB_SUGGEST_MS=${GVR_STUB_SUGGEST_MS:-2} \
             GVR_STUB_WINEOPENXR=${GVR_STUB_WINEOPENXR:-1} GVR_STUB_LOG="Z:$run/gvr_stub_openxr-$way-$n.log" \
             WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="d3d11,d3d10core=n,b" \
             timeout 90 "$wine_root/bin/wine" client-unity.exe > "$run/client-$way-$n.txt" 2> "$run/wine-$way-$n.txt"
@@ -180,6 +183,13 @@ for way in $([ "${OC_TEST_ONLY:-}" = x32 ] || echo reattach restart); do
         grep -E "^CHECK|^CLIENT" "$run/client-$way-$n.txt" || { echo "no client output"; tail -20 "$run/wine-$way-$n.txt"; }
         grep -q "^CLIENT PASS" "$run/client-$way-$n.txt" || fail=1
         log="$run/opencomposite-$way-$n.log"
+        # 746: the second reader thread read the legacy actions before their set was attached, and OpenComposite aborted
+        if grep -q "oovr_abort_raw_va" "$log" 2>/dev/null; then
+            echo "CHECK FAIL OpenComposite aborted: $(grep -m1 'OpenXR Call failed' "$log" | cut -c1-200)"; fail=1
+        fi
+        unatt=$(grep -c "not attached: XR_ERROR_ACTIONSET_NOT_ATTACHED" "$run/gvr_stub_openxr-$way-$n.log" 2>/dev/null || true)
+        if [ "${unatt:-0}" = 0 ]; then echo "CHECK ok   no action read before its set was attached"
+        else echo "CHECK FAIL $unatt read(s) of actions whose set wasn't attached yet"; fail=1; fi
         restarts=$(grep -c "Restarting session for inputs" "$log" 2>/dev/null || true)
         done_=$(grep -c "Session restart successful" "$log" 2>/dev/null || true)
         if [ $way = reattach ]; then
@@ -298,6 +308,11 @@ fi
 # (timed: nothing else may run beside it. OC_TEST_SKIP=inputs leaves it for a run of its own, OC_TEST_ONLY=inputs)
 if { [ -z "${OC_TEST_ONLY:-}" ] && [ "${OC_TEST_SKIP:-}" != inputs ]; } || [ "${OC_TEST_ONLY:-}" = inputs ]; then
     OC_INPUTS_OUT="$out/inputs" "$here/run_inputs.sh" "$dll" || fail=1
+fi
+# What the log tells of a menu that doesn't answer, for a game on SteamVR's Unity plugin 1.x (Synth Riders 577, 610, 737).
+# Timed too, so it goes with the one above; run_unity_menu.sh runs it alone
+if { [ -z "${OC_TEST_ONLY:-}" ] && [ "${OC_TEST_SKIP:-}" != inputs ]; } || [ "${OC_TEST_ONLY:-}" = inputs ]; then
+    OC_UNITY_MENU_OUT="$out/unity-menu" "$here/run_unity_menu.sh" "$dll" || fail=1
 fi
 [ $fail = 0 ] && echo "OC TEST PASS (OpenVR 2.15.6, 2.5.1, 1.0.10, 0.9.11, Unity legacy input, 32-bit)" || echo "OC TEST FAIL (files in $out)"
 exit $fail

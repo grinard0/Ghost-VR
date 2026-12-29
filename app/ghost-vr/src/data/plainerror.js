@@ -5,6 +5,8 @@
 const SAID = [
   [/no space|ENOSPC|disk full/i, 'The drive is full'],
   [/storage disconnected/i, 'The drive was unplugged'],
+  [/not enough memory/i, 'Ghost VR is short of memory. Close it and open it again, then try once more'],
+  [/needs more memory to extract/i, 'Ghost VR can’t unpack this archive. Unpack it on a computer, then add the folder'],
   [/permission denied|EPERM|EACCES|read-only/i, 'The console didn’t let Ghost VR write there. Check this PS5 on Home says why'],
   [/returned a web page/i, 'The link opens a web page, not a file'],
   [/HTTP (401|403)\b/, 'The server refused the link. It may have run out'],

@@ -8,6 +8,7 @@
 #include "xr_feel.h"
 
 #include <pthread.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "haptics.h"
@@ -35,10 +36,92 @@ static struct {
     unsigned said;
 } F;
 
+/* What the game asks for, in the log. Subside 750 was reported without any vibration, and the log's two lines of a
+ * controller that took one were the player's own test: whether the game had asked wasn't known. One vibration runs from
+ * its first strength to its end, however often it is given again (Unreal gives it every frame, Unity 20 ms at a time).
+ * An end of none is Unreal's effect that was shorter than the frame it began in. Under the lock. */
+#define ASK_US 60000000u
+static struct {
+    uint64_t start_us, said_us, on_us[2], until_us[2];
+    unsigned asked[2], missed, ends, lost, pad; /* since the last summary */
+    int any, rc;
+    float peak;
+    unsigned short_ms, long_ms, told, told_lost, told_pad, quiet_s;
+} A;
+
+static void ask_over(int side, uint64_t at)
+{
+    const unsigned ms = at > A.on_us[side] ? (unsigned)((at - A.on_us[side] + 500) / 1000) : 0;
+    A.short_ms = A.long_ms || A.short_ms ? (ms < A.short_ms ? ms : A.short_ms) : ms;
+    A.long_ms = ms > A.long_ms ? ms : A.long_ms;
+    A.on_us[side] = 0;
+}
+
+static void ask_hand(int side, float amp, float seconds, int rc, uint64_t now)
+{
+    if (A.on_us[side] && (amp <= 0 || now > A.until_us[side] + 50000))
+        ask_over(side, now < A.until_us[side] ? now : A.until_us[side]);
+    else if (amp <= 0)
+        A.ends++;
+    if (amp <= 0)
+        return;
+    if (!A.on_us[side]) {
+        A.on_us[side] = now, A.asked[side]++, A.any = 1;
+        if (rc)
+            A.missed++, A.rc = rc;
+        if (A.told < 4) {
+            char how[64];
+            snprintf(how, sizeof how, "libScePad refused it (0x%08x)", rc);
+            A.told++, XRLOG("haptics: the game asks the %s hand for %.2f, %.0f ms: %s", side ? "right" : "left", amp, seconds * 1000,
+                            !rc ? "a controller took it" : rc == PSVR2_NO_CONTROLLER ? "no controller is there" : how);
+        }
+    }
+    A.until_us[side] = now + (uint64_t)(seconds * 1e6f);
+    A.peak = hap_max(A.peak, amp);
+}
+
+static void ask_step(uint64_t now)
+{
+    if (now < A.said_us) /* read before the session began, on another thread */
+        return;
+    if (!A.any && now - A.start_us >= A.quiet_s * (uint64_t)1000000) {
+        XRLOG("haptics: the game has asked for no vibration in %u s (%u ends of none, %u reached no hand)", A.quiet_s, A.ends, A.lost);
+        A.quiet_s *= 5;
+    }
+    if (now - A.said_us < ASK_US)
+        return;
+    for (int i = 0; i < 2; i++)
+        if (A.on_us[i] && now > A.until_us[i] + 50000)
+            ask_over(i, A.until_us[i]);
+    const unsigned n = A.asked[0] + A.asked[1];
+    if (n) {
+        char miss[48] = "";
+        if (A.missed)
+            snprintf(miss, sizeof miss, "; %u not taken (0x%08x)", A.missed, A.rc);
+        XRLOG("haptics: in the last %u s the game asked for %u vibrations (left %u, right %u), up to %.2f, %u to %u ms long; %u ends of none%s",
+              (unsigned)((now - A.said_us) / 1000000), n, A.asked[0], A.asked[1], A.peak, A.short_ms, A.long_ms, A.ends, miss);
+    }
+    if (A.lost || A.pad)
+        XRLOG("haptics: in the last %u s %u reached no hand, gamepad rumble %u times", (unsigned)((now - A.said_us) / 1000000), A.lost, A.pad);
+    A.said_us = now, A.peak = 0;
+    A.asked[0] = A.asked[1] = A.missed = A.ends = A.lost = A.pad = A.short_ms = A.long_ms = 0;
+}
+
+void feel_lost(const char *action, const char *why)
+{
+    pthread_mutex_lock(&lock);
+    A.lost++;
+    if (A.told_lost < 3)
+        A.told_lost++, XRLOG("haptics: the game's '%s' reaches no hand: %s", action, why);
+    pthread_mutex_unlock(&lock);
+}
+
 void feel_start(void)
 {
     pthread_mutex_lock(&lock);
     memset(&F, 0, sizeof F);
+    memset(&A, 0, sizeof A);
+    A.start_us = A.said_us = psvr2_now_us(), A.quiet_s = 60;
     F.pad_out[0] = F.pad_out[1] = -1;
     F.started = true;
     pthread_mutex_unlock(&lock);
@@ -80,7 +163,7 @@ static void step(uint64_t now)
     const bool hands = now < F.hands_us + PULL_FRESH_US, host = now < F.host_us + HOST_FRESH_US;
     hap_in in = {
         .head = set_value(VRSET_HEADRUMBLE), .triggers = (int)set_value(VRSET_TRIGGERS), .force = set_value(VRSET_FORCE),
-        .stop_s = set_value(VRSET_RUMBLESTOP), .sense = hands ? F.sense : 0,
+        .stop_s = set_value(VRSET_RUMBLESTOP), .sense = hands ? F.sense : 0, .plain = 1,
     };
     for (int i = 0; i < 2; i++)
         in.pull[i] = hap_max(hands ? F.hand_pull[i] : 0, host ? F.pad_pull[i] : 0);
@@ -112,7 +195,11 @@ void feel_hand(int side, float amplitude, float seconds)
     if (F.started)
         hap_game(&F.h, HAP_LEFT + (side & 1), amplitude, seconds > 0 ? seconds : 0.05f, now);
     pthread_mutex_unlock(&lock);
-    psvr2_haptic(side, amplitude * gain(), seconds);
+    const int rc = psvr2_haptic(side, amplitude * gain(), seconds);
+    pthread_mutex_lock(&lock);
+    if (F.started)
+        ask_hand(side & 1, amplitude, seconds > 0 ? seconds : 0.05f, rc, now);
+    pthread_mutex_unlock(&lock);
 }
 
 void feel_own_triggers(void)
@@ -168,6 +255,11 @@ void feel_pad(ps5xr_pad *p, uint64_t now)
             hap_game(&F.h, HAP_LARGE, (float)p->large / 255.0f, 0, now);
         if (p->small != F.small)
             hap_game(&F.h, HAP_SMALL, (float)p->small / 255.0f, 0, now);
+        if ((p->large > F.large && !F.large) || (p->small > F.small && !F.small && !F.large)) {
+            A.pad++;
+            if (A.told_pad < 2)
+                A.told_pad++, XRLOG("haptics: the game's gamepad rumble: large %u, small %u of 255", p->large, p->small);
+        }
         F.large = p->large, F.small = p->small;
         pair_rumble(p, now);
         step(now);
@@ -185,6 +277,8 @@ void feel_frame(uint64_t now)
 {
     pthread_mutex_lock(&lock);
     step(now);
+    if (F.started)
+        ask_step(now);
     pthread_mutex_unlock(&lock);
 }
 

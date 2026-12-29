@@ -4,6 +4,7 @@
 # pc/upstream.json pins (its tools/build_wine_ps5.sh, which is written for Linux):
 #   wineserver.prx   + ../wineserver/patches   (mapped files give their descriptors back, /gvr 354)
 #   ntdll.prx        + pw-patches               (a direct-memory run table of 262144, HL:A's commits)
+#                    + patches/1908             (the Unix side's stacks aren't the program's memory: Beyond: Two Souls 770)
 #   ntdll.dll        + patches/1900             (hosted driver threads get their TLS: REFramework's dinput8)
 #   user32.dll       + patches/1901             (a dialog the player can't see becomes a notification)
 #   msvcr110, msvcr120, concrt140, msvcp110, msvcp120, msvcp140

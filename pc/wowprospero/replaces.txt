@@ -1,0 +1,4 @@
+# The wowprospero.prx builds pc/wowprospero/build.sh's is laid over, by the size they have in the runtime (tiles.js
+# unixFixFor). Add each build of ours that ships, with its size, so the next one replaces it too.
+347579 the kits' own: kit028, kit036 and kit048 have one and the same file (kit012's, 346299 bytes, keeps its own)
+352891 our build with ignored prefixes, shipped in 1.5.3

@@ -8,6 +8,10 @@
 // A Quest game has no size of PS5XR's: Venture tells it a Quest 3's eyes, 2064x2208 (quest/jitmap/jitmap.c), and the
 // tile's VENTURE_RESOLUTION wins over that. Eleven Table Tennis (623) and The Thrill of the Fight 2 (616) went past
 // the 8 GB of graphics memory at 2 to 6 pictures a second, and nothing let a player draw them smaller.
+// The tile names it PW_VENTURE_RESOLUTION: [env] becomes the profile's [debug] env, whose parser takes only PW_, DXVK_,
+// VKD3D_, MESA_, GALLIUM_, ZINK_, RADV_ and VK_ names (pc/prospero-win/src/pw_game_profile.c debug_env_field), and a
+// bare VENTURE_RESOLUTION got the profile refused: the game didn't start and prospero-win's library showed instead (740
+// 741, "profile refused ... status=unsupported"). ghostvr_jitmap.dll makes every PW_VENTURE_<NAME> Venture's own.
 import {FileSystem} from '@ps5-react/core';
 import {DATA_DIR, note} from './state.js';
 import {envWith} from './remote.js';
@@ -18,7 +22,8 @@ const KEY = 'PW_PS5XR_RENDER_SCALE=';
 /** null = Ghost VR picks (the size learner); else PS5XR's render_scale. 0.5882 is the panel's 2000x2040. */
 export const PICTURE_SIZES = [null, 1, 0.85, 0.72, 0.5882, 0.5];
 
-const QUEST_KEY = 'VENTURE_RESOLUTION=';
+const QUEST_KEY = 'PW_VENTURE_RESOLUTION=';
+const OLD_QUEST_KEY = 'VENTURE_RESOLUTION=';   // the name before 1.4.14, which the shell's parser refuses
 const QUEST_EYE = [2064, 2208];
 /** A Quest game's: null = the Quest 3's own size, else a share of it. */
 export const QUEST_SIZES = [null, 1.25, 0.85, 0.72, 0.6, 0.5];
@@ -36,9 +41,11 @@ export function pictureSize(scale, quest = false) {
 /** What a tile's entry.ini says: a scale, or null for Ghost VR's own pick. */
 export function pictureScaleIn(text) {
   const quest = isQuest(text), key = quest ? QUEST_KEY : KEY;
-  const line = String(text || '').split('\n').map(l => l.trim()).find(l => l.startsWith(key));
+  const lines = String(text || '').split('\n').map(l => l.trim());
+  const line = lines.find(l => l.startsWith(key));
   if (quest) {
-    const size = line?.slice(QUEST_KEY.length) || '';
+    const old = line ? null : lines.find(l => l.startsWith(OLD_QUEST_KEY));
+    const size = line?.slice(QUEST_KEY.length) || old?.slice(OLD_QUEST_KEY.length) || '';
     return QUEST_SIZES.find(s => s && pictureSize(s, true) === size) || (Number.parseInt(size, 10) / QUEST_EYE[0]) || null;
   }
   const scale = line ? Number(line.slice(KEY.length)) : NaN;
@@ -50,8 +57,22 @@ export const pictureScale = title => (title ? pictureScaleIn(textOf(entryOf(titl
 /** entry.ini text with this scale (null: no line). */
 export function withPictureScale(text, scale) {
   const quest = isQuest(text), key = quest ? QUEST_KEY : KEY;
-  const lines = String(text || '').split('\n').filter(l => !l.trim().startsWith(key)).join('\n');
+  const gone = l => l.trim().startsWith(key) || (quest && l.trim().startsWith(OLD_QUEST_KEY));
+  const lines = String(text || '').split('\n').filter(l => !gone(l)).join('\n');
   return scale ? envWith(lines, `${key}${quest ? pictureSize(scale, true) : scale}`, true) : lines;
+}
+
+/** entry.ini text with each [env] VENTURE_<NAME> line written as PW_VENTURE_<NAME> (the name the shell's parser takes;
+ * jitmap gives Venture its own back). One the tile already has under the new name wins, and the old line goes. */
+export function withVentureNames(text) {
+  let section = '';
+  const lines = String(text || '').split('\n'), has = new Set(lines.map(l => l.trim().split('=')[0]));
+  return lines.flatMap(line => {
+    const bare = line.trim();
+    if (bare.startsWith('[')) section = bare;
+    if (section !== '[env]' || !/^VENTURE_[A-Z0-9_]*=/.test(bare)) return [line];
+    return has.has(`PW_${bare.split('=')[0]}`) ? [] : [`PW_${bare}`];
+  }).join('\n');
 }
 
 /** The size `by` steps along from the tile's current one (-1: back), written for its next start. Returns the new scale. */

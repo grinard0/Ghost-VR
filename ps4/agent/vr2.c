@@ -1482,6 +1482,8 @@ static struct {
   u32 n;
   float sum_deg, max_deg, sum_cm, max_cm, sum_d[3];
   u64 sum_age, max_age;
+  float up, down;    /* the furthest the view had turned up and down from the one the frame was drawn for, degrees */
+  u32 n_up, n_down;  /* frames where that was more than EDGE_DEG */
 } g_pose_err;
 
 static void pose_err_add(const float pos[3], const float rot[4], u64 render_time) {
@@ -1503,6 +1505,21 @@ static void pose_err_add(const float pos[3], const float rot[4], u64 render_time
   /* 2 acos(d) in degrees, without libm: 2 sqrt(2 (1 - d)) for the small angles this is about (sqrtss) */
   float x = 2.0f * (1.0f - d);
   float deg = 2.0f * __builtin_sqrtf(x > 0 ? x : 0) * 57.2957795f;
+  /* Where the head's forward lies in the frame's own view: how far up (+) or down, asin for angles this small. A PS VR game's
+   * picture ends where PS VR's view did (Blood & Truth: 51.6 degrees up). Turned further than this since it was drawn, its edge
+   * comes into PS VR2's view, and what is past it is the edge's row repeated: at the top while looking up. */
+#define EDGE_DEG 2.0f
+  {
+    const float a[4] = {-rot[0], -rot[1], -rot[2], rot[3]};
+    const float x = a[3] * hq[0] + a[0] * hq[3] + a[1] * hq[2] - a[2] * hq[1];
+    const float y = a[3] * hq[1] - a[0] * hq[2] + a[1] * hq[3] + a[2] * hq[0];
+    const float z = a[3] * hq[2] + a[0] * hq[1] - a[1] * hq[0] + a[2] * hq[3];
+    const float w = a[3] * hq[3] - a[0] * hq[0] - a[1] * hq[1] - a[2] * hq[2];
+    const float s = 2.0f * (w * x - y * z), up = s * (1.0f + s * s / 6.0f) * 57.2957795f;
+    g_pose_err.up = up > g_pose_err.up ? up : g_pose_err.up;
+    g_pose_err.down = -up > g_pose_err.down ? -up : g_pose_err.down;
+    g_pose_err.n_up += up > EDGE_DEG, g_pose_err.n_down += -up > EDGE_DEG;
+  }
   u64 now = now_us(), age = render_time && now > render_time ? now - render_time : 0;
   g_pose_err.n++;
   g_pose_err.sum_deg += deg;
@@ -1547,6 +1564,11 @@ static void stats_line(u64 now) {
           (unsigned long)(g_pose_err.sum_age / g_pose_err.n / 1000), (unsigned long)(g_pose_err.max_age / 1000),
           (u32)(g_pose_err.sum_cm / g_pose_err.n), (u32)g_pose_err.max_cm, g_pose_err.sum_d[0] / g_pose_err.n,
           g_pose_err.sum_d[1] / g_pose_err.n, g_pose_err.sum_d[2] / g_pose_err.n);
+      if (g_pose_err.n_up || g_pose_err.n_down)
+        LOG("vr2: the view had turned up by more than %u deg since the game drew it in %u of those frames (%u.%u at most), "
+            "down in %u (%u.%u): the picture's edge comes into view there", (u32)EDGE_DEG, g_pose_err.n_up,
+            (u32)g_pose_err.up, (u32)(g_pose_err.up * 10) % 10, g_pose_err.n_down, (u32)g_pose_err.down,
+            (u32)(g_pose_err.down * 10) % 10);
       memset(&g_pose_err, 0, sizeof g_pose_err);
     }
   }
@@ -1834,6 +1856,8 @@ static void game_loop(void) {
         VR_AT("compose");
         if (compose_frame(&f, t, win) != 0)
           continue;
+        if (!tgovr_hdr.module) /* DRIVECLUB has no GPU time to spare for the look at its pictures (747 is another game's) */
+          reuse_end(w, &f);
         if (tgovr_hdr.module && standin_shot_wanted())
           mirror_shot_composed(&f, t);
       }

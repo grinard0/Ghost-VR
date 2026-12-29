@@ -3,6 +3,7 @@
 #include "xr_frames.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,6 +47,9 @@ static struct {
     uint64_t ticks, tick_us, ticks_seen, last_told;
     double refresh_us;
     uint64_t latency;
+    double ahead_us;      /* how long before its display a refresh takes its picture: latency + SPARE_US, more when Hmd2 says so */
+    double frame_us;      /* from frame to frame of the game's, 0 not known yet */
+    uint64_t asked_us, delay_us; /* its last xrWaitFrame; what its picture waits for the made ones before it */
     past older, oldest;   /* the game's last picture; with one eye a frame the one before it too, else buf -1 */
     shot instead;         /* the game's, not shown unless the pictures at work are no good; buf -1: none */
     uint32_t next_id;
@@ -59,6 +63,8 @@ static struct {
     VkFence fence;
     VkQueryPool ts;
     double cost_us;
+    double part_us[MADE_TIMES]; /* what the parts of a job took since the last line about them, and how many jobs */
+    unsigned parts;
     unsigned made_untold;
     frames_count n;
     uint64_t said_us;
@@ -129,8 +135,11 @@ static bool finish(bool wait)
     if (!F.at_work)
         return true;
     ps5xr_session *s = F.s;
+    const uint64_t in = psvr2_now_us();
     const VkResult r = wait ? s->vk.WaitForFences(s->vk_device, 1, &F.fence, VK_TRUE, 500000000ull)
                             : s->vk.GetFenceStatus(s->vk_device, F.fence);
+    if (wait)
+        cost_add(FC_GPU, psvr2_now_us() - in);
     if (r != VK_SUCCESS && !wait)
         return false;
     F.at_work = false;
@@ -147,12 +156,16 @@ static bool finish(bool wait)
             queue(&F.instead);
     }
     F.instead.buf = -1;
-    uint64_t t[2];
+    uint64_t t[2 + MADE_TIMES]; /* the start, the end, and the parts between them (made_record) */
     if (r == VK_SUCCESS && F.ts &&
-        s->vk.GetQueryPoolResults(s->vk_device, F.ts, 0, 2, sizeof t, t, sizeof t[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        s->vk.GetQueryPoolResults(s->vk_device, F.ts, 0, 2 + MADE_TIMES, sizeof t, t, sizeof t[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
         const double us = (double)((t[1] - t[0]) & s->ts_mask) * s->ts_ns / 1e3;
         F.cost_us = F.cost_us ? F.cost_us * 0.9 + us * 0.1 : us;
         F.n.gpu_ms = (float)(us / 1e3);
+        uint64_t from = t[0];
+        for (int i = 0; i < MADE_TIMES; from = t[2 + i++])
+            F.part_us[i] += t[2 + i] > from ? (double)(t[2 + i] - from) * s->ts_ns / 1e3 : 0.0;
+        F.parts++;
     }
     return true;
 }
@@ -254,6 +267,7 @@ static void *refreshes(void *arg)
         uint64_t last = at - F.latency - SPARE_US;
         if (last > now + (uint64_t)F.refresh_us)
             last = now + (uint64_t)F.refresh_us;
+        F.ahead_us += ((double)(at - last) - F.ahead_us) * 0.25;
         shot it;
         int got;
         while ((got = pick(at, F.quit || psvr2_now_us() >= last, &it)) < 0) {
@@ -287,7 +301,34 @@ static void *refreshes(void *arg)
  * headset, and the refresh takes its picture SPARE_US before. */
 double frames_need_us(const ps5xr_session *s, uint64_t latency)
 {
-    return s->busy_est_us + (turbo() ? F.tail_us : 0.0) + (turns() ? F.cost_us : 0.0) + (double)latency + SPARE_US + 2 * STEP_US;
+    return s->busy_est_us + (turbo() ? F.tail_us : 0.0) + (turns() ? F.cost_us : 0.0) + (double)frames_way_us(latency) + SPARE_US + 2 * STEP_US;
+}
+
+/* The way to the headset as the refreshes take their pictures now: `latency`, or more while Hmd2 names later times. */
+uint64_t frames_way_us(uint64_t latency)
+{
+    const double way = F.ahead_us - SPARE_US;
+    return way > (double)latency + 100 ? (uint64_t)way : latency;
+}
+
+uint64_t frames_delay_us(void) { return F.delay_us; }
+
+/* The refreshes a frame may last and still get made pictures: down to 20 frames a second. The game is stuck beyond them. */
+static int longest_frame(double refresh_us)
+{
+    const int slow = (int)(1e6 / refresh_us / 20 + 0.1);
+    return slow > MADE_MAX + 1 ? slow : MADE_MAX + 1;
+}
+
+/* The refreshes one of the game's frames takes, held to no beat: a frame a little over still counts, its picture has half a
+ * refresh to spare on average. 1 when it takes too long for made pictures: nothing to wait for then. 1 for a game at the full
+ * rate too, whose frames last a little over a refresh now and then: told a refresh later, they took 1.1 to 1.2 refreshes each
+ * and it stayed so, 106 frames a second and not 120 (1.5.3's test). */
+static int refreshes_a_frame(double refresh_us)
+{
+    const double takes = F.frame_us / refresh_us;
+    const int most = longest_frame(refresh_us), n = (int)ceil(takes - 0.1);
+    return takes < 1.5 || takes > most + (F.delay_us ? 0.5 : 0.0) ? 1 : n > most ? most : n;
 }
 
 uint64_t frames_wait(ps5xr_session *s, double refresh_us, uint64_t latency)
@@ -305,16 +346,27 @@ uint64_t frames_wait(ps5xr_session *s, double refresh_us, uint64_t latency)
         }
     }
     F.ticks_seen = F.ticks;
-    uint64_t t;
+    const uint64_t asked = psvr2_now_us();
+    if (F.asked_us && asked - F.asked_us < 200000) /* longer: it was loading */
+        F.frame_us = F.frame_us ? F.frame_us * 0.9 + (double)(asked - F.asked_us) * 0.1 : (double)(asked - F.asked_us);
+    F.asked_us = asked;
+    uint64_t t, delay = 0;
     if (n > 1 && s->lock_display_us) {
         t = s->lock_display_us;
         if (frames_wanted() && set_value(VRSET_MADEWAY) == 0.0f)
             t += (uint64_t)((n - 1) * refresh_us + 0.5); /* its made pictures go first */
     } else {
-        const double ready = (double)psvr2_now_us() + frames_need_us(s, latency);
+        /* Slower than the buffers have refreshes for, so held to none (sess_cadence). Told the first refresh its picture
+         * can make, the made ones that go before it had all missed theirs (739: "0 cuts, 135 late"): they need the time of
+         * a whole frame, and their own on the GPU. */
+        const int n_now = frames_wanted() && !turns() && set_value(VRSET_MADEWAY) == 0.0f ? refreshes_a_frame(refresh_us) : 1;
+        const double ready = (double)asked + frames_need_us(s, latency) + (n_now > 1 ? F.cost_us : 0.0);
         const double late = F.tick_us ? ceil((ready - (double)F.tick_us) / refresh_us) : 1;
-        t = (F.tick_us ? F.tick_us : psvr2_now_us()) + (uint64_t)((late > 0 ? late : 0) * refresh_us);
+        t = (F.tick_us ? F.tick_us : asked) + (uint64_t)((late > 0 ? late : 0) * refresh_us);
+        delay = (uint64_t)((n_now - 1) * refresh_us + 0.5);
+        t += delay;
     }
+    F.delay_us = delay;
     if (t < F.last_told + (uint64_t)(refresh_us * 0.75))
         t = F.last_told + (uint64_t)refresh_us;
     F.last_told = t;
@@ -398,7 +450,7 @@ static bool record(ps5xr_session *s, const made_job *j)
     if (v->BeginCommandBuffer(F.cb, &bi) != VK_SUCCESS)
         return false;
     if (F.ts) {
-        v->CmdResetQueryPool(F.cb, F.ts, 0, 2);
+        v->CmdResetQueryPool(F.cb, F.ts, 0, 2 + MADE_TIMES);
         v->CmdWriteTimestamp(F.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, F.ts, 0);
     }
     VkMemoryBarrier b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
@@ -417,21 +469,57 @@ static bool record(ps5xr_session *s, const made_job *j)
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &F.cb;
-    return v->QueueSubmit(s->queue, 1, &si, F.fence) == VK_SUCCESS;
+    const uint64_t sent = psvr2_now_us();
+    const VkResult r = v->QueueSubmit(s->queue, 1, &si, F.fence);
+    cost_add(FC_HAND, psvr2_now_us() - sent);
+    return r == VK_SUCCESS;
 }
 
 static void say(uint64_t now)
 {
-    if (!F.said_us || now - F.said_us < 60000000u) {
+    if (!F.said_us || now - F.said_us < cost_every_s * 1000000ull) {
         F.said_us = F.said_us ? F.said_us : now;
         return;
     }
     const double t = (double)(now - F.said_us) / 1e6;
-    XRLOG("made pictures: a second %.1f of the game's, %.1f made, %.1f shown again; %llu cuts, %llu late, %.1f ms GPU",
-          (double)(F.n.real - F.said.real) / t, (double)(F.n.made - F.said.made) / t, (double)(F.n.again - F.said.again) / t,
-          (unsigned long long)(F.n.cuts - F.said.cuts), (unsigned long long)(F.n.late - F.said.late), (double)F.n.gpu_ms);
+    char parts[96] = "";
+    if (F.parts)
+        snprintf(parts, sizeof parts, " (on average made small %.1f, the motion %.1f, drawn %.1f)", F.part_us[MADE_SMALL] / F.parts / 1e3,
+                 F.part_us[MADE_MOTION] / F.parts / 1e3, F.part_us[MADE_DRAWN] / F.parts / 1e3);
+    memset(F.part_us, 0, sizeof F.part_us);
+    F.parts = 0;
+    /* the beat: whether the headset's thread kept its refreshes, how long the game's frames last, and what room there was
+     * (739's "26.9 of the game's, 0.0 made, 2.4 shown again" left out that this was for 120 refreshes) */
+    char beat[96] = "no beat";
+    if (F.s->lock_n > 1)
+        snprintf(beat, sizeof beat, "held to %d", F.s->lock_n);
+    XRLOG("made pictures: a second %.1f of the game's, %.1f made, %.1f shown again, for %.1f refreshes; %llu cuts, %llu late, %.1f ms GPU%s; "
+          "a frame of the game's takes %.1f refreshes (%s), its picture waits %.1f ms for the made ones, a refresh takes its picture %.1f ms ahead, "
+          "%d output buffers",
+          (double)(F.n.real - F.said.real) / t, (double)(F.n.made - F.said.made) / t, (double)(F.n.again - F.said.again) / t, 1e6 / F.refresh_us,
+          (unsigned long long)(F.n.cuts - F.said.cuts), (unsigned long long)(F.n.late - F.said.late), (double)F.n.gpu_ms, parts,
+          F.frame_us / F.refresh_us, beat, (double)F.delay_us / 1e3, F.ahead_us / 1e3, F.bufs);
     F.said_us = now;
     F.said = F.n;
+}
+
+/* How many made pictures for one of the game's the buffers have room for. Ahead, the game's own is on show already; between,
+ * it waits beside them. */
+static int made_room(bool ahead)
+{
+    const int k = ahead ? F.most : F.most - 1;
+    return k < MADE_MAX ? k : MADE_MAX;
+}
+
+/* Between, with fewer buffers than a frame has refreshes to fill: the `k` made pictures go where they part it evenly, the
+ * later refresh of two, there is more time for it. (Ahead they go to the nearest refreshes, as many as there are buffers: the
+ * better guesses, and their buffers are free again sooner.) */
+static bool has_one(int i, int n, int k)
+{
+    for (int j = 1; j <= k; j++)
+        if (i == (j * n + k) / (k + 1))
+            return true;
+    return false;
 }
 
 static int between(const past *a, uint64_t due) /* refreshes; 0: no picture there, or it isn't the older one */
@@ -462,14 +550,17 @@ void frames_put(ps5xr_session *s, int buf, uint64_t display_us, const psvr2_pose
      * them one for each eye the game drew */
     const int one = by ? ahead ? 0 : 1 : 1, last = by && !ahead ? n : n - 1;
     const bool few = by && (n > MADE_MAX || (!all && (by == ET_EACH || n != 3))); /* 3 refreshes don't halve */
-    const int longest = by ? 2 * MADE_MAX : MADE_MAX + 1; /* refreshes a frame: the game is stuck beyond them */
+    const int room = made_room(false);
+    const int longest = by ? 2 * MADE_MAX : longest_frame(P); /* refreshes a frame: the game is stuck beyond them */
     shot made[MADE_MAX];
-    made_job j = {.older_id = from.id, .newer_id = ++F.next_id, .m = ahead ? 1.0f : 0.5f};
+    made_job j = {.older_id = from.id, .newer_id = ++F.next_id, .m = ahead ? 1.0f : 0.5f, .ts = F.ts, .ts_at = 2};
     if (want && !F.cut && own >= 1 && gap >= 1 && gap <= longest && n >= (by ? 1 : 2) && n <= longest)
         for (int i = one; i <= last && j.count < MADE_MAX; i++) {
             const uint64_t due = (ahead ? display_us : F.older.due) + (uint64_t)(i * P + 0.5);
             const int left = ahead ? i : n - i;
             if (few && left && (by == ET_EACH || left != n / 2))
+                continue;
+            if (!by && !ahead && n - 1 > room && !has_one(i, n, room))
                 continue;
             if (!ahead && due + (uint64_t)(P * 0.5) < F.tick_us)
                 continue; /* its refresh has gone */
@@ -565,9 +656,13 @@ void frames_start(ps5xr_session *s)
     F.latency = psvr2_refresh_hz() > 100 ? 4160 : 5555;
     F.next_id = 0;
     F.cut = F.at_work = F.quit = false;
-    F.cost_us = F.tail_us = 0;
+    F.cost_us = F.tail_us = F.frame_us = 0;
+    F.ahead_us = (double)(F.latency + SPARE_US);
+    F.asked_us = F.delay_us = 0;
     F.made_untold = 0;
     F.said_us = 0;
+    F.parts = 0;
+    memset(F.part_us, 0, sizeof F.part_us);
     memset(&F.n, 0, sizeof F.n);
     F.said = F.n;
     for (int e = 0; e < 2; e++)
@@ -581,7 +676,7 @@ void frames_start(ps5xr_session *s)
     if (!F.cant && s->ts_pool) {
         VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qi.queryCount = 2;
+        qi.queryCount = 2 + MADE_TIMES;
         if (v->CreateQueryPool(s->vk_device, &qi, NULL, &F.ts) != VK_SUCCESS)
             F.ts = VK_NULL_HANDLE;
     }
@@ -592,9 +687,12 @@ void frames_start(ps5xr_session *s)
     if (pthread_create(&F.th, &at, refreshes, NULL) != 0)
         F.running = false;
     pthread_attr_destroy(&at);
-    XRLOG("made pictures %s, turbo %s: %s, %d output buffers, up to %d refreshes a frame of the game's",
+    char slower[60] = "";
+    if (frames_wanted() && set_value(VRSET_FRAMES) > 0.0f)
+        snprintf(slower, sizeof slower, "; a slower game gets %d made for each", made_room(set_value(VRSET_MADEWAY) != 0.0f));
+    XRLOG("made pictures %s, turbo %s: %s, %d output buffers, up to %d refreshes a frame of the game's%s",
           frames_wanted() ? "on" : "off", turbo() ? "on" : "off", F.running ? "the headset's refreshes run on their own" : "no thread",
-          F.bufs, frames_most());
+          F.bufs, frames_most(), slower);
     if (F.cant && (set_value(VRSET_FRAMES) > 0.0f || eyes))
         perf_made_off("off"); /* asked for, and the GPU's side of them couldn't be made */
 }

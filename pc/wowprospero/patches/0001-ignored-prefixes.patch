@@ -1,0 +1,276 @@
+wowprospero: take a prefix where a processor ignores it
+
+An F2 or F3 before an instruction it means nothing to is ignored by every
+processor; the translator refused it, and so did the host fallback, so the
+program got an illegal instruction exception. Packed programs write such
+prefixes: Alien: Isolation ended before its first window on its
+steam_api.dll's F3 9C (rep pushfd), Ghost VR report 760. The same goes for
+a segment override or an address size before an instruction with no memory
+operand.
+
+- pw_x86_prefix.h: which instructions ignore them
+- the re-encoder drops them, and an inc or dec takes its opcode, not the
+  byte at a fixed place (behind a cs override a dec ran as an inc)
+- the host fallback runs the instruction without them
+
+diff --git a/src/pw_x86_hostexec.c b/src/pw_x86_hostexec.c
+--- a/src/pw_x86_hostexec.c
++++ b/src/pw_x86_hostexec.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later */
+ #include "pw_x86_hostexec.h"
++#include "pw_x86_prefix.h"
+ #include <stddef.h>
+ #include <string.h>
+ 
+@@ -948,6 +949,32 @@
+     return out + imm;
+ }
+ 
++/* The instruction without the prefixes a processor ignores before it, in
++ * bare (16 bytes); returns its bytes there and how many were left out, 0
++ * when it has none. */
++static size_t without_ignored_prefixes(const uint8_t *src, size_t n, uint8_t *bare, size_t *dropped)
++{
++    size_t at = 0, out = 0;
++    uint8_t op;
++
++    while (at < n && at < 14 && (src[at] == 0x66 || src[at] == 0x67 || src[at] == 0xf0 ||
++                                 src[at] == 0xf2 || src[at] == 0xf3 || src[at] == 0x26 ||
++                                 src[at] == 0x2e || src[at] == 0x36 || src[at] == 0x3e ||
++                                 src[at] == 0x64 || src[at] == 0x65)) at++;
++    if (!at || at >= n || at >= 14) return 0;
++    op = src[at];
++    for (size_t i = 0; i < at; i++) {
++        const uint8_t p = src[i];
++        const int drop = p == 0xf2 || p == 0xf3 ? pw_x86_repeat_ignored(op, at + 1 < n ? src[at + 1] : 0, p)
++                       : p != 0x66 && p != 0xf0 && pw_x86_no_memory_operand(op);
++        if (!drop) bare[out++] = p;
++    }
++    *dropped = at - out;
++    if (!*dropped) return 0;
++    while (at < n && out < 15) bare[out++] = src[at++];
++    return out;
++}
++
+ int pw_x86_hostexec_step(PwX86HostExec *h, PwX86State *s, const uint8_t *src, size_t n)
+ {
+     PwX86HostExecPlan plan;
+@@ -964,6 +991,16 @@
+         if (to) {
+             status = pw_x86_hostexec_step(h, s, wide, to);
+             if (status == PW_OK) s->eip -= (uint32_t)(to - from);   /* it stepped over to bytes */
++            return status;
++        }
++    }
++    {
++        uint8_t bare[16];
++        size_t dropped = 0, bytes = without_ignored_prefixes(src, n, bare, &dropped);
++
++        if (bytes) {
++            status = pw_x86_hostexec_step(h, s, bare, bytes);
++            if (status == PW_OK) s->eip += (uint32_t)dropped;
+             return status;
+         }
+     }
+diff --git a/src/pw_x86_prefix.h b/src/pw_x86_prefix.h
+--- a/src/pw_x86_prefix.h
++++ b/src/pw_x86_prefix.h
+@@ -0,0 +1,53 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#ifndef PW_X86_PREFIX_H
++#define PW_X86_PREFIX_H
++#include <stdint.h>
++
++/* Whether a processor ignores the repeat prefix rep (F2 or F3) before the
++ * instruction with this opcode; second is the byte after a 0F. It means
++ * something before the string and port instructions, before NOP as PAUSE
++ * (F3 90), and where it selects an instruction of the two-byte map (SSE,
++ * POPCNT, TZCNT, LZCNT, RDPID, ENDBR). VEX and EVEX (C4, C5, 62) take none,
++ * and another prefix is not an opcode. */
++static inline int pw_x86_repeat_ignored(uint8_t op, uint8_t second, uint8_t rep)
++{
++    if (op == 0x0f)
++        return (second >= 0x40 && second <= 0x4f) ||                    /* cmovcc */
++               (second >= 0x80 && second <= 0x9f) ||                    /* jcc, setcc */
++               second == 0x31 || second == 0xa2 ||                      /* rdtsc, cpuid */
++               second == 0xa3 || second == 0xab || second == 0xb3 ||    /* bt, bts, btr, btc */
++               second == 0xbb || second == 0xba ||
++               second == 0xa4 || second == 0xa5 || second == 0xac ||    /* shld, shrd */
++               second == 0xad || second == 0xaf ||                      /* imul */
++               second == 0xb0 || second == 0xb1 ||                      /* cmpxchg, xadd */
++               second == 0xc0 || second == 0xc1 ||
++               second == 0xb6 || second == 0xb7 || second == 0xbe ||    /* movzx, movsx */
++               second == 0xbf || (second >= 0xc8 && second <= 0xcf);    /* bswap */
++    switch (op) {
++    case 0x26: case 0x2e: case 0x36: case 0x3e: case 0x64: case 0x65: case 0x66: case 0x67:
++    case 0xf0: case 0xf2: case 0xf3:
++    case 0x62: case 0xc4: case 0xc5:
++    case 0x6c: case 0x6d: case 0x6e: case 0x6f:
++    case 0xa4: case 0xa5: case 0xa6: case 0xa7:
++    case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
++        return 0;
++    case 0x90:
++        return rep == 0xf2;
++    }
++    return 1;
++}
++
++/* One-byte instructions with no memory operand of their own: a segment
++ * override or an address size does nothing to them. The stack ones always
++ * use SS; LOOP and JECXZ are not here, their count is CX with a 67. */
++static inline int pw_x86_no_memory_operand(uint8_t op)
++{
++    return (op < 0x40 && (op & 7) >= 4 && op != 0x0f && (op & 0xe7) != 0x26) ||
++           (op >= 0x40 && op <= 0x61) || op == 0x68 || op == 0x6a ||
++           (op >= 0x90 && op <= 0x99) || (op >= 0x9b && op <= 0x9f) ||
++           op == 0xa8 || op == 0xa9 || (op >= 0xb0 && op <= 0xbf) ||
++           op == 0xc8 || op == 0xc9 || op == 0xd4 || op == 0xd5 || op == 0xf5 ||
++           op == 0xf8 || op == 0xf9 || op == 0xfc || op == 0xfd;
++}
++
++#endif
+diff --git a/src/pw_x86_reencode.c b/src/pw_x86_reencode.c
+--- a/src/pw_x86_reencode.c
++++ b/src/pw_x86_reencode.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later */
+ #include "pw_x86_reencode.h"
+ #include "pw_x86_padding.h"
++#include "pw_x86_prefix.h"
+ #include <stddef.h>
+ #include <string.h>
+ 
+@@ -292,7 +293,7 @@
+ {
+     size_t i = 0, m;
+     uint8_t op;
+-    unsigned z, rep_ok = 0;
++    unsigned z, rep_ok = 0, other = 0;
+ 
+     memset(in, 0, sizeof(*in));
+     in->bytes = s;
+@@ -310,10 +311,19 @@
+         else if (s[i] == 0xf0 && !in->lock) in->lock = 1;
+         else if (s[i] == 0x64 && !in->fs) in->fs = 1;
+         else if ((s[i] == 0xf2 || s[i] == 0xf3) && !in->rep) in->rep = s[i];
++        else if (s[i] == 0x65 || s[i] == 0x67) other = 1;
+         else if (s[i] != 0x2e && s[i] != 0x3e && s[i] != 0x26 && s[i] != 0x36) break;
+     }
+     if (i >= avail) return 0;
+     op = s[i++];
++    /* F2 or F3 where a processor ignores it: dropped, so the instruction is
++     * taken as without it. Packed programs write it (F3 9C, rep pushfd:
++     * Alien: Isolation's steam_api.dll, which ended the game at its start). */
++    if (in->rep && pw_x86_repeat_ignored(op, i < avail ? s[i] : 0, in->rep)) in->rep = 0;
++    /* The same for a segment or an address size before an instruction with
++     * no memory operand; gs and 16-bit addresses are refused otherwise. */
++    if (pw_x86_no_memory_operand(op)) in->fs = 0;
++    else if (other) return 0;
+     z = in->opsize16 ? 2 : 4;
+     in->width = (uint8_t)z;
+ #define NEED(n) do { if (i + (n) > avail) return 0; } while (0)
+@@ -344,7 +354,7 @@
+         in->kind = K_PLAIN; in->def = CF;
+         if (op == 0xf5) in->use = CF;
+     } else if (op >= 0x40 && op <= 0x4f) {
+-        in->kind = K_INCDEC; in->reg = op & 7; in->def = 0x8d4;
++        in->kind = K_INCDEC; in->op[0] = op; in->reg = op & 7; in->def = 0x8d4;
+     } else if (op >= 0x50 && op <= 0x5f) {
+         if (in->opsize16) return 0;
+         in->kind = op < 0x58 ? K_PUSH : K_POP; in->reg = op & 7;
+@@ -819,6 +829,19 @@
+     guard_fs(c, e, 0, width, write, keep);
+ }
+ 
++/* The guest's own bytes, without the prefixes that do nothing: a K_PLAIN
++ * has no memory operand and no lock, and decode dropped an ignored repeat. */
++static void emit_plain(Out *o, const Inst *in)
++{
++    unsigned j = 0;
++
++    for (; in->bytes[j] == 0x66 || in->bytes[j] == 0xf2 || in->bytes[j] == 0xf3 || in->bytes[j] == 0x64 ||
++           in->bytes[j] == 0x65 || in->bytes[j] == 0x67 || in->bytes[j] == 0x2e || in->bytes[j] == 0x3e ||
++           in->bytes[j] == 0x26 || in->bytes[j] == 0x36; j++)
++        if (in->bytes[j] == 0x66 || (in->rep && in->bytes[j] == in->rep)) b(o, in->bytes[j]);
++    for (; j < in->len; j++) b(o, in->bytes[j]);
++}
++
+ /* An instruction's opcode and ModRM with the memory operand at [r11]; with
+  * high8, the byte register is r10b in place of ah-bh (emit_memory). */
+ static void emit_rm(Ctx *c, const Inst *in, unsigned high8)
+@@ -2132,13 +2155,13 @@
+             emit_bit_string(&c, in, keep);
+             break;
+         case K_PLAIN:
+-            for (unsigned j = 0; j < in->len; j++) b(o, in->bytes[j]);
++            emit_plain(o, in);
+             break;
+         case K_INCDEC: {
+             unsigned h = host_of[in->reg];
+             if (in->opsize16) b(o, 0x66);
+             if (h >= 8) b(o, 0x41);
+-            b(o, 0xff); b(o, (uint8_t)(0xc0 | (in->bytes[in->opsize16] >= 0x48 ? 8 : 0) | (h & 7)));
++            b(o, 0xff); b(o, (uint8_t)(0xc0 | (in->op[0] >= 0x48 ? 8 : 0) | (h & 7)));
+             break;
+         }
+         case K_MOVIMM: {
+diff --git a/tests/test_pw_x86_reencode.c b/tests/test_pw_x86_reencode.c
+--- a/tests/test_pw_x86_reencode.c
++++ b/tests/test_pw_x86_reencode.c
+@@ -2398,12 +2398,11 @@
+                      0xd7,0xd7,0x64,0xff,0x33,0x59,0x89,0xc2,0xc3};
+     uint32_t base=low+DATA;memcpy(mixed+1,&base,4);
+     compare(mixed,sizeof(mixed));
+-    /* Adding these opcodes must not admit locked/repeated forms or an FS
++    /* Adding these opcodes must not admit locked forms or an FS
+      * register push. Incomplete memory operands remain refused as well. */
+-    const uint8_t refused[][4]={{0xf0,0xd7},{0xf3,0xd7},{0xf0,0xfc},
+-                               {0xf3,0xfd},{0x64,0xff,0xf0},{0x64,0xff},
++    const uint8_t refused[][4]={{0xf0,0xd7},{0xf0,0xfc},{0x64,0xff,0xf0},{0x64,0xff},
+                                {0x64,0xff,0x74,0x24}};
+-    const unsigned lengths[]={2,2,2,2,3,2,4};
++    const unsigned lengths[]={2,2,3,2,4};
+     PwX86TranslateOptions options={.flat_low=low,.flat_high=low+SPAN,.no_counters=1};
+     uint8_t out[16384];PwX86Block block;
+     for(unsigned i=0;i<sizeof(lengths)/sizeof(lengths[0]);++i) {
+@@ -2836,11 +2835,10 @@
+         same(&p, &e);
+         assert(r.state.eflags == e.state.eflags && p.state.eflags == e.state.eflags);
+     }
+-    /* The 16-bit pushaw and popaw stay the host fallback's; locked,
+-     * repeated and FS-prefixed forms are refused. */
++    /* The 16-bit pushaw and popaw stay the host fallback's; locked forms are
++     * refused. */
+     {
+-        static const uint8_t refused[][2] = { { 0x66, 0x60 }, { 0x66, 0x61 }, { 0xf0, 0x9c }, { 0xf3, 0x9d },
+-                                              { 0x64, 0x60 }, { 0xf0, 0x61 } };
++        static const uint8_t refused[][2] = { { 0x66, 0x60 }, { 0x66, 0x61 }, { 0xf0, 0x9c }, { 0xf0, 0x61 } };
+         PwX86TranslateOptions options = { .flat_low = low, .flat_high = low + SPAN, .no_counters = 1 };
+         uint8_t out[16384];
+         PwX86Block block;
+@@ -2884,8 +2882,11 @@
+         0x0f, 0x92, 0xc6,                   /* setc dh */
+         0xc3,
+     };
+-    /* A lock, rep or fs prefix still refuses them, as it did before. */
+-    static const uint8_t refused[][2] = { { 0xf0, 0xf9 }, { 0xf3, 0xf8 }, { 0xf2, 0xf5 }, { 0x64, 0xf9 } };
++    /* A lock prefix still refuses them; a repeat, segment or address-size
++     * prefix, which a processor ignores there, is dropped. */
++    static const uint8_t refused[][2] = { { 0xf0, 0xf9 } };
++    static const uint8_t repeated[][2] = { { 0xf3, 0xf8 }, { 0xf2, 0xf5 }, { 0xf3, 0x9c }, { 0xf2, 0x9d },
++                                           { 0x64, 0xf9 }, { 0x67, 0x48 } };
+     PwX86TranslateOptions options = { .flat_low = low, .flat_high = low + SPAN, .no_counters = 1 };
+     uint8_t out[16384];
+     PwX86Block block;
+@@ -2904,6 +2905,10 @@
+     assert(production.state.gpr[5] == 0x66666666u + 1);
+     for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+         assert(pw_x86_reencode(refused[i], 2, low + CODE, out, sizeof(out), &block, &options) != PW_OK);
++    }
++    for (unsigned i = 0; i < sizeof(repeated) / sizeof(repeated[0]); i++) {
++        assert(pw_x86_reencode(repeated[i], 2, low + CODE, out, sizeof(out), &block, &options) == PW_OK);
++        assert(block.source_bytes == 2);
+     }
+     assert(pw_x86_reencode(code, 1, low + CODE, out, sizeof(out), &block, &options) == PW_OK);
+ }

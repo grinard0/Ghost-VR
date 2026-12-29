@@ -15,10 +15,14 @@
  *                                 frame sent to the headset (both eyes), 1/scale size
  *   press <hand> <buttons> [ms]   hold buttons: trigger,grip,a,b,x,y,menu,stick (or none)
  *   stick <hand> <x> <y> [ms]
- *   pose <hand> <x y z> [qx qy qz qw] [ms]   place a hand (LOCAL_FLOOR space); "pose <hand> off"
+ *   pose <hand> <x y z> [qx qy qz qw [ms [travel ms]]]   place a hand (LOCAL_FLOOR space); "pose <hand> off". With
+ *                                 a travel time it goes there with a hand's speed (a punch)
  *   release <hand|all>            give the hand back to the real controller
  *   head <yaw> <pitch> [roll] [ms] a console run's stand-in head (core/standin.h): degrees from where the headset
  *                                 looked level (yaw left +, pitch up +); "head off". Only while the run stands in
+ *   stand <x y z> [travel ms]     and that head's place (LOCAL_FLOOR space, y is the eyes' height): it walks there
+ *   room                          the room games are told of (xr_room.h): "<width> <depth>" in metres, or "none"
+ *   room <width> <depth> [yaw]    a stand-in room of that size around the LOCAL_FLOOR origin; "room off"
  *   recenter                      place LOCAL at the head again
  *   mode 90|120|60                headset refresh (60 = 120 Hz with half-rate frames)
  *   quit                          end the session the way the system would
@@ -140,10 +144,20 @@ static uint32_t buttons_of(const char *s)
     return b;
 }
 
-static void apply(int hand, uint64_t ms)
+static void apply_over(int hand, uint64_t ms, int travel)
 {
     inj[hand].until = psvr2_now_us() + (ms ? ms : 3600000ull) * 1000ull;
-    psvr2_inject(hand, inj[hand].pose_on, &inj[hand].pose, inj[hand].input_on, &inj[hand].input, inj[hand].until);
+    psvr2_inject(hand | PSVR2_INJECT_OVER(travel), inj[hand].pose_on, &inj[hand].pose, inj[hand].input_on, &inj[hand].input, inj[hand].until);
+}
+
+static void apply(int hand, uint64_t ms) { apply_over(hand, ms, 0); }
+
+#define HEAD_TURN_MS 400 /* a stand-in head's turn: at once it reads as the tracker relocalising (xr_jump.h) */
+static float head_turn[4] = {0, 0, 0, 1};
+static int travel_of(const char *s) /* 0 to 60 s */
+{
+    const int ms = atoi(s);
+    return ms < 0 ? 0 : ms > 60000 ? 60000 : ms;
 }
 
 static void fmt_pose(char *out, size_t n, xpose p)
@@ -325,7 +339,7 @@ static void handle(int fd, char *line)
         memcpy(inj[h].pose.pos, t.p, 12);
         memcpy(inj[h].pose.quat, t.q, 16);
         inj[h].pose_on = 1;
-        apply(h, argc > next ? (uint64_t)atoll(argv[next]) : 0);
+        apply_over(h, argc > next ? (uint64_t)atoll(argv[next]) : 0, argc > next + 1 ? travel_of(argv[next + 1]) : 0);
         sendf(fd, "ok\n");
     } else if (!strcmp(c, "release") && argc >= 2) {
         for (int h = 0; h < 2; h++)
@@ -366,6 +380,7 @@ static void handle(int fd, char *line)
     } else if (!strcmp(c, "head") && argc >= 2) {
         if (!strcmp(argv[1], "off")) {
             psvr2_inject(2, 0, NULL, -1, NULL, 0);
+            head_turn[0] = head_turn[1] = head_turn[2] = 0, head_turn[3] = 1;
             sendf(fd, "ok\n");
         } else if (argc >= 3 && debug_standin()) {
             const double h = 3.14159265358979 / 360.0; /* degrees -> half radians */
@@ -375,11 +390,57 @@ static void handle(int fd, char *line)
             standin_head_quat((float)sin(y), (float)cos(y), (float)sin(pi), (float)cos(pi), (float)sin(r), (float)cos(r),
                               p.quat);
             const uint64_t ms = argc > 4 ? (uint64_t)atoll(argv[4]) : 0;
-            psvr2_inject(2, 1, &p, -1, NULL, psvr2_now_us() + (ms ? ms : 3600000ull) * 1000ull);
+            memcpy(head_turn, p.quat, sizeof head_turn);
+            psvr2_inject(2 | PSVR2_INJECT_OVER(HEAD_TURN_MS), 1, &p, -1, NULL, psvr2_now_us() + (ms ? ms : 3600000ull) * 1000ull);
             sendf(fd, "ok\n");
         } else {
             sendf(fd, argc >= 3 ? "ERR stand-in off\n" : "ERR head <yaw> <pitch> [roll] [ms] | head off\n");
         }
+    } else if (!strcmp(c, "stand")) {
+        if (argc < 4 || !debug_standin()) {
+            sendf(fd, argc < 4 ? "ERR stand <x> <y> <z> [travel ms]\n" : "ERR stand-in off\n");
+            return;
+        }
+        const xpose to = {{0, 0, 0, 1}, {(float)atof(argv[1]), (float)atof(argv[2]), (float)atof(argv[3])}};
+        pthread_mutex_lock(&dlock);
+        ps5xr_session *s = g_sess;
+        const xpose t = s ? xp_mul(sess_ref_origin(s, XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR_EXT, xr_now()), to) : to;
+        pthread_mutex_unlock(&dlock);
+        psvr2_pose p;
+        memset(&p, 0, sizeof p);
+        memcpy(p.pos, t.p, 12);
+        memcpy(p.quat, head_turn, 16);
+        psvr2_inject(2 | PSVR2_INJECT_PLACE | PSVR2_INJECT_OVER(argc > 4 ? travel_of(argv[4]) : 1500), 1, &p, -1, NULL,
+                     psvr2_now_us() + 3600000000ull);
+        sendf(fd, "ok\n");
+    } else if (!strcmp(c, "room")) {
+        if (argc > 1 && !debug_standin()) {
+            sendf(fd, "ERR stand-in off\n");
+            return;
+        }
+        pthread_mutex_lock(&dlock);
+        ps5xr_session *s = g_sess;
+        if (argc > 2 && s) {
+            const xpose o = sess_ref_origin(s, XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR_EXT, xr_now());
+            const float w = (float)atof(argv[1]) / 2, d = (float)atof(argv[2]) / 2;
+            const float yaw = argc > 3 ? (float)atof(argv[3]) * 0.017453293f : 0;
+            float xz[8];
+            for (int i = 0; i < 4; i++) {
+                const float x = i == 0 || i == 3 ? -w : w, z = i < 2 ? -d : d;
+                const xpose p = xp_mul(o, (xpose){{0, 0, 0, 1}, {x * cosf(yaw) + z * sinf(yaw), 0, z * cosf(yaw) - x * sinf(yaw)}});
+                xz[2 * i] = p.p[0], xz[2 * i + 1] = p.p[2];
+            }
+            psvr2_inject_play_area(xz, 4);
+        } else if (argc == 2)
+            psvr2_inject_play_area(NULL, 0);
+        sess_room_again();
+        float w = 0, d = 0;
+        const bool have = s && sess_room(s, &w, &d);
+        pthread_mutex_unlock(&dlock);
+        if (have)
+            sendf(fd, "%.2f %.2f\n", (double)w, (double)d);
+        else
+            sendf(fd, "none\n");
     } else if (!strcmp(c, "gpustart")) { /* gpustart [0..4]: xr_gpustart.h's modes, and what it counted */
         gpustart_count n;
         if (argc >= 2)

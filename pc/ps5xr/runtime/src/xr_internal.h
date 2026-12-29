@@ -396,7 +396,12 @@ typedef struct ps5xr_session {
     uint64_t frame_id;         /* Hmd2 frame of the last xrWaitFrame */
     XrTime frame_display;      /* its predicted display time */
     uint64_t frame_display_us;
-    bool waited, begun;
+    bool begun;
+    uint32_t unbegun;          /* frames xrWaitFrame gave out and xrBeginFrame hasn't begun (atomic, two threads) */
+    pthread_t wait_thread, begin_thread; /* of the last xrWaitFrame and (begin_known) xrBeginFrame */
+    bool begin_known;
+    uint32_t begin_late;       /* waits in a row that gave up on it (wait_for_begin); 3 = not held any more */
+    uint64_t tm_held;          /* this log window: xrWaitFrame held until the frame before had begun (wait_for_begin) */
     uint64_t frames_ended;
     XrTime last_wait_return;
     double fps;                /* measured, for the debug server */
@@ -503,6 +508,8 @@ int32_t menu_window_io(void *io);      /* the bridge's gvrWindow (core/winview.h
 bool sess_aim_ray(const ps5xr_session *s, int hand, float ray[6]); /* a hand's aim pose as a ray, tracker space */
 bool sess_upscaler(void);             /* the game's upscaler runs on ours */
 xpose sess_ref_origin(ps5xr_session *s, XrReferenceSpaceType type, XrTime time);
+bool sess_room(ps5xr_session *s, float *width, float *depth); /* metres around the stage's middle; false: not known yet */
+void sess_room_again(void); /* ask the headset anew at the next question */
 void sess_recenter(ps5xr_session *s, bool notify);
 void sess_recenter_checks(ps5xr_session *s, uint64_t now);
 

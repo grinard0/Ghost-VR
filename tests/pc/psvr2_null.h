@@ -37,6 +37,10 @@ typedef struct {
                           * does (RESIDENT EVIL 7, 12-28: 15.5 ms ahead with a frame every 8.3 ms, 61 with one every 50) */
     unsigned stall_us;   /* the next psvr2_begin_frame is held up this long, once */
     void (*shown)(int buf, uint64_t display_us, int again); /* each refresh's picture (paced) */
+    int hmd2;            /* paced, and the times it names move away as Hmd2's do when a picture is waited for (psvr2_null.c) */
+    double ahead_sum;    /* hmd2: how far off the named times were, and how many ("display ahead" in a console's log) */
+    unsigned ahead_n;
+    int dmem_asks;       /* psvr2_direct_largest_free has plenty to say this often, then 400 MB (0 = as dmem_largest) */
 } null_hmd;
 
 extern null_hmd g_null;

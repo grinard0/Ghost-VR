@@ -79,6 +79,9 @@ int gen1_submit_acb(const u32 *cb, u32 ndw) { (void)cb, (void)ndw; return 0; } /
 #include "perf.c"
 void vr2_nap(u32 us) { sceKernelUsleep(us); }
 void *vr2_spare_take(size_t size) { (void)size; return 0; }
+/* reuse.c: test_eye_reuse.c */
+void reuse_before(const struct vr_frame *f) { (void)f; }
+void reuse_after(volatile u32 *label, u32 v) { (void)label, (void)v; }
 #include "compose.c"
 
 /* -- the GPU, on the CPU (test_menu.c's) ---------------------------------------------------------------------- */

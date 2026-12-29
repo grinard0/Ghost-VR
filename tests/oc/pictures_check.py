@@ -153,6 +153,28 @@ elif mode == "placed":
                        ("the hand one's", "Overlay 'hand': placed on device %s: 0.10 m ahead, 0.00 right, 0.00 up (0.10 m from it), "
                         "moving with it" % (hand.group(1) if hand else "?"))):
         check(want in oc, what, (re.findall(r"Overlay '%s': placed .*" % want.split("'")[1], oc) or ["nothing"])[0])
+elif mode.startswith("resize"):
+    # 752: OpenComposite's picture check after each new swapchain. The game's texture and the image after the copy are
+    # the same pixels here (a plain copy); red and green halves are luma 54 and 183, so 118/183 over the whole texture.
+    import os
+    log = os.path.join(os.path.dirname(sys.argv[3]), "OpenComposite", "logs", "opencomposite.log")
+    oc = open(log, errors="replace").read() if os.path.exists(log) else ""
+    rows = re.findall(r"Picture check, (left|right) eye, swapchain (\d+) \((\d+)x(\d+), copy (\d+), ([\d.]+) s after it was made\): "
+                      r"the game's texture (\d+)/(\d+), the swapchain image after the copy (\d+)/(\d+)", oc)
+    rows = [(e, int(c), int(w), int(h), int(n), float(t), int(gm), int(gt), int(im), int(it)) for e, c, w, h, n, t, gm, gt, im, it in rows]
+    shown = "; ".join("%s %d %dx%d %.1fs %d/%d %d/%d" % (r[0], r[1], r[2], r[3], r[5], r[6], r[7], r[8], r[9]) for r in rows) or "no line"
+    for eye in ("left", "right"):
+        mine = [r for r in rows if r[0] == eye]
+        # the one-frame swapchain is read only when no read of the one before is still on its way
+        check({1, 3} <= set(r[1] for r in mine) <= {1, 2, 3}, "%s eye: a check of the first and the last of three swapchains" % eye, shown)
+        check(all(r[6:8] == r[8:10] for r in mine), "%s eye: the image after the copy holds what the game drew" % eye, shown)
+        check(all((r[2], r[3]) == ((320, 160) if r[1] == 2 else (264, 132)) for r in mine), "%s eye: each at its size" % eye, shown)
+        first = [r for r in mine if r[1] < 3]
+        check(bool(first) and all(abs(r[6] - 118) <= 3 and abs(r[7] - 183) <= 2 for r in first), "%s eye: lit before the size came back" % eye, shown)
+        later = [r for r in mine if r[1] == 3 and r[5] >= 1.0]
+        want = (0, 0) if mode == "resize-black" else (118, 183)
+        check(len(later) == 1 and abs(later[0][6] - want[0]) <= 3 and abs(later[0][7] - want[1]) <= 2,
+              "%s eye: a second after the last swapchain was made, the game's texture is %s" % (eye, "black" if want[1] == 0 else "lit"), shown)
 elif mode.startswith("menu"):
     kinds = re.findall(r"at \d+ ms: (\w+)", stub)
     n = kinds.count("window")

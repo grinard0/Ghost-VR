@@ -221,6 +221,8 @@ static int in_pool(const void *p)
     return pool && (const BYTE *)p >= pool && (const BYTE *)p < pool + pool_size;
 }
 
+int jitmap_in_pool(const void *p) { return in_pool(p); }     /* look.c: is it the game's translated code? */
+
 
 /* Venture expects its guest memory inside one 1 TiB arena reservation. The
  * console has no room for one, so Venture falls back to many reservations,
@@ -352,6 +354,8 @@ static BOOL WINAPI hook_UnmapViewOfFile(LPCVOID p)
     return TRUE;
 }
 
+void look_closed(HANDLE h);
+
 static BOOL WINAPI hook_CloseHandle(HANDLE h)
 {
     struct slot *s;
@@ -362,6 +366,7 @@ static BOOL WINAPI hook_CloseHandle(HANDLE h)
         if (!s->base) s->kind = FREE;
     }
     ReleaseSRWLockExclusive(&lock);
+    look_closed(h);
     return real_CloseHandle(h);
 }
 
@@ -678,6 +683,7 @@ static BOOL (WINAPI *real_WriteFile)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPP
 static volatile LONG64 log_bytes;
 static HANDLE venture_log_file;       /* the file of Venture's --log, once it writes there */
 void jitmap_watch(const char *text, DWORD n);
+void look_line(const char *text, DWORD n);
 BOOL WINAPI hook_K32QueryWorkingSet(HANDLE process, PVOID buffer, DWORD size);
 extern BOOL (WINAPI *real_K32QueryWorkingSet)(HANDLE, PVOID, DWORD);
 
@@ -766,13 +772,13 @@ static BOOL WINAPI hook_WriteFile(HANDLE file, LPCVOID data, DWORD bytes, LPDWOR
         CopyMemory(line + LOG_LINE, cut, sizeof(cut) - 1);
         if (!real_WriteFile(file, line, LOG_LINE + sizeof(cut) - 1, &n, overlapped)) return FALSE;
         if (written) *written = bytes;
-        if (log_file == 2) jitmap_watch(data, LOG_LINE);
+        if (log_file == 2) jitmap_watch(data, LOG_LINE), look_line(data, LOG_LINE);
         return TRUE;
     }
     {
         BOOL ok = real_WriteFile(file, data, bytes, written, overlapped);
         DWORD error = GetLastError();
-        if (log_file == 2) jitmap_watch(data, bytes);
+        if (log_file == 2) jitmap_watch(data, bytes), look_line(data, bytes);
         SetLastError(error);
         return ok;
     }
@@ -885,14 +891,28 @@ static BOOL WINAPI hook_CryptUnprotectData(DATA_BLOB *in, LPWSTR *description, D
     return real_CryptUnprotectData ? real_CryptUnprotectData(in, description, entropy, reserved, prompt, flags, out) : FALSE;
 }
 
-static DWORD meta_read(const WCHAR *path, char *buffer, DWORD capacity)
+/* *error: 0 read, else why not (Windows error; ERROR_FILE_TOO_LARGE when it doesn't fit). */
+static DWORD meta_read(const WCHAR *path, char *buffer, DWORD capacity, DWORD *error)
 {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     DWORD got = 0;
-    if (file == INVALID_HANDLE_VALUE) return 0;
-    if (!ReadFile(file, buffer, capacity, &got, NULL)) got = 0;
+    *error = 0;
+    if (file == INVALID_HANDLE_VALUE) { *error = GetLastError() ? GetLastError() : ERROR_FILE_NOT_FOUND; return 0; }
+    if (!ReadFile(file, buffer, capacity, &got, NULL)) { *error = GetLastError() ? GetLastError() : ERROR_READ_FAULT; got = 0; }
     real_CloseHandle(file);
-    return got < capacity ? got : 0;
+    if (got >= capacity) { *error = ERROR_FILE_TOO_LARGE; return 0; }
+    if (!got && !*error) *error = ERROR_HANDLE_EOF;
+    return got;
+}
+
+/* One of the sign-in's files for the line that says why no account went to Venture: "none", "unreadable (5)". */
+static void meta_what(char *out, const char *name, DWORD size, DWORD error)
+{
+    if (!error) wsprintfA(out, "%s %lu bytes", name, size);
+    else if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) wsprintfA(out, "%s none", name);
+    else if (error == ERROR_HANDLE_EOF) wsprintfA(out, "%s empty", name);
+    else if (error == ERROR_FILE_TOO_LARGE) wsprintfA(out, "%s too big", name);
+    else wsprintfA(out, "%s unreadable (%lu)", name, error);
 }
 
 static BOOL meta_write(const WCHAR *path, const void *head, DWORD head_size, const void *body, DWORD body_size)
@@ -966,17 +986,23 @@ static void meta_view(const WCHAR *account)
 static void meta_sync(void)
 {
     static char session[65536], index[16384];
-    char key_text[32], text[160];
-    WCHAR local[MAX_PATH], accounts[MAX_PATH + 32], path[MAX_PATH + 96], key[16];
-    DWORD key_size = meta_read(META_DIR L"\\account", key_text, sizeof key_text), session_size, index_size;
+    char key_text[32], text[320], what[3][64];
+    WCHAR local[MAX_PATH], accounts[MAX_PATH + 32], path[MAX_PATH + 96], key[16], dir[MAX_PATH];
+    DWORD key_size, session_size, index_size, key_error, session_error, index_error;
     int i;
 
+    /* GVR_TEST_META_DIR: tests/quest/run.sh's sign-in folder (the console's is META_DIR) */
+    if (!GetEnvironmentVariableW(L"GVR_TEST_META_DIR", dir, MAX_PATH) || !dir[0]) lstrcpyW(dir, META_DIR);
+    wsprintfW(path, L"%s\\account", dir);
+    key_size = meta_read(path, key_text, sizeof key_text, &key_error);
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) return;
     wsprintfW(accounts, L"%s\\Venture\\accounts", local);
     for (i = 0; i < 12 && i < (int)key_size; i++) key[i] = (WCHAR)(unsigned char)key_text[i];
     key[i] = 0;
-    session_size = meta_read(META_DIR L"\\session.json", session, sizeof session);
-    index_size = meta_read(META_DIR L"\\index.json", index, sizeof index);
+    wsprintfW(path, L"%s\\session.json", dir);
+    session_size = meta_read(path, session, sizeof session, &session_error);
+    wsprintfW(path, L"%s\\index.json", dir);
+    index_size = meta_read(path, index, sizeof index, &index_error);
     if (key_size >= 12 && meta_key(key) && session_size && index_size) {
         wsprintfW(path, L"%s\\Venture", local);
         CreateDirectoryW(path, NULL);
@@ -996,7 +1022,15 @@ static void meta_sync(void)
         SecureZeroMemory(session, sizeof session);
         return;
     }
-    /* Signed out: the accounts Ghost VR put here go, and Venture runs with none ("local"). */
+    /* Signed out: the accounts Ghost VR put here go, and Venture runs with none ("local"). c1 (735 736 753): Meta's
+     * platform said -20001 in every run and no line said whether a sign-in was there at all, or which file was missing. */
+    meta_what(what[0], "account", key_size, key_error);
+    if (!key_error && (key_size < 12 || !meta_key(key))) wsprintfA(what[0], "account not a key (%lu bytes)", key_size);
+    meta_what(what[1], "session.json", session_size, session_error);
+    meta_what(what[2], "index.json", index_size, index_error);
+    wsprintfA(text, "jitmap: no Meta sign-in from Ghost VR (%s, %s, %s): Venture runs as local, and a game that starts "
+              "Meta's platform gets -20001", what[0], what[1], what[2]);
+    log_line(text);
     {
         WIN32_FIND_DATAW found;
         HANDLE search;
@@ -1023,6 +1057,14 @@ static void meta_sync(void)
     meta_view(L"local");
 }
 
+/* look.c: what a slow game's threads are doing */
+BOOL WINAPI hook_GetThreadTimes(HANDLE h, LPFILETIME created, LPFILETIME ended, LPFILETIME kernel, LPFILETIME user);
+BOOL WINAPI hook_GetThreadContext(HANDLE h, LPCONTEXT context);
+extern BOOL (WINAPI *real_GetThreadTimes)(HANDLE, LPFILETIME, LPFILETIME, LPFILETIME, LPFILETIME);
+extern BOOL (WINAPI *real_GetThreadContext)(HANDLE, LPCONTEXT);
+void look_line(const char *text, DWORD n);
+void look_start(void);
+
 static const struct {
     const char *name;
     void *hook;
@@ -1043,6 +1085,8 @@ static const struct {
     { "CreateHardLinkW", hook_CreateHardLinkW, (void **)&real_CreateHardLinkW },
     { "_wopen", hook_wopen, (void **)&real_wopen },
     { "K32QueryWorkingSet", hook_K32QueryWorkingSet, (void **)&real_K32QueryWorkingSet },
+    { "GetThreadTimes", hook_GetThreadTimes, (void **)&real_GetThreadTimes },
+    { "GetThreadContext", hook_GetThreadContext, (void **)&real_GetThreadContext },
 };
 #define HOOKS (sizeof(hooks) / sizeof(*hooks))
 
@@ -1119,6 +1163,37 @@ __declspec(dllexport) unsigned ghostvr_jitmap_sections(void)
     return created;
 }
 
+/* A tile's [env] goes into its profile's [debug] env, where prospero-win's parser takes only PW_, DXVK_, VKD3D_,
+ * MESA_, GALLIUM_, ZINK_, RADV_ and VK_ names (pw_game_profile.c debug_env_field): Picture size's VENTURE_RESOLUTION got
+ * the whole profile refused, and the shell showed prospero-win's library instead of the game (740 741, session.log
+ * "PW_WINE64 profile refused file=fake79003.profile status=unsupported"). So the app writes a Venture setting as
+ * PW_VENTURE_<NAME> (app data/picture.js), and each becomes VENTURE_<NAME> here, before the exe's CRT reads its
+ * environment. One already set wins, as with the defaults below. */
+static void venture_from_tile(void)
+{
+    char *block = GetEnvironmentStringsA(), *at, name[40], text[200];
+
+    if (!block) return;
+    for (at = block; *at; at += lstrlenA(at) + 1) {
+        const char *equals = strchr(at, '=');
+        size_t length;
+
+        if (strncmp(at, "PW_VENTURE_", 11) || !equals || !equals[1]) continue;
+        length = (size_t)(equals - at) - 3;
+        if (length >= sizeof name || lstrlenA(equals + 1) > 80) continue;   /* the line below fits text */
+        memcpy(name, at + 3, length);
+        name[length] = 0;
+        if (GetEnvironmentVariableA(name, text, sizeof text)) {
+            wsprintfA(text, "jitmap: %s already set, the tile's PW_%s left out", name, name);
+        } else {
+            SetEnvironmentVariableA(name, equals + 1);
+            wsprintfA(text, "jitmap: %s=%s (the tile's, PW_%s)", name, equals + 1, name);
+        }
+        log_line(text);
+    }
+    FreeEnvironmentStringsA(block);
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     char text[200];
@@ -1149,6 +1224,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (!real_WriteFile) real_WriteFile = WriteFile;
     convert_defaults();
     if (!real_AddVectoredExceptionHandler) real_AddVectoredExceptionHandler = AddVectoredExceptionHandler;
+    venture_from_tile();
     /* Venture's portable block cache (an ~800 MB .vpc per game, read at start and used all run)
      * fills the console's file cache until the kernel drops ShellCore code pages; a page holding
      * ShadowMountPlus's launchApp hook comes back without it, and every folder app then fails to
@@ -1159,6 +1235,15 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (!GetEnvironmentVariableA("VENTURE_JIT_PTC", text, sizeof text)) {
         SetEnvironmentVariableA("VENTURE_JIT_PTC", "0");
         log_line("jitmap: VENTURE_JIT_PTC=0 (portable block cache off)");
+    }
+    /* Venture 0.3.4 on keeps a game's cache (converted Java, native libraries, textures, Unity's extracted il2cpp) in the
+     * game's own folder, .venture-cache, and moves the one it has there at the first start. A tile has a Wine prefix of
+     * its own, which goes with the tile: in the player's folder the cache would outlive it, and a game on another disk
+     * than the prefix would have its old one copied over behind a black screen. With this (Venture's own switch,
+     * common/game_cache.cpp prepare) it stays under the prefix's Venture data; an older Venture doesn't read it. */
+    if (!GetEnvironmentVariableA("VENTURE_ISOLATED_GAME_CACHE", text, sizeof text)) {
+        SetEnvironmentVariableA("VENTURE_ISOLATED_GAME_CACHE", "1");
+        log_line("jitmap: VENTURE_ISOLATED_GAME_CACHE=1 (the game's cache stays in the tile's prefix)");
     }
     /* The guest is a Quest 3 (Venture's device identity), so it gets a Quest 3's eye size. By default
      * Venture hands games the host's recommendation, and PS5XR's is 3400x3468 (the 2000x2040 panel x1.7
@@ -1175,6 +1260,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (!GetEnvironmentVariableA("VENTURE_EYE_SCALE", text, sizeof text)) SetEnvironmentVariableA("VENTURE_EYE_SCALE", "off");
     meta_sync();
     obbview_start();
+    look_start();
     wsprintfA(text, "jitmap: %u imports patched, %u hooked functions not imported", patched, missing);
     log_line(text);
     return TRUE;

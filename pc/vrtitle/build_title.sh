@@ -77,8 +77,13 @@ else
     # Steam's library list (steamapps\libraryfolders.vdf) naming the folder that holds SteamVR's manifest, in the prefix's
     # Steam folder and, with Steam online, in the Steam host's: games that find SteamVR through it (VR Kanojo w24 636)
     git -C "$root" apply "$here/patches/0022-steam-libraryfolders.patch"
+    # a box asking for Valve's Steam client (steamclient64.dll, "Steam isn't running") under the emulator: the notification
+    # and the log say Steam online runs that client (Hogwarts Legacy 756, Subnautica 2 751)
+    git -C "$root" apply "$here/patches/0023-steam-client-box.patch"
     # REFramework's games read the clock without a system call: it and its scripts ask all through a frame (RE7, 12-28)
-    git -C "$root" apply "$here/patches/0023-fast-clock.patch"
+    git -C "$root" apply "$here/patches/0024-fast-clock.patch"
+    # a Quest store game closing itself because Meta's platform turned it down (nobody signed in): a notification says so (12-28)
+    git -C "$root" apply "$here/patches/0025-meta-account.patch"
     # a patch that is in the folder and not above would be missing from the release without a word
     for p in "$here"/patches/*.patch; do
         n=$(basename "$p")

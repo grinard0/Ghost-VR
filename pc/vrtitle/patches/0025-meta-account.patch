@@ -1,0 +1,104 @@
+diff --git a/native/pw_meta_account.h b/native/pw_meta_account.h
+new file mode 100644
+index 0000000..d9808af
+--- /dev/null
++++ b/native/pw_meta_account.h
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#ifndef PW_META_ACCOUNT_H
++#define PW_META_ACCOUNT_H
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++/* A Quest store game asks Meta's platform who plays and closes itself when the answer isn't its owner, a second into
++ * its start and without a word: Home again, and nothing says why (The Thrill of the Fight 2, 12-28). Read from
++ * Venture's own lines, which come with the game's:
++ *   44090.108    88 W [ovrplatform] ovr_PlatformInitializeAndroidAsynchronous request=1 type=0x1ad307b4 error=-20001
++ *   44090.115   304 W [ovrplatform] ovr_Entitlement_GetIsViewerEntitled request=2 type=0x186b58b1 error=-20007
++ * -20001: nobody is signed in, -20007: asked after that, -20002: the account signed in doesn't own the game. The title
++ * says it as the game ends, when Meta's last answer is no older than PW_META_ACCOUNT_SOON_MS: a game that plays on
++ * without an account and is left later closed for another reason. The app's page of the game says the same
++ * (app/ghost-vr/src/data/reports.js explainQuestRun). */
++enum { PW_META_ACCOUNT_SOON_MS = 60000 };
++
++typedef struct PwMetaAccount {
++    uint64_t at_ms;         /* when Meta's platform last turned the game down */
++    uint8_t signed_out, not_owned;
++} PwMetaAccount;
++
++/* One line of the log. 1 = Meta's platform turned the game down on it. */
++static inline int pw_meta_account_line(PwMetaAccount *account, const char *line, uint64_t ms)
++{
++    const char *const what = strstr(line, "[ovrplatform] ovr_");
++    const char *const failed = what ? strstr(what, " error=-") : NULL;
++    const int error = failed ? atoi(failed + strlen(" error=")) : 0;
++
++    if (!what || (!failed && !strstr(what, " completed"))) return 0;
++    if (strstr(what, "ovr_PlatformInitialize")) {
++        account->signed_out = error == -20001;
++        if (!account->signed_out) return 0;
++    } else if (strstr(what, "ovr_Entitlement_GetIsViewerEntitled") || strstr(what, "ovr_User_GetLoggedInUser ")) {
++        if (error == -20001) account->signed_out = 1;
++        if (strstr(what, "ovr_Entitlement_")) account->not_owned = error == -20002;
++        if (!(account->signed_out && (error == -20001 || error == -20007)) && error != -20002) return 0;
++    } else {
++        return 0;
++    }
++    account->at_ms = ms;
++    return 1;
++}
++
++/* What to say as the game closes itself at ms, or NULL. */
++static inline const char *pw_meta_account_notice(const PwMetaAccount *account, uint64_t ms)
++{
++    if (!account->at_ms || ms - account->at_ms > PW_META_ACCOUNT_SOON_MS) return NULL;
++    if (account->signed_out) return "This game needs your Meta account. Sign in in Ghost VR, under Settings, Quest games.";
++    if (account->not_owned) return "Meta says the signed-in account doesn't own this game. Sign in in Ghost VR with the one that bought it.";
++    return NULL;
++}
++#endif
+diff --git a/native/wine64_main.c b/native/wine64_main.c
+index 963d033..fbcb68b 100644
+--- a/native/wine64_main.c
++++ b/native/wine64_main.c
+@@ -57,6 +57,7 @@
+ #include "pw_message_box.h"
+ #include "pw_game_dialog.h"
+ #include "pw_shader_cache.h"
++#include "pw_meta_account.h"
+ #include "pw_unreal_movies.h"
+ #include "pw_ovrplugin.h"
+ #include "pw_steam_dlc.h"
+@@ -783,6 +784,8 @@ static PwMessageBox message_box;
+ static PwGameDialog game_dialog;
+ /* The modules Wine loaded, for the one holding a dialog's resource (native/pw_game_dialog.h); under sink_lock. */
+ static PwGameModules game_modules;
++/* Meta's platform turning a Quest store game down (native/pw_meta_account.h); under sink_lock. */
++static PwMetaAccount meta_account;
+ /* Where a driver crash on saved shaders is noted for the next start (native/pw_shader_cache.h); "" outside a tile. */
+ static char shader_cache_mark[PATH_MAX];
+ 
+@@ -1355,6 +1358,10 @@ static void *forward_fd(void *arg)
+             buffer[line] = 0;
+             if (line && buffer[line - 1] == '\r') buffer[line - 1] = 0;
+             PS5LOG_LOG("%s %s", forward->tag, buffer);
++            /* Venture writes its log here (fd 2), not through Wine's trace */
++            pthread_mutex_lock(&sink_lock);
++            (void)pw_meta_account_line(&meta_account, buffer, now_ns() / 1000000u);
++            pthread_mutex_unlock(&sink_lock);
+             line += newline ? 1u : 0u;
+             memmove(buffer, buffer + line, used - line);
+             used -= line;
+@@ -1588,6 +1595,11 @@ static void restart_title(const PwWineApp *app, uint32_t cycle, const char *reas
+      * system as the PS button's Close does, so the console reports no crash. */
+     if (!app) {
+         PS5LOG_LOG("PW_WINE64 tile exit reason=%s", reason);
++        /* the game closed itself: why, where Meta's platform had just turned it down */
++        pthread_mutex_lock(&sink_lock);
++        const char *const why = strcmp(reason, "wine-exit") ? NULL : pw_meta_account_notice(&meta_account, now_ns() / 1000000u);
++        pthread_mutex_unlock(&sink_lock);
++        if (why) PS5LOG_LOG("PW_WINE64 tile exit: Meta's platform turned the game down, notify=%d", title_notify("", why));
+         leave_to_home(reason);
+     }
+ #endif

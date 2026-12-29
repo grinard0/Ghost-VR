@@ -122,6 +122,16 @@ int main(void)
         }
     expect("every strength is one libScePad takes", !bad);
 
+    /* a PS5 title built with an SDK before 4.00 has no slope (750: 0x80920001): the bow is a resistance set as it is drawn */
+    static const struct { float pull; int at; } k_draw[] = {{0, 1}, {0.12f, 1}, {0.5f, 5}, {0.9f, 8}, {1, 8}, {0.5f, 5}, {0, 1}};
+    fresh((hap_in){.triggers = HAP_TRIG_BOW, .force = 1, .sense = 3, .plain = 1});
+    for (unsigned i = 0; i < sizeof k_draw / sizeof *k_draw; i++) {
+        I.pull[1] = k_draw[i].pull, run(200);
+        expect("the bow without a slope: from 1 to 8 of 8 as it is drawn, and back", fx(1, HAP_FX_FEEDBACK, 1, k_draw[i].at, 0, 0) && fx(0, HAP_FX_FEEDBACK, 1, 1, 0, 0));
+    }
+    I.pull[1] = 0.9f, run(200), hap_game(&H, HAP_RIGHT, 1, 0.1f, now), run(8);
+    expect("a rumble shakes it as it does the others", O.trigger[1].mode == HAP_FX_VIBRATION);
+
     /* shots */
     const hap_in gun = {.triggers = HAP_TRIG_GUN, .force = 0.6f, .sense = 3, .pull = {0, 0.9f}};
     fresh(gun), run(100), sent[0] = sent[1] = 0;

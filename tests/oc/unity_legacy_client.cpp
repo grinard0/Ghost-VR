@@ -6,6 +6,11 @@
 // `Restarting session for inputs...` (no `Session restart successful!`) and 1.0.8's probe says `Submit 8 calls,
 // inside one for 15.6 s`: frames stop for good.
 //
+// A second game thread reads the controllers too (Space Channel 5 746, 1.4.10: two threads aborted together, one box
+// "OpenXR Call failed ... BaseInput.cpp:2902 ... XR_ERROR_ACTIONSET_NOT_ATTACHED xrGetActionStateBoolean" right after
+// "Loading virtual empty manifest"): it starts with the main thread, so one of them loads the empty manifest while the
+// other reads. UNITY_SECOND_READER=0 leaves it out.
+//
 // Prints CHECK lines and CLIENT PASS / CLIENT FAIL (n). A watchdog ends a hung run so the test reports it.
 #include <windows.h>
 #include <d3d11.h>
@@ -43,6 +48,32 @@ static DWORD WINAPI render_thread(LPVOID p)
 		}
 		r->comp->PostPresentHandoff();
 		InterlockedIncrement(&r->frames);
+	}
+	return 0;
+}
+
+// The game's other thread: polls events (OpenComposite reads both hands' states for them, CheckControllerEvents) and
+// the states themselves, paced as the main thread is, until the main thread stops it
+struct Reader {
+	vr::IVRSystem* sys;
+	volatile LONG go, stop, polls, valid;
+};
+static DWORD WINAPI reader_thread(LPVOID p)
+{
+	auto* rd = (Reader*)p;
+	while (!rd->go)
+		Sleep(0);
+	while (!rd->stop) {
+		vr::VREvent_t ev;
+		while (rd->sys->PollNextEvent(&ev, sizeof(ev))) {
+		}
+		for (vr::TrackedDeviceIndex_t d = 1; d < 3; d++) {
+			vr::VRControllerState_t st{};
+			if (rd->sys->GetControllerState(d, &st, sizeof(st)))
+				InterlockedIncrement(&rd->valid);
+			InterlockedIncrement(&rd->polls);
+		}
+		Sleep(rd->polls % 7 == 0 ? 0 : 1); // as the main thread: a game's thread reads about once a frame
 	}
 	return 0;
 }
@@ -97,11 +128,15 @@ int main()
 		dev->CreateRenderTargetView(r.eyes[i], nullptr, &r.rtv[i]);
 	}
 	HANDLE th = CreateThread(nullptr, 0, render_thread, &r, 0, nullptr);
+	const char* second = getenv("UNITY_SECOND_READER");
+	Reader rd{ sys };
+	HANDLE rth = (second && *second == '0') ? nullptr : CreateThread(nullptr, 0, reader_thread, &rd, 0, nullptr);
 
 	// Unity's main thread: Update polls the controllers each frame, from the first frame on. Wait for a few frames
 	// first (OpenComposite only loads the empty manifest once a frame has been submitted).
 	while (r.frames < 4)
 		Sleep(1);
+	rd.go = 1; // both threads' first reads come together: one loads the empty manifest, the other reads meanwhile
 	const LONG before = r.frames;
 	int polls = 0;
 	const DWORD start = GetTickCount();
@@ -121,6 +156,13 @@ int main()
 	    (long)before, (long)mid, (long)after);
 	check(after > mid && mid > before + 10, "frames keep coming while the main thread polls controllers (input restart)", buf);
 
+	if (rth) {
+		rd.stop = 1;
+		WaitForSingleObject(rth, 10000);
+		CloseHandle(rth);
+		snprintf(buf, sizeof(buf), "%ld reads, %ld valid", (long)rd.polls, (long)rd.valid);
+		check(rd.polls > 100, "a second game thread read the controllers meanwhile", buf);
+	}
 	r.stop = 1;
 	WaitForSingleObject(th, 10000);
 	CloseHandle(th);

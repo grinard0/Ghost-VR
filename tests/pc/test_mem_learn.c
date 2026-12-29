@@ -65,6 +65,19 @@ static int record(const char *app, float *fail, int *mem)
     return found;
 }
 
+/* The watch decides on whole ticks (10 x 100 ms): wait for its verdict rather than a fixed time. Under the auto job the
+ * Mac runs this process in the background band, where a 100 ms sleep takes ~290 ms, and a fixed 2.6 s wait saw one
+ * tick, never the two in a row a verdict needs (the "8 failures at the base" of rounds 12-25 to 12-27). */
+static int wait_record(const char *app, float *fail, int *mem)
+{
+    for (int i = 0; i < 150; i++) {
+        if (record(app, fail, mem) && *mem == 1)
+            return 1;
+        usleep(100000);
+    }
+    return 0;
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "%s/gvr-mem-learn-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
@@ -119,8 +132,7 @@ int main(void)
     usleep(1100000);
     CHECK(!record("watchgame", &fail, &mem) || mem == 0, "a one-second dip doesn't count");
     g_null.dmem_largest = 100ull << 20;
-    usleep(2600000);
-    CHECK(record("watchgame", &fail, &mem) && mem == 1 && fail <= 1.0f,
+    CHECK(wait_record("watchgame", &fail, &mem) && fail <= 1.0f,
           "100 MB largest free: the size failed with memory (fail %.3f, mem %d)", fail, mem);
     g_null.dmem_largest = 0;
 
@@ -133,8 +145,7 @@ int main(void)
     render_probe_frame(300);
     CHECK(w == 3400, "499: first launch at the target (%ux%u)", w, h);
     g_null.dmem_largest = 149ull << 20;
-    usleep(2600000);
-    CHECK(record("hla499", &fail, &mem) && mem == 1 && fail <= 1.0f,
+    CHECK(wait_record("hla499", &fail, &mem) && fail <= 1.0f,
           "499: headset read off, 149 MB largest free: the size failed with memory (fail %.3f, mem %d)", fail, mem);
     g_null.dmem_largest = 0;
     render_size("othergame", &w, &h);
@@ -153,18 +164,29 @@ int main(void)
         render_size("stopgame", &w, &h);
         render_probe_start();
         render_probe_frame(50);
-        usleep(1300000);  /* the watch sees frame 50 */
-        usleep(3600000);  /* then nothing for over 3 s */
+        /* the watch sees frame 50, then nothing: its line comes at its first tick 3 s or more into the stop (wait_record:
+         * ticks come late in the background band), and before the 20 s verdict */
+        char text[16384] = "";
+        size_t n = 0;
+        for (int i = 0; i < 150 && !strstr(text, "\"stopgame\" has handed no frame for "); i++) {
+            usleep(100000);
+            fflush(stderr);
+            const ssize_t got = pread(fileno(cap), text, sizeof text - 1, 0);
+            n = got > 0 ? (size_t)got : 0;
+            text[n] = 0;
+        }
+        usleep(2000000); /* a while longer: no second line for the same stop */
         fflush(stderr);
         dup2(saved, 2);
         close(saved);
-        char text[16384] = "";
         rewind(cap);
-        const size_t n = fread(text, 1, sizeof text - 1, cap);
+        n = fread(text, 1, sizeof text - 1, cap);
         text[n] = 0;
         fclose(cap);
-        const char *line = strstr(text, "\"stopgame\" has handed no frame for 3 s");
-        CHECK(line != NULL, "518: 3 s into a stop the log says so (%s)", n ? "log captured" : "nothing captured");
+        const char *line = strstr(text, "\"stopgame\" has handed no frame for ");
+        const int secs = line ? atoi(line + strlen("\"stopgame\" has handed no frame for ")) : 0;
+        CHECK(line != NULL && secs >= 3 && secs < 20, "518: 3 s or more into a stop the log says so (%s, %d s)",
+              n ? "log captured" : "nothing captured", secs);
         CHECK(line && strstr(line, "where the app was") != NULL, "518: and where the frame loop was");
         CHECK(line && !strstr(line + 20, "has handed no frame"), "518: once per stop");
     }
@@ -236,8 +258,7 @@ int main(void)
     render_probe_start();
     CHECK(w == 2476 && h == 2594, "a streamed headset's first launch: the size it asks (%ux%u)", w, h);
     g_null.dmem_largest = 100ull << 20;
-    usleep(2600000);
-    CHECK(record("streamgame@stream", &fail, &mem) && mem == 1 && fail <= 1.0f,
+    CHECK(wait_record("streamgame@stream", &fail, &mem) && fail <= 1.0f,
           "streamed: 100 MB largest free counts against the asked size (fail %.3f, mem %d)", fail, mem);
     g_null.dmem_largest = 0;
     render_size("othergame", &w, &h);
@@ -256,6 +277,48 @@ int main(void)
     render_size_asked("streamgame", 2476, 2594, &w, &h);
     CHECK(w < before_speed, "streamed: the speed learner reads the same record (%u after %u)", w, before_speed);
 
+    /* HL:A 744 (chapter 8, app 1.4.10): a shared settings mod set Picture size 0.72 (app.log:795, PW_PS5XR_RENDER_SCALE),
+     * while this console's record had the game run the memory out at 1440x1469 (ps5xr-probe.txt 'OpenComposite_hlvr
+     * 0.4235 0.4235 0.4235 0 1 0.6599'). It rendered at 2448x2497 (session.log:322), the memory ran out 80 s in (:2617
+     * 'largest free 725 MB', :2639 'dmem_failures=306'), no verdict was written, and the game died 130 s later (:4104). */
+    put("hlvr744\t0.4235\t0.4235\t0.4235\t0\t1\t0.6599\n");
+    put("fixedsmall\t0.5000\t0.7000\t0.7000\t0\t1\n");
+    put("fixedplain\t0.0000\t0.6000\t0.6000\t0\t0\n");
+    setenv("PW_PS5XR_RENDER_SCALE", "0.72", 1);
+    render_size("othergame", &w, &h);
+    render_size("hlvr744", &w, &h);
+    CHECK(w == 1440 && h == 1469, "744: a set size above where this game ran the memory out: the learner's 1440x1469 (%ux%u)", w, h);
+    render_size("othergame", &w, &h);
+    render_size("fixedplain", &w, &h);
+    CHECK(w == 2448 && h == 2497, "a set size where only frames stopped (no memory): the set 2448x2497 (%ux%u)", w, h);
+    setenv("PW_PS5XR_RENDER_SCALE", "0.5882", 1);
+    render_size("othergame", &w, &h);
+    render_size("fixedsmall", &w, &h);
+    CHECK(w == 2000 && h == 2040, "a set size below where it ran out: the set 2000x2040 (%ux%u)", w, h);
+    /* a set size's launch is watched for memory: the run-out is recorded, and the next launch is smaller */
+    setenv("PW_PS5XR_RENDER_SCALE", "0.72", 1);
+    g_null.dmem_largest = 0;
+    render_size("othergame", &w, &h);
+    render_size("fixedwatch", &w, &h);
+    render_probe_start();
+    render_probe_frame(300);
+    CHECK(w == 2448, "a set size, nothing learned yet: 2448x2497 (%ux%u)", w, h);
+    g_null.dmem_largest = 100ull << 20;
+    CHECK(wait_record("fixedwatch", &fail, &mem) && fail > 0.71f && fail < 0.73f,
+          "a set size: 100 MB largest free is recorded against it (fail %.3f, mem %d)", fail, mem);
+    g_null.dmem_largest = 0;
+    render_size("othergame", &w, &h);
+    render_size("fixedwatch", &w, &h);
+    CHECK(w < 2448 && w >= 1440, "a set size that ran out: the next launch is smaller (%ux%u)", w, h);
+    /* the speed learner stays out of a set size */
+    render_size("othergame", &w, &h);
+    render_size("fixedspeed", &w, &h);
+    render_probe_frame(300);
+    render_learn_speed("fixedspeed", 30.0, 1.6, 33.4, 8.34);
+    render_size("othergame", &w, &h);
+    render_size("fixedspeed", &w, &h);
+    CHECK(w == 2448, "a set size isn't capped for speed (%ux%u)", w, h);
+    unsetenv("PW_PS5XR_RENDER_SCALE");
     /* RE7 (Discord 12-27, research/06 7c): 40 fps at 2000x2040, no memory at 2440x2489, and the first launch tried
      * 3400x3468. PW_PS5XR_RENDER_CAP=1 (entry.js REFW_CAP) starts it at 2000x2040. */
     render_size("re7", &w, &h);
@@ -300,8 +363,11 @@ int main(void)
     /* a Picture size the player set wins */
     render_size("othergame", &w, &h);
     setenv("PW_PS5XR_RENDER_SCALE", "0.7", 1);
+    render_size("village", &w, &h);
+    CHECK(w > 2300 && w < 2420, "a Picture size of the player's own is used over the cap (%ux%u)", w, h);
+    render_size("othergame", &w, &h);
     render_size("re7", &w, &h);
-    CHECK(w > 2300 && w < 2420, "a Picture size of the player's own is used as it is (%ux%u)", w, h);
+    CHECK(w < 2000, "unless this game ran the memory out below it, as in 744 (%ux%u)", w, h);
     unsetenv("PW_PS5XR_RENDER_SCALE");
     unsetenv("PW_PS5XR_RENDER_CAP");
     render_size("othergame", &w, &h);
@@ -323,6 +389,13 @@ int main(void)
         const uint32_t got = limit ? limit() : 1;
         CHECK(got == steps[i].want, "%llu MB left: %u a side, not %u (it only goes down)", (unsigned long long)steps[i].mb, steps[i].want, got);
     }
+    g_null.dmem_largest = 0;
+
+    /* the console's largest free block for wineopenxr's census of the game's own memory (memnote.h, HL:A 744) */
+    uint64_t (*left)(void) = (uint64_t (*)(void))ps5xr_proc(PS5XR_MEMORY_LEFT_NAME);
+    CHECK(left != NULL && left() == UINT64_MAX, "memory left given out by name, not known: UINT64_MAX");
+    g_null.dmem_largest = 980ull << 20;
+    CHECK(left && left() == (980ull << 20), "memory left: the largest free block (%llu MB)", left ? (unsigned long long)(left() >> 20) : 0ull);
     g_null.dmem_largest = 0;
 
     printf(failures ? "mem learn: %d failure(s)\n"

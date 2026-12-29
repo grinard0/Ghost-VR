@@ -24,6 +24,17 @@ static FARPROC fake_proc(HMODULE m, const char *name)
 static int fails, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FAIL "); printf(__VA_ARGS__); printf(" (line %d)\n", __LINE__); } } while (0)
 
+/* the last lines wineopenxr logged */
+static char g_logs[16][512];
+static unsigned g_log_next;
+static BOOL logged(const char *a, const char *b)
+{
+    for (int i = 0; i < 16; i++)
+        if (strstr(g_logs[i], a) && strstr(g_logs[i], b)) return TRUE;
+    return FALSE;
+}
+
+
 /* -- DXVK's interop, over ordinary textures ------------------------------------------------------------------------- */
 static ID3D11Device *g_dev;
 static ID3D11Texture2D *g_image[8];      /* by the stand-in's VkImage number */
@@ -57,7 +68,7 @@ static HRESULT fake_query(ID3D11Device *d, REFIID iid, void **out)
 }
 
 /* -- PS5XR ---------------------------------------------------------------------------------------------------------- */
-static struct { int64_t format; uint32_t w, h, layers; XrSwapchainUsageFlags usage; uint32_t next, held; } m_chain[4];
+static struct { int64_t format; uint32_t w, h, layers; XrSwapchainUsageFlags usage; uint32_t next, held; } m_chain[5];
 static int m_chains, m_released, m_end, m_end_held;
 static XrCompositionLayerProjectionView m_view[2];
 static XrCompositionLayerQuad m_quad;
@@ -102,7 +113,9 @@ static XrResult m_Images(UINT64 *a)
 {
     XrSwapchainImageVulkanKHR *out = (void *)(UINT_PTR)a[3];
     *(uint32_t *)(UINT_PTR)a[2] = 2;
-    for (uint32_t i = 0; i < a[1]; i++) out[i].image = (VkImage)(UINT_PTR)((a[0] - 0x100) * 2 + i);
+    /* the fifth swapchain gets the second's images again, as a driver may give a freed handle out again (and 0 is no handle) */
+    const UINT64 c = a[0] - 0x100 == 4 ? 1 : a[0] - 0x100;
+    for (uint32_t i = 0; i < a[1]; i++) out[i].image = (VkImage)(UINT_PTR)(c * 2 + i);
     return XR_SUCCESS;
 }
 static XrResult m_Acquire(UINT64 *a)
@@ -174,8 +187,10 @@ NTSTATUS WINAPI xr32_test_dispatcher(unixlib_handle_t lib, unsigned int code, vo
         for (uint32_t i = 0; i < p->count; i++) p->native[i] = p->handle[i];
     } else if (code == WXR_VK_LOADER)
         ((struct wxr_vk_loader *)params)->ok = 1;
-    else if (code == WXR_LOG)
+    else if (code == WXR_LOG) {
         printf("     log: %s\n", ((struct wxr_log *)params)->text);
+        snprintf(g_logs[g_log_next++ % 16], sizeof g_logs[0], "%s", ((struct wxr_log *)params)->text);
+    }
     return 0;
 }
 
@@ -208,6 +223,48 @@ static void draw(GLuint tex, int layers, int layer, int w, int h, float blue)
     glf.DeleteFramebuffers(1, &fbo);
 }
 
+/* the copying alone (pe/copycrew.h): every byte where it belongs, turned over and not, again and again, sizes that don't
+ * divide; then how fast it is for one eye of Crisis Zone VR's, with the helpers and without */
+static void crew_check(void)
+{
+    static const struct { size_t row; LONG rows; } sizes[] = {{6800, 1734}, {4096, 257}, {1 << 20, 3}, {17, 63}, {5200, 1}};
+    const size_t most = 6800 * 1800;
+    uint8_t *from = malloc(most), *to = malloc(most + 64 * 1800);
+    crew_start();
+    printf("     crew: %ld helpers\n", crew.helpers);
+    CHECK(crew.helpers > 0, "helpers");
+    for (size_t i = 0; i < most; i++) from[i] = (uint8_t)(i * 2654435761u >> 24);
+    int wrong = 0;
+    for (int n = 0; n < 60; n++)
+        for (int k = 0; k < 5; k++) {
+            const size_t row = sizes[k].row, pitch = row + 64;
+            const LONG rows = sizes[k].rows, over = n & 1;
+            if (n >= 10 && k == 2) continue;
+            memset(to, 0xee, pitch * rows);
+            crew_copy(to, pitch, over ? from + row * (rows - 1) : from, over ? -(ptrdiff_t)row : (ptrdiff_t)row, row, rows);
+            for (LONG y = 0; y < rows; y++) {
+                wrong += memcmp(to + y * pitch, from + row * (over ? rows - 1 - y : y), row) != 0;
+                wrong += y + 1 < rows && to[y * pitch + row] != 0xee;
+            }
+        }
+    CHECK(!wrong, "%d rows wrong", wrong);
+    LONG64 best[2] = {MAXLONG64, MAXLONG64};
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    const LONG helpers = crew.helpers;
+    for (int n = 0; n < 60; n++) {
+        crew.helpers = n & 1 ? helpers : 0;
+        const LONG64 t = ticks();
+        const LONG threads = crew_copy(to, 6864, from + 6800 * 1733, -6800, 6800, 1734);
+        const LONG64 took = ticks() - t;
+        CHECK(threads == (n & 1 ? helpers + 1 : 1), "%ld threads", threads);
+        if (took < best[n & 1]) best[n & 1] = took;
+    }
+    crew.helpers = helpers;
+    printf("     crew: 11.2 MB in %.2f ms on one thread, %.2f ms with the helpers\n", best[0] * 1000.0 / f.QuadPart, best[1] * 1000.0 / f.QuadPart);
+    free(from), free(to);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -235,6 +292,60 @@ int main(void)
         if (core) make(dc, rc = core);
     }
     printf("     OpenGL %s\n", (const char *)((const GLubyte *(WINAPI *)(GLenum))GetProcAddress(gl, "glGetString"))(GL_VERSION));
+
+    /* First a D3D11 game whose swapchains are made again at a new size while it keeps views of the old images
+     * (OpenComposite's render target views), as Time Machine VR's were before its headset went black (752): the log says
+     * how many images the game held when one was destroyed, and names a new image that has a destroyed one's handle */
+    {
+        ID3D11Device *dev = NULL;
+        ID3D11DeviceContext *dctx = NULL;
+        const char *dx[] = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
+        XrInstanceCreateInfo dic = {XR_TYPE_INSTANCE_CREATE_INFO};
+        dic.enabledExtensionCount = 1, dic.enabledExtensionNames = dx;
+        XrInstance dinst = 0;
+        XrSession dses = 0;
+        CHECK(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &dev, NULL, &dctx) == S_OK,
+              "a D3D11 device (DXVK)");
+        CHECK(dev && w_CreateInstance(&dic, &dinst) == XR_SUCCESS, "xrCreateInstance with XR_KHR_D3D11_enable");
+        GET(xrGetD3D11GraphicsRequirementsKHR); GET(xrCreateSession); GET(xrCreateSwapchain); GET(xrEnumerateSwapchainImages);
+        GET(xrDestroySwapchain); GET(xrDestroySession);
+        XrGraphicsRequirementsD3D11KHR dreq = {XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
+        XrGraphicsBindingD3D11KHR db = {XR_TYPE_GRAPHICS_BINDING_D3D11_KHR, NULL, dev};
+        XrSessionCreateInfo dsc = {XR_TYPE_SESSION_CREATE_INFO, &db};
+        CHECK(dinst && xrGetD3D11GraphicsRequirementsKHR(dinst, 1, &dreq) == XR_SUCCESS && xrCreateSession(dinst, &dsc, &dses) == XR_SUCCESS,
+              "a D3D11 session");
+        XrSwapchainCreateInfo dci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        dci.sampleCount = dci.faceCount = dci.arraySize = dci.mipCount = 1, dci.format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        dci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+        XrSwapchain made[2] = {0};
+        XrSwapchainImageD3D11KHR img[2][2] = {{{XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR}, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR}},
+                                              {{XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR}, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR}}};
+        ID3D11RenderTargetView *views[2] = {NULL};
+        m_chains = 1; /* the stand-in's images 0x2 and 0x3 */
+        for (int k = 0; k < 2 && dses; k++) { /* 4426x2213 then 5312x2656 in the report, the same ratio smaller here */
+            uint32_t count = 0;
+            dci.width = k ? 160 : 132, dci.height = k ? 80 : 66;
+            if (k == 1) { /* the first swapchain goes first, while the game's views of its images live on */
+                CHECK(xrDestroySwapchain(made[0]) == XR_SUCCESS, "the first swapchain destroyed");
+                CHECK(logged("xrDestroySwapchain", "132x66 -> 0: 0 of 2 images held"), "the log says a swapchain went, and what the game held of it");
+                for (int i = 0; i < 2; i++) ID3D11RenderTargetView_Release(views[i]);
+                m_chains = 4; /* the stand-in PS5XR gives the second swapchain the handles of the first again */
+            }
+            CHECK(xrCreateSwapchain(dses, &dci, &made[k]) == XR_SUCCESS &&
+                  xrEnumerateSwapchainImages(made[k], 2, &count, (void *)img[k]) == XR_SUCCESS && count == 2, "D3D11 swapchain %d", k);
+            if (k == 0) {
+                CHECK(logged("132x66: 2 Vulkan images 0x2 0x3", "0 of them with a destroyed swapchain's handle"), "a new swapchain's images in the log");
+                for (int i = 0; i < 2; i++) ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)img[0][i].texture, NULL, &views[i]);
+            } else
+                CHECK(logged("160x80: 2 Vulkan images 0x2 0x3", "2 of them with a destroyed swapchain's handle"),
+                      "the log names a destroyed swapchain's handles given out again");
+        }
+        CHECK(made[1] && xrDestroySwapchain(made[1]) == XR_SUCCESS && logged("xrDestroySwapchain", "160x80 -> 0: 0 of 2 images held"), "the second gone");
+        CHECK(dses && xrDestroySession(dses) == XR_SUCCESS && w_DestroyInstance(dinst) == XR_SUCCESS, "the D3D11 session and instance gone");
+        m_chains = 0; /* the OpenGL game's swapchains below are the stand-in's first four */
+        if (dctx) ID3D11DeviceContext_Release(dctx);
+        if (dev) ID3D11Device_Release(dev);
+    }
 
     /* the extension is listed and taken: the report's error was -9 here */
     uint32_t n = 0;
@@ -360,12 +471,21 @@ int main(void)
     XrFrameEndInfo none = {XR_TYPE_FRAME_END_INFO, NULL, 1, XR_ENVIRONMENT_BLEND_MODE_OPAQUE, 0, NULL};
     CHECK(xrEndFrame(session, &none) == XR_SUCCESS && m_released == before + 1 && !glf.GetCurrentContext(), "and none after");
     make(dc, rc);
+    /* the log's line about all this, once its time is up */
+    CHECK(!logged("frame cost: the OpenGL game's pictures", "") && !logged("until DXVK has handed", ""), "not before a minute is up");
+    gl_told_every = queue_told_every = 0;
+    CHECK(xrAcquireSwapchainImage(chain[1], NULL, &index) == XR_SUCCESS && xrReleaseSwapchainImage(chain[1], NULL) == XR_SUCCESS &&
+          xrEndFrame(session, &none) == XR_SUCCESS, "one more frame");
+    CHECK(logged("frame cost: the OpenGL game's pictures take ", " waiting for the GPU to draw them, "), "what the pictures take is in the log");
+    CHECK(logged("frame cost: PS5XR waits ", " until DXVK has handed the game's work to the GPU"), "what the queue takes is in the log");
+    gl_told_every = queue_told_every = 60;
     for (int f = 0; f < 4; f++) CHECK(xrDestroySwapchain(chain[f]) == XR_SUCCESS, "swapchain gone");
     CHECK(xrDestroySession(session) == XR_SUCCESS && !p_GetError() && !g_locked, "session gone, no OpenGL error left");
     /* no session: UEVR takes the place of an instance that only asked about the headset */
     CHECK(gvrOwnVr() == 0 && w_CreateInstance(&second, &other) == XR_SUCCESS && other != instance && ext_d3d11 && !ext_opengl, "UEVR gets an idle instance's place");
     CHECK(w_DestroyInstance(instance) == XR_ERROR_HANDLE_INVALID && m_instance == (UINT64)other, "the old handle is refused");
     CHECK(w_DestroyInstance(other) == XR_SUCCESS && w_CreateInstance(&ic, &instance) == XR_SUCCESS, "gone, and a new one");
+    crew_check();
     printf(fails ? "GL TEST: %d of %d FAILED\n" : "GL TEST PASS (%d checks)\n", fails ? fails : checks, checks);
     return fails != 0;
 }

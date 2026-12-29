@@ -167,6 +167,9 @@ expect('PC: the size learner\'s record, dxvk.conf and the tile\'s profile', lab.
   put('mnt/usb0/Quest/Thrill 2/plan.json', '{"package":"com.example.fight"}');
   put('mnt/usb0/Quest/Thrill 2/ghostvr.json', '{"key":"quest:1"}');
   put('mnt/usb0/Quest/Thrill 2/base.apk', 'PK');
+  put('mnt/usb0/Quest/Thrill 2/.obb/a1b2c3d4e5f6/main.1.obb', 'copy');
+  put('mnt/usb0/Quest/Thrill 2/.obb/a1b2c3d4e5f6/.pw-symlinks', 'scenes.bundle\t../../scenes.bundle\n');
+  put('mnt/usb0/Quest/Thrill 2/.obb/a1b2c3d4e5f6.copies.json', '{"main.1.obb":{"source":[1,2,3,4,5],"copy":[1,6,3,4,5]}}');
   put('data/ghostvr/runtime/venture-0251/jitmap.log', 'jitmap: 64 imports patched');
   put('data/ghostvr/runtime/venture-0251/GHOSTVR-BUILD.txt', 'gv5\nVenture 0.2.5.1');
   globalThis.__gvInstalled['quest:1'] = {tile: 'FAKE79010'};
@@ -176,6 +179,9 @@ expect('PC: the size learner\'s record, dxvk.conf and the tile\'s profile', lab.
   expect('Quest: the run, the shim\'s log, the build, the plan and the game\'s own files', quest['session.log']?.includes('gvr: quest run') &&
     quest['jitmap.log'] && quest['venture-build.txt']?.startsWith('gv5') && quest['plan.json']?.includes('com.example.fight') &&
     quest['install.json'] && quest['files.txt']?.includes('base.apk') && !quest['files.txt'].includes('jitmap.log'));
+  // 757: files.txt stopped at .obb/local/, so what Venture had copied and what was linked couldn't be told
+  expect('Quest: the expansion-file view: copies, links and Venture\'s record', quest['obb-view.txt']?.includes('/main.1.obb 4') &&
+    quest['obb-view.txt'].includes('scenes.bundle\t../../scenes.bundle') && quest['obb-view.txt'].includes('"copy":[1,6,3,4,5]'));
   expect('Quest: every log has a line on the send screen', Object.keys(quest).every(name => LOG_ABOUT[name]));
   expect('Quest: signed out, the rest of the text as it is', withoutMetaAccount('two nonces: none, a token ring', '') === 'two nonces: none, a token ring');
 }
@@ -207,6 +213,26 @@ expect('PC: the size learner\'s record, dxvk.conf and the tile\'s profile', lab.
   put('data/ghostvr/app.log', 'meta: signed in as SomePlayer (account 1234567890123, key a1b2c3d4e5f6)\ninstall of quest:9 stopped\n');
   const failed = collectLogs({k: 'quest:9', t: 'quest'}, {source: 'folder', error: 'no APK'}).logs?.['app.log'] || '';
   expect('Quest: a stopped install\'s app log without the Meta account', failed.includes('quest:9 stopped') && !/SomePlayer|1234567890123|a1b2c3d4e5f6/.test(failed));
+}
+// c1 (735 736 753): Meta's platform said -20001 in every run, and 753's "signing in gives an error" was in no report:
+// a Quest report now says whether Ghost VR holds a sign-in and how the app's last tries went.
+{
+  put('data/ghostvr/app.log', 'meta: signed in as SomePlayer (account 1234567890123, key a1b2c3d4e5f6)\nmeta: sign-in started 2026-12-23T00:50:00Z\n' +
+    'meta: sign-in stopped: meta: no sign-in reached the browser in 600 s (1200 passes, 9000 MiB read; browser 1 process, oculus addresses 0)\n' +
+    'meta: signed in (key a1b2c3d4e5f6)\nsomething else\n');
+  const context = () => collectLogs({k: 'quest:1', t: 'quest'}).logs?.['context.txt'] || '';
+  const signedIn = context();
+  expect('c1: the sign-in Ghost VR holds, file by file', /meta sign-in: signed in \(account none, session\.json \d+ bytes, index\.json none\)/.test(signedIn));
+  expect('c1: why the last sign-in stopped, from app.log', signedIn.includes('meta sign-in, app.log: sign-in stopped: meta: no sign-in reached the browser in 600 s') &&
+    signedIn.includes('meta sign-in, app.log: sign-in started 2026-12-23T00:50:00Z') && /meta sign-in, app\.log: signed in(\n|$)/.test(signedIn));
+  expect('c1: nothing of the account, and only meta.js\'s lines', !/SomePlayer|1234567890123|a1b2c3d4e5f6|something else/.test(signedIn));
+  rmSync(join(root, 'data/ghostvr/meta/session.json'));
+  put('data/ghostvr/app.log', 'install of quest:9 stopped\n');
+  const signedOut = context();
+  expect('c1: no sign-in and none tried', signedOut.includes('meta sign-in: none (account none, session.json none, index.json none)') &&
+    signedOut.includes('meta sign-in, app.log: no sign-in tried'));
+  expect('c1: a PC game\'s report has no Meta lines', (collectLogs({k: 'steam:450390', t: 'openvr'}).logs?.['context.txt'] || '').includes('app ') &&
+    !collectLogs({k: 'steam:450390', t: 'openvr'}).logs['context.txt'].includes('meta sign-in'));
 }
 globalThis.__gvInstalled['steam:2'] = {tile: 'FAKE79003'};
 const boot = collectLogs({k: 'steam:2', t: 'openvr'}).logs?.['session.log'] || '';
@@ -254,6 +280,22 @@ put('data/homebrew/Synth Riders/SynthRiders_Data/app.info', 'Kluge Interactive\n
 const synthMoved = collectLogs({k: 'steam:885000', t: 'openvr'}).logs?.['Player.log'] || '';
 expect('PC: app.info names a folder with no log: this game\'s log from the scan (389)', synthMoved.includes('synth unity'));
 rmSync(join(root, 'data/homebrew/Synth Riders/SynthRiders_Data/app.info'));
+// Synth Riders 737: built without a log (boot.config nolog=), started with -logFile (tiles.js): that one is sent, unless it is
+// another game's (a reused tile's profile) or the tile has no such argument
+{
+  const ini = 'data/ghostvr/games/FAKE79004/entry.ini', was = readFileSync(join(root, ini), 'utf8');
+  const ours = 'data/prospero-win/prefixes/fake79004/drive_c/users/prospero/AppData/LocalLow/Player.log';
+  const sent = () => collectLogs({k: 'steam:885000', t: 'openvr'}).logs?.['Player.log'] || '';
+  put(ours, "Mono path[0] = 'Z:/data/homebrew/Synth Riders/SynthRiders_Data/Managed'\nNullReferenceException in the menu");
+  expect('PC: without the argument, not the log at LocalLow\'s top', !sent().includes('NullReferenceException'));
+  put(ini, was.replace(/^args = .*\n/m, '') + '');
+  put(ini, readFileSync(join(root, ini), 'utf8').replace(/^exe = .*$/m, line => `${line}\nargs = -vrmode OpenVR -logFile C:/users/prospero/AppData/LocalLow/Player.log`));
+  expect('PC: a Unity game built without a log sends the one Ghost VR starts it with (737)', sent().includes('NullReferenceException'));
+  put(ours, "Mono path[0] = 'Z:/mnt/usb0/Beat Saber/Beat Saber_Data/Managed'\nanother game");
+  expect('PC: another game\'s log there isn\'t sent', !sent().includes('another game'));
+  put(ini, was);
+  rmSync(join(root, ours));
+}
 // Koikatsu 379 (Unity 5.6): the log is <exe>_Data/output_log.txt beside the program
 put('data/homebrew/Synth Riders/SynthRiders_Data/output_log.txt', 'Initialize engine version: 5.6.2p4 old unity log');
 const synthOld = collectLogs({k: 'steam:885000', t: 'openvr'}).logs?.['Player.log'] || '';
@@ -436,6 +478,25 @@ expect('a program in Steam\'s DRM wrapper that closes by itself says so', /^It c
 expect('a driver crash on saved shaders is named (Resident Evil 3 648)', /crashed on its saved shaders/.test(explainRun(['REC seq=1 t=28630.3 PW_WINE64 start',
   'REC seq=601 t=28635.0 WINE 0058:err:vulkan:vkCreateComputePipelines Exception 0xc0000005 in Unix call.', 'REC seq=604 t=28635.0 PW_WINE64 tile exit reason=wine-exit'].join('\n'))?.text || ''));
 expect('a run still going says nothing', explainRun('REC seq=1 t=5.0 PW_WINE64 alive tick=60') === null);
+{
+  // A box asking for Valve's Steam client under the emulator, the lines as Hogwarts Legacy 756 and Subnautica 2 751 logged them
+  const hogwarts = ['REC seq=14 t=19463.899044860 PW_WINE64 tile steam: state=2 dlc=0',
+    'REC seq=246 t=19465.982753868 WINE 0024:trace:loaddll:build_module Loaded L"Z:\\\\data\\\\pcvr\\\\Hogwarts Legacy Complete\\\\Engine\\\\Binaries\\\\ThirdParty\\\\Steamworks\\\\Steamv154\\\\Win64\\\\steam_api64.dll" at 0000008DFA420000: native',
+    'REC seq=249 t=19466.011260587 WINE 0024:warn:module:load_dll Failed to load module L"steamclient64.dll"; status=c0000135',
+    'REC seq=276 t=19466.026388369 WINE 0024:trace:msgbox:MSGBOX_OnInit L"Unable to load library steamclient64.dll"',
+    'REC seq=311 t=19466.040340552 PW_WINE64 message box 1 shown notify=0',
+    'REC seq=491 t=19473.430496508 PW_WINE64 tile exit reason=wine-exit'];
+  expect('a box asking for the Steam client under the emulator is the reason, with its text (Hogwarts Legacy 756)',
+    explainRun(hogwarts.join('\n'))?.text === 'It stopped at a message asking for Valve’s Steam client (“Unable to load library steamclient64.dll”), which Ghost VR’s Steam emulator doesn’t run: use Steam online (see the manual)');
+  const subnautica = ['REC seq=14 t=4341.768586693 PW_WINE64 tile steam: state=2 dlc=0',
+    'REC seq=126 t=4342.996940196 WINE 0024:trace:loaddll:build_module Loaded L"Z:\\\\game\\\\Subnautica2\\\\Binaries\\\\Win64\\\\WINMM.dll" at 0000008DFE900000: native',
+    'REC seq=219 t=4344.229103709 WINE 0024:trace:msgbox:MSGBOX_OnInit L"Steam isn\'t running.\\n\\nStart Steam and sign in, then launch the game again."',
+    'REC seq=290 t=4364.237839751 PW_WINE64 message box 1 answered key=0xd by=time status=0/0',
+    'REC seq=307 t=4364.260410666 PW_WINE64 tile exit reason=wine-exit'];
+  expect('the box text reads as one line (Subnautica 2 751)', explainRun(subnautica.join('\n'))?.text.includes('(“Steam isn\'t running. Start Steam and sign in, then launch the game again.”)'));
+  expect('a game set to Steam online gets no Steam online advice', !/Steam online/.test(explainRun(hogwarts.join('\n').replace('tile steam: state=2 dlc=0', 'tile steam: online state=1 helper=yes'))?.text || ''));
+  expect('a box about something else is not the Steam client', !/Steam client/.test(explainRun(hogwarts.join('\n').replace('Unable to load library steamclient64.dll', 'The Steam overlay is disabled.'))?.text || ''));
+}
 
 // Why a Quest game went back to Home, from Venture's log (lines as The Thrill of the Fight 2 673 wrote them).
 {
@@ -478,6 +539,45 @@ expect('a long log is cut until the body fits 1 MiB', Buffer.byteLength(big, 'ut
 expect('it keeps the run\'s start and end, and the other logs whole', sent.logs['agent.log'].startsWith('12:00:00.000 vr: frame 0 ') &&
   sent.logs['agent.log'].endsWith(longRun.slice(-40)) && sent.logs['note.txt'] === 'no voice' && sent.logs['context.txt'] === 'app 0.9.10');
 expect('a small report goes as it is', reportBody({key: 'x'}, {'a.log': 'hello'}) === JSON.stringify({key: 'x', logs: {'a.log': 'hello'}}));
+
+// 774 (Virtua Cop, a Quest port): the page's vr.ini was read ("settings: triggers 2 force 0.3 frames 1 perf 2"), but the
+// lines that say what each did came a few seconds later, and the game's own chatter put them in the part a cut took out
+// (session.log seq 740 to 3102, and the middle of venture.log with the game's own settings as it saved them).
+{
+  let seq = 0, t = 33480;
+  const rec = text => `REC seq=${++seq} t=${(t += 0.01).toFixed(9)} ${text}`;
+  const chatter = n => Array.from({length: n}, (_, i) =>
+    rec(`STDOUT [22:18:${String(i % 60).padStart(2, '0')}.206][Info   ] TCVR_SLOW build ${(i % 9) + 3}.${i % 10} ms (seq ${i}): scene/main 0.4 | cull+classify 0.3 | build (textures 1.6) 3.7 | ` +
+      `glass owner 0.0 | end 2.2 (ground 0.1 depth 0.0 arcDepth 0.${i % 7})`));
+  const sense = n => Array.from({length: n}, (_, i) => rec(`WINESERVER [ps5xr] psvr2: sense ${i % 2}: ${'5=7b d=84 1=00'.slice(0, 4 + (i % 3) * 5)}`));
+  const session = [
+    rec('PW_WINE64 tile entry: /data/ghostvr/games/FAKE79009/entry.ini profile=fake79009'),
+    rec('WINESERVER [ps5xr] settings: triggers 2 force 0.3 frames 1 perf 2'),
+    ...chatter(1500),
+    rec('WINESERVER [ps5xr] made pictures on, turbo off: the headset\'s refreshes run on their own, 4 output buffers, up to 3 refreshes a frame of the game\'s'),
+    rec('WINESERVER [ps5xr] psvr2: triggers LR left 3 4 6 2 right 3 4 6 2 -> 0x00000000'),
+    rec('WINESERVER [ps5xr] performance view: everything (the game\'s page)'),
+    ...chatter(3000), ...sense(2000), ...chatter(3000),
+    rec('WINESERVER [ps5xr] psvr2: triggers LR left 0 0 0 0 right 0 0 0 0 -> 0x00000000'),
+    ...chatter(3000),
+    rec('WINESERVER [ps5xr] frame timing: 63.2 fps, per frame 15.8 ms'),
+  ].join('\n');
+  const panel = (scale, way) => `     5361.456   292 I [TCVR_SETTINGS] SETTINGS when=panel game=vcop(file) profile.vcop.immersive.resScale=${scale}(file) ` +
+    `profile.vcop.presentation=${way}(file) profile.vcop.xr.rate=90(file)`;
+  const game = n => Array.from({length: n}, (_, i) => `     ${5341 + i}.703   292 I [TCVR_GLASSOWN] per second: ${30 + (i % 9)} frames, glass polygons kept ${1100 + i}`);
+  const venture = [...game(3000), panel(0.8, 'immersive'), ...game(500), panel(1, 'immersive'), ...game(500), panel(0.65, 'screen'), ...game(3000)].join('\n');
+  const before = (text, a, b) => text.indexOf(a) >= 0 && text.indexOf(a) < text.indexOf(b);
+  const cut = JSON.parse(reportBody({key: 'pc:virtua-cop-port0rvr', problem: 'settings'}, {'session.log': session, 'venture.log': venture, 'other.log': longRun + longRun})).logs;
+  const s = cut['session.log'], v = cut['venture.log'];
+  expect('774: the session log was cut', s.includes('[... cut to fit the report ...]') && s.length < session.length * 0.75);
+  expect('774: what made pictures, the triggers and the performance view did is still there, in the log\'s order',
+    s.includes('made pictures on') && s.includes('psvr2: triggers LR left 3 4 6 2') && s.includes('performance view: everything') &&
+    before(s, 'settings: triggers 2', 'made pictures on') && before(s, 'performance view: everything', 'psvr2: triggers LR left 0 0 0 0'));
+  expect('774: of the chatter only a few lines', s.split('\n').filter(l => l.includes('TCVR_SLOW')).length < 1500 + 3000 * 0.4 &&
+    s.split('\n').filter(l => l.includes('psvr2: sense')).length < 10);
+  expect('774: the game\'s own settings, the first and the last it saved', v.includes('resScale=0.8(file)') && v.includes('presentation=screen(file)'));
+  expect('774: the body fits', Buffer.byteLength(JSON.stringify({logs: cut}), 'utf8') <= BODY_MAX);
+}
 
 // Steam online (G3): the host's own log from the game's bottle, and the second process's Wine log only for a game set
 // to online (the title keeps one for every game in its library root).
@@ -539,6 +639,15 @@ put('data/pcvr/Lab/Log/SamTSE_VR.log', 'Driver version: unknown (required: 30600
 {
   const lab2 = collectLogs({k: 'steam:450390', t: 'openvr'});
   expect('PC: the game\'s own Log folder', lab2.logs?.['game-log.txt']?.includes('Driver version'));
+  expect('PC: no every-run log, no game-runs.txt', !lab2.logs?.['game-runs.txt']);
+}
+// Serious Sam 3 VR 768: the run that hung on loading was only in the every-run Sam3_VR.All.log; the last start (stopped at the
+// driver box) stays game-log.txt, never the every-run copy, and the every-run copy goes along as game-runs.txt
+put('data/pcvr/Lab/Log/SamTSE_VR.All.log', 'run 1: Loading world Content/SeriousSam3/Levels/01.wld\nrun 2: Driver version: 1003 (required: 1100)');
+{
+  const lab3 = collectLogs({k: 'steam:450390', t: 'openvr'});
+  expect('PC: Serious Engine\'s every-run log as game-runs.txt, the last run still game-log.txt',
+    lab3.logs?.['game-runs.txt']?.includes('Loading world') && lab3.logs?.['game-log.txt'] === 'Driver version: unknown (required: 30600)');
 }
 
 // Time Crisis VR 540/541: no Log folder, its timecris.log beside the program (not our own logs there)
@@ -547,6 +656,15 @@ put('data/pcvr/Five/opencomposite.log', 'ours');
 {
   const five = collectLogs({k: 'steam:5', t: 'openvr'});
   expect('PC: a log beside the program, not ours', five.logs?.['game-log.txt']?.includes('XR_KHR_opengl_enable'));
+}
+
+// Synth Riders 577, 610, 737: ErrorLog.txt beside the program was only a name in files.txt
+rmSync(join(root, 'data/pcvr/Five/timecris.log'));
+put('data/pcvr/Five/version.txt', '3.5.1');
+put('data/pcvr/Five/ErrorLog.txt', 'could not open the song database');
+{
+  const five = collectLogs({k: 'steam:5', t: 'openvr'});
+  expect('PC: a game\'s ErrorLog.txt beside the program', five.logs?.['game-log.txt'] === 'could not open the song database');
 }
 
 // A run longer than the first 1 MB read (xmeus 12-08: "No log to send yet" until prospero-win/logs was deleted): its

@@ -1,0 +1,301 @@
+diff --git a/OpenOVR/Compositor/dx11compositor.cpp b/OpenOVR/Compositor/dx11compositor.cpp
+index f71ddb0..74bb79a 100644
+--- a/OpenOVR/Compositor/dx11compositor.cpp
++++ b/OpenOVR/Compositor/dx11compositor.cpp
+@@ -559,6 +559,11 @@ bool DX11Compositor::CheckCreateSwapChain(const vr::Texture_t* texture, const vr
+ 			}
+ 		}
+ 
++		chainsMade++;
++		chainCopies = 0;
++		picStep = 0;
++		chainMadeAt = std::chrono::steady_clock::now();
++
+ 		// TODO do we need to release the images at some point, or does the swapchain do that for us?
+ 	}
+ 	return true;
+@@ -680,11 +685,240 @@ void DX11Compositor::CopyToSwapchain(const vr::Texture_t* texture, const vr::VRT
+ 		}
+ 	}
+ 
++	if (eye.has_value()) {
++		// What went into the image, as it was read: the copy's own source and part, the whole texture when it was drawn
++		ID3D11Texture2D* game = src;
++		UINT gameSub = 0;
++		D3D11_TEXTURE2D_DESC gameDesc = srcDesc;
++		D3D11_BOX gameArea{ 0, 0, 0, srcDesc.Width, srcDesc.Height, 1 };
++		const char* gameNot = nullptr;
++		const bool plain = !drawn && !(bounds && bounds->vMin > bounds->vMax && oovr_global_configuration.InvertUsingShaders() && !swapchain_rtvs.empty());
++		if (plain) {
++			gameSub = (srcDesc.ArraySize > 1) ? static_cast<UINT>(*eye) : 0;
++			gameArea = sourceRegion;
++			if (srcDesc.SampleDesc.Count > 1) {
++				game = currentIndex < resolvedMSAATextures.size() ? resolvedMSAATextures[currentIndex] : nullptr;
++				gameDesc.SampleDesc = { 1, 0 };
++				gameSub = 0;
++			}
++		} else if (srcDesc.SampleDesc.Count > 1) {
++			game = nullptr;
++		} else if (srcDesc.ArraySize > 1) {
++			gameSub = D3D11CalcSubresource(0, static_cast<UINT>(*eye), srcDesc.MipLevels);
++		}
++		if (!game)
++			gameNot = "it has several samples";
++		PictureCheck(game, gameSub, gameDesc, gameArea, gameNot, imagesHandles[currentIndex].texture, *eye);
++	}
++
+ 	// Release the swapchain - OpenXR will use the last-released image in a swapchain
+ 	XrSwapchainImageReleaseInfo releaseInfo{ XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+ 	OOVR_FAILED_XR_ABORT(xrReleaseSwapchainImage(chain, &releaseInfo));
+ }
+ 
++// -- the picture check (dx11compositor.h PictureRead) --
++static const UINT kPictureGrid = 16;
++
++static int PictureBytes(DXGI_FORMAT f)
++{
++	switch (f) {
++	case DXGI_FORMAT_R8G8B8A8_TYPELESS:
++	case DXGI_FORMAT_R8G8B8A8_UNORM:
++	case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
++	case DXGI_FORMAT_B8G8R8A8_TYPELESS:
++	case DXGI_FORMAT_B8G8R8A8_UNORM:
++	case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
++	case DXGI_FORMAT_B8G8R8X8_TYPELESS:
++	case DXGI_FORMAT_B8G8R8X8_UNORM:
++	case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
++	case DXGI_FORMAT_R10G10B10A2_TYPELESS:
++	case DXGI_FORMAT_R10G10B10A2_UNORM:
++		return 4;
++	case DXGI_FORMAT_R16G16B16A16_TYPELESS:
++	case DXGI_FORMAT_R16G16B16A16_FLOAT:
++		return 8;
++	default:
++		return 0;
++	}
++}
++
++static int PictureSrgbByte(uint16_t half)
++{
++	// half to float, then linear light to the sRGB-encoded byte the headset gets
++	const int e = (half >> 10) & 31, m = half & 1023;
++	float x = e == 0 ? m / 16777216.0f : e == 31 ? 1.0f : std::ldexp(1.0f + m / 1024.0f, e - 15);
++	if (half & 0x8000)
++		x = 0.0f;
++	x = std::min(x, 1.0f);
++	const float v = x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
++	return (int)(v * 255.0f + 0.5f);
++}
++
++// Luma 0-255 of one pixel as PS5XR's picture line counts it (8 and 10 bits as stored, float encoded as the headset gets it)
++static int PictureLuma(DXGI_FORMAT f, const uint8_t* px)
++{
++	int r, g, b;
++	switch (f) {
++	case DXGI_FORMAT_R8G8B8A8_TYPELESS:
++	case DXGI_FORMAT_R8G8B8A8_UNORM:
++	case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
++		r = px[0], g = px[1], b = px[2];
++		break;
++	case DXGI_FORMAT_R10G10B10A2_TYPELESS:
++	case DXGI_FORMAT_R10G10B10A2_UNORM: {
++		uint32_t v;
++		memcpy(&v, px, 4);
++		r = (int)((v & 1023) * 255 / 1023), g = (int)(((v >> 10) & 1023) * 255 / 1023), b = (int)(((v >> 20) & 1023) * 255 / 1023);
++		break;
++	}
++	case DXGI_FORMAT_R16G16B16A16_TYPELESS:
++	case DXGI_FORMAT_R16G16B16A16_FLOAT: {
++		uint16_t c[3];
++		memcpy(c, px, 6);
++		r = PictureSrgbByte(c[0]), g = PictureSrgbByte(c[1]), b = PictureSrgbByte(c[2]);
++		break;
++	}
++	default:
++		if (PictureBytes(f) != 4)
++			return -1;
++		r = px[2], g = px[1], b = px[0]; // B8G8R8A8 and B8G8R8X8
++	}
++	return (54 * r + 183 * g + 19 * b + 128) >> 8; // Rec. 709 weights
++}
++
++void DX11Compositor::PictureCheck(ID3D11Texture2D* game, UINT gameSub, const D3D11_TEXTURE2D_DESC& gameDesc, const D3D11_BOX& gameArea,
++    const char* gameNot, ID3D11Texture2D* image, XruEye eye)
++{
++	chainCopies++;
++	if (picture.pending && !PictureLog(eye))
++		return; // the GPU hasn't got there yet: at the next copy
++	const auto now = std::chrono::steady_clock::now();
++	const double sinceMade = std::chrono::duration<double>(now - chainMadeAt).count();
++	if (!(picStep == 0 || (picStep == 1 && sinceMade >= 1.0) || (picStep >= 2 && now - picTakenAt >= std::chrono::seconds(10))))
++		return;
++	picStep++;
++	picTakenAt = now;
++
++	D3D11_TEXTURE2D_DESC imageDesc;
++	image->GetDesc(&imageDesc);
++	auto make = [this](ComPtr<ID3D11Texture2D>& t, DXGI_FORMAT& has, DXGI_FORMAT want) {
++		if (t && has == want)
++			return true;
++		t.Reset();
++		has = DXGI_FORMAT_UNKNOWN;
++		D3D11_TEXTURE2D_DESC d{};
++		d.Width = d.Height = kPictureGrid;
++		d.MipLevels = d.ArraySize = 1;
++		d.Format = want;
++		d.SampleDesc = { 1, 0 };
++		d.Usage = D3D11_USAGE_STAGING;
++		d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++		if (FAILED(device->CreateTexture2D(&d, nullptr, &t)))
++			return false;
++		has = want;
++		return true;
++	};
++	if (!PictureBytes(imageDesc.Format) || !make(picture.image, picture.imageFormat, imageDesc.Format)) {
++		OOVR_LOG_ONCEF("Picture check: a swapchain image in DXGI format %d isn't read", imageDesc.Format);
++		return;
++	}
++	if (!gameNot && !PictureBytes(gameDesc.Format))
++		gameNot = "its format isn't read";
++	if (!gameNot && !make(picture.game, picture.gameFormat, gameDesc.Format))
++		gameNot = "no texture to read it into";
++	auto grid = [this](ID3D11Texture2D* to, ID3D11Texture2D* from, UINT sub, const D3D11_BOX& area) {
++		const UINT w = area.right - area.left, h = area.bottom - area.top;
++		for (UINT y = 0; y < kPictureGrid; y++)
++			for (UINT x = 0; x < kPictureGrid; x++) {
++				D3D11_BOX px;
++				px.left = area.left + (2 * x + 1) * w / (2 * kPictureGrid);
++				px.top = area.top + (2 * y + 1) * h / (2 * kPictureGrid);
++				px.right = px.left + 1, px.bottom = px.top + 1, px.front = 0, px.back = 1;
++				context->CopySubresourceRegion(to, 0, x, y, 0, from, sub, &px);
++			}
++	};
++	if (gameArea.right <= gameArea.left || gameArea.bottom <= gameArea.top)
++		gameNot = gameNot ? gameNot : "no part of it was copied";
++	if (!gameNot)
++		grid(picture.game.Get(), game, gameSub, gameArea);
++	grid(picture.image.Get(), image, 0, D3D11_BOX{ 0, 0, 0, imageDesc.Width, imageDesc.Height, 1 });
++	picture.pending = true;
++	picture.gameNot = gameNot;
++	picture.chain = chainsMade;
++	picture.step = picStep;
++	picture.width = imageDesc.Width;
++	picture.height = imageDesc.Height;
++	picture.copies = chainCopies;
++	picture.age = sinceMade;
++}
++
++bool DX11Compositor::PictureLog(XruEye eye)
++{
++	D3D11_MAPPED_SUBRESOURCE img{}, gm{};
++	HRESULT hr = context->Map(picture.image.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &img);
++	if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
++		return false;
++	picture.pending = false;
++	if (FAILED(hr)) {
++		OOVR_LOG_ONCEF("Picture check: the swapchain image's copy can't be read (0x%08x)", (unsigned)hr);
++		return true;
++	}
++	bool gameRead = false;
++	if (!picture.gameNot) {
++		hr = context->Map(picture.game.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &gm);
++		if (hr == DXGI_ERROR_WAS_STILL_DRAWING) {
++			context->Unmap(picture.image.Get(), 0);
++			picture.pending = true;
++			return false;
++		}
++		gameRead = SUCCEEDED(hr);
++	}
++	auto seen = [](DXGI_FORMAT f, const D3D11_MAPPED_SUBRESOURCE& m, int& mean, int& top) {
++		unsigned sum = 0;
++		top = 0;
++		for (UINT y = 0; y < kPictureGrid; y++)
++			for (UINT x = 0; x < kPictureGrid; x++) {
++				const int l = PictureLuma(f, (const uint8_t*)m.pData + (size_t)y * m.RowPitch + (size_t)x * PictureBytes(f));
++				sum += (unsigned)std::max(l, 0);
++				top = std::max(top, l);
++			}
++		mean = (int)((sum + kPictureGrid * kPictureGrid / 2) / (kPictureGrid * kPictureGrid));
++	};
++	int imageMean, imageTop, gameMean = 0, gameTop = 0;
++	seen(picture.imageFormat, img, imageMean, imageTop);
++	context->Unmap(picture.image.Get(), 0);
++	if (gameRead) {
++		seen(picture.gameFormat, gm, gameMean, gameTop);
++		context->Unmap(picture.game.Get(), 0);
++	}
++
++	// Each new swapchain's first two reads (up to 64 lines), after that only a change between dark and lit, or a minute on
++	const auto now = std::chrono::steady_clock::now();
++	const int lit = (gameRead && gameTop >= 8 ? 2 : 0) | (imageTop >= 8 ? 1 : 0);
++	bool log;
++	if (picture.step <= 2) {
++		log = picRebuildLines < 64;
++		if (log && ++picRebuildLines == 64)
++			OOVR_LOG("Picture check: 64 lines after new swapchains, from now on only a change or one a minute");
++	} else {
++		log = lit != picLoggedClass || now - picLoggedAt >= std::chrono::seconds(60);
++	}
++	if (!log)
++		return true;
++	picLoggedClass = lit;
++	picLoggedAt = now;
++	char game[96];
++	if (gameRead)
++		snprintf(game, sizeof(game), "the game's texture %d/%d", gameMean, gameTop);
++	else
++		snprintf(game, sizeof(game), "the game's texture not read (%s)", picture.gameNot ? picture.gameNot : "it couldn't be mapped");
++	OOVR_LOGF("Picture check, %s eye, swapchain %d (%ux%u, copy %llu, %.1f s after it was made): %s, the swapchain image after "
++	          "the copy %d/%d (mean/brightest of 255)",
++	    eye == XruEyeLeft ? "left" : "right", picture.chain, picture.width, picture.height, (unsigned long long)picture.copies,
++	    picture.age, game, imageMean, imageTop);
++	return true;
++}
++
+ void DX11Compositor::InvokeCubemap(const vr::Texture_t* textures)
+ {
+ 	if (!CheckCreateSwapChain(&textures[0], nullptr, true, false))
+diff --git a/OpenOVR/Compositor/dx11compositor.h b/OpenOVR/Compositor/dx11compositor.h
+index 6e1bb94..ee1c6ff 100644
+--- a/OpenOVR/Compositor/dx11compositor.h
++++ b/OpenOVR/Compositor/dx11compositor.h
+@@ -2,6 +2,8 @@
+ 
+ #include "dxcompositor.h"
+ 
++#include <chrono>
++
+ class DX11Compositor : public Compositor {
+ public:
+ 	DX11Compositor(ID3D11Texture2D* td);
+@@ -64,6 +66,30 @@ protected:
+ 	std::vector<ID3D11RenderTargetView*> swapchain_rtvs;
+ 	std::vector<ID3D11Texture2D*> resolvedMSAATextures;
+ 
++	// The picture check: a 16x16 grid of the game's texture and of the swapchain image after the copy, read back without
++	// waiting, into the log. Taken on the first copy into a new swapchain, a second after it and every 10 s after that.
++	// PS5XR's own picture line ("game drew") reads the same image on the Vulkan side, so a black headset says which link
++	// lost the picture: the game, this copy, or the way to the runtime (752: black after the swapchains were made again).
++	struct PictureRead {
++		ComPtr<ID3D11Texture2D> game, image; ///< 16x16 staging textures in the game's and in the swapchain's format
++		DXGI_FORMAT gameFormat = DXGI_FORMAT_UNKNOWN, imageFormat = DXGI_FORMAT_UNKNOWN;
++		bool pending = false;
++		const char* gameNot = nullptr; ///< Why the game's texture wasn't read
++		int chain = 0, step = 0;
++		uint32_t width = 0, height = 0;
++		uint64_t copies = 0;
++		double age = 0;
++	} picture;
++	int chainsMade = 0; ///< Swapchains this compositor made
++	uint64_t chainCopies = 0; ///< Copies into the current one
++	int picStep = 0; ///< Reads taken of the current one
++	int picLoggedClass = -1; ///< 0 dark, 1 lit: what the last logged read showed
++	int picRebuildLines = 0;
++	std::chrono::steady_clock::time_point chainMadeAt, picTakenAt, picLoggedAt;
++	void PictureCheck(ID3D11Texture2D* game, UINT gameSub, const D3D11_TEXTURE2D_DESC& gameDesc, const D3D11_BOX& gameArea,
++	    const char* gameNot, ID3D11Texture2D* image, XruEye eye);
++	bool PictureLog(XruEye eye);
++
+ 	struct DxgiFormatInfo {
+ 		/// The different versions of this format, set to DXGI_FORMAT_UNKNOWN if absent.
+ 		/// Both the SRGB and linear formats should be UNORM.

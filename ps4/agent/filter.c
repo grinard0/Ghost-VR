@@ -61,13 +61,12 @@ static struct {
   float sharp, fxaa, smooth; /* this frame's; smooth = the setting, fxaa its strength */
   u8 *mem; /* the shader, then the slots */
   u8 *tmp; /* the copy of one eye picture */
-  u64 tmp_size;
-  u32 pitch, h, tile; /* the eye pictures the copy was made for */
+  u64 tmp_size, no_room; /* no_room: a copy of this many bytes wasn't to be had */
   u32 seq, accounted, failed, off;
   u32 neyes; /* the eye pictures filtered this frame: 1 for a texture both eyes share */
   /* the 10 s report */
   u64 report_at, cal_cpu, cal_gpu, done_cpu, done_gpu;
-  u32 n, n_gpu, skipped_late, skipped_busy, waited;
+  u32 n, n_gpu, skipped_late, skipped_busy, skipped_large, waited;
   u64 s_wait, s_gpu, gpu_max;
 } g_f;
 
@@ -139,11 +138,43 @@ static u32 build(struct slot *s, u32 seq) {
   return barrier(cb, n, label, seq * 8 + 4);
 }
 
+/* what a copy of an eye picture takes: its own pitch, rows to 256 for the tiles */
+static u64 copy_bytes(const u32 *t) {
+  const u32 h = ((t[2] >> 14) & 0x3fff) + 1, pitch = ((t[4] >> 13) & 0x3fff) + 1;
+  return (u64)pitch * ((h + 255) & ~255u) * 4;
+}
+
+/* Room for a copy of this eye picture. A game may change its pictures' size as it runs, by how busy the GPU is: Blood &
+ * Truth goes from 960x1088 to 1920x2160 in 50 steps. The copy used to be for the first frame's size only and every other
+ * size went out as it was, so the sharpening came and went in the picture (747: 19 to 896 of 900 frames in 10 s). The copy
+ * takes each frame's own layout (view), so only its bytes count. Twice as much as asked for when it has to grow, up to a
+ * 1920x2160 picture's, so a game that climbs step by step takes memory a few times, not fifty (it can't be given back while
+ * the GPU may read it). */
+#define COPY_USUAL (18ull << 20)
+static int copy_room(const u32 *t) {
+  const u64 need = copy_bytes(t);
+  if (need <= g_f.tmp_size)
+    return 0;
+  if (g_f.no_room && need >= g_f.no_room)
+    return -1;
+  u64 size = need * 2 < COPY_USUAL ? need * 2 : need > COPY_USUAL ? need : COPY_USUAL;
+  u8 *p = vr2_dalloc(size, 0x200000);
+  if (!p)
+    size = need, p = vr2_dalloc(size, 0x200000);
+  if (!p) {
+    g_f.no_room = need;
+    LOG("filter: no memory for a copy of %lu MB: pictures that large are left as they are", need >> 20);
+    return -1;
+  }
+  LOG("filter: the game's eye pictures have grown to %ux%u: a copy of %lu MB", (t[2] & 0x3fff) + 1,
+      ((t[2] >> 14) & 0x3fff) + 1, size >> 20);
+  g_f.tmp = p, g_f.tmp_size = size;
+  return 0;
+}
+
 static int setup(const u32 *t) {
-  /* the copy: an eye picture's size, layout and tiling (its pitch, rows to 256 for the tiles) */
-  u32 h = ((t[2] >> 14) & 0x3fff) + 1, pitch = ((t[4] >> 13) & 0x3fff) + 1;
-  g_f.pitch = pitch, g_f.h = h, g_f.tile = (t[3] >> 20) & 0x1f;
-  g_f.tmp_size = (u64)pitch * ((h + 255) & ~255u) * 4;
+  const u32 pitch = ((t[4] >> 13) & 0x3fff) + 1;
+  g_f.tmp_size = copy_bytes(t);
   g_f.mem = vr2_dalloc(SHADER_SPACE + NSLOT * sizeof(struct slot), 0x10000);
   g_f.tmp = g_f.mem ? vr2_dalloc(g_f.tmp_size, 0x200000) : 0;
   if (!g_f.tmp) {
@@ -183,12 +214,12 @@ static void report(u64 now) {
   u64 avg = g_f.n_gpu ? g_f.s_gpu / g_f.n_gpu : 0;
   LOG("filter: %u frames sharpened %u%%, FXAA %u%% in the last 10 s; the GPU took %lu ticks a "
       "frame (longest %lu, %lu ticks a second: %lu us), %u waited for the game's GPU (%lu us "
-      "on average), %u left alone as it wasn't done in %u us, %u as the filter was still busy",
+      "on average), %u left alone as it wasn't done in %u us, %u as the filter was still busy, %u as too large for the copy",
       g_f.n, (u32)(g_f.sharp * 100 + 0.5f), (u32)(g_f.fxaa * 100 + 0.5f), avg, g_f.gpu_max,
       gpu_hz, gpu_hz ? avg * 1000000 / gpu_hz : 0, g_f.waited,
       g_f.waited ? g_f.s_wait / g_f.waited : 0, g_f.skipped_late, WAIT_GAME_US,
-      g_f.skipped_busy);
-  g_f.n = g_f.n_gpu = g_f.waited = g_f.skipped_late = g_f.skipped_busy = 0;
+      g_f.skipped_busy, g_f.skipped_large);
+  g_f.n = g_f.n_gpu = g_f.waited = g_f.skipped_late = g_f.skipped_busy = g_f.skipped_large = 0;
   g_f.s_wait = g_f.s_gpu = g_f.gpu_max = 0;
   g_f.report_at = now + 10000000;
 }
@@ -218,27 +249,32 @@ void filter_frame(const struct vr_frame *f, u32 vw, u32 vh) {
     LOG("filter: sharpening %u%%, FXAA %u%% (%s)", (u32)(g_f.sharp * 100 + 0.5f), (u32)(g_f.fxaa * 100 + 0.5f),
         g_f.smooth >= 2 ? "quality" : "console");
   report(now);
-  /* both eye pictures as the copy was made for: 2D, 32 bits a pixel (8_8_8_8 or 2_10_10_10),
-   * the same pitch, height and tiling, one mip level, no array slice; the drawn part a group at
-   * least */
+  /* both eye pictures as the copy can hold them: 2D, 32 bits a pixel (8_8_8_8 or 2_10_10_10),
+   * one mip level, no array slice, the same size, pitch and tiling for both; the drawn part a group
+   * at least */
   if (f->layer[0].kind == LAYER_SCREEN)
     return; /* a flat picture (2D screen): left as it is */
   const u32 *t = f->layer[0].tsharp[0];
   u32 tw = (t[2] & 0x3fff) + 1, th = ((t[2] >> 14) & 0x3fff) + 1;
+  const u32 pitch = ((t[4] >> 13) & 0x3fff) + 1, tile = (t[3] >> 20) & 0x1f;
   for (int eye = 0; eye < 2; eye++) {
     const u32 *e = f->layer[0].tsharp[eye];
     u32 dfmt = (e[1] >> 20) & 0x3f;
     if ((dfmt != 10 && dfmt != 9) || (e[3] >> 28) != 9 || (e[5] & 0x1fff) != 0 ||
         ((e[3] >> 12) & 0xff) != 0 ||
-        ((e[4] >> 13) & 0x3fff) + 1 != g_f.pitch || ((e[2] >> 14) & 0x3fff) + 1 != g_f.h ||
-        ((e[3] >> 20) & 0x1f) != g_f.tile || (e[2] & 0x3fff) + 1 != tw) {
+        ((e[4] >> 13) & 0x3fff) + 1 != pitch || ((e[2] >> 14) & 0x3fff) + 1 != th ||
+        ((e[3] >> 20) & 0x1f) != tile || (e[2] & 0x3fff) + 1 != tw) {
       static u32 logged;
       if (logged++ < 4)
-        LOG("filter: %s eye picture not as the copy was made for (format %u type %u slice %u "
+        LOG("filter: %s eye picture not one the copy can hold, or unlike the left one (format %u type %u slice %u "
             "pitch %u tiling %u): left alone", eye ? "right" : "left", dfmt, e[3] >> 28,
             e[5] & 0x1fff, ((e[4] >> 13) & 0x3fff) + 1, (e[3] >> 20) & 0x1f);
       return;
     }
+  }
+  if (copy_room(t) != 0) {
+    g_f.skipped_large++;
+    return;
   }
   /* one texture for both eyes: filtered once, all of it */
   g_f.neyes = f->layer[0].tsharp[0][0] == f->layer[0].tsharp[1][0] &&

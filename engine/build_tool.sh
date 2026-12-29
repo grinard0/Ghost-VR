@@ -15,14 +15,17 @@ jxr_src=($jxr/image/sys/{adapthuff,image,strcodec,strPredQuant,strTransform,perf
          $jxr/jxrgluelib/{JXRGlue,JXRMeta,JXRGluePFC,JXRGlueJxr}.c)
 jxr_flags=(-I$jxr -I$jxr/common/include -I$jxr/image/sys -I$jxr/jxrgluelib -D__ANSI__ -DDISABLE_PERF_MEASUREMENT
            -include $jxr/prelude.h)
+# 7-Zip's C code (public domain) for gv_unpack7z.c: a 7z unpacked as it is read, outside the app's heap
+lzma=third_party/lzma
+lzma_src=(gv_unpack7z.c $lzma/{7zArcIn,7zBuf,7zCrc,7zCrcOpt,7zDec,7zStream,Bcj2,Bra,Bra86,CpuArch,Delta,LzmaDec,Lzma2Dec}.c)
 if [[ $what != ps5 ]]; then
-    cc -std=gnu11 -O2 -Wall -Wextra -Ithird_party "${jxr_flags[@]}" -w ${GV_TOOL_CFLAGS:-} gv_tool.c "${jxr_src[@]}" -o "${GV_TOOL_OUT:-out/gv-tool}"
+    cc -std=gnu11 -O2 -Wall -Wextra -Ithird_party "${jxr_flags[@]}" -w ${GV_TOOL_CFLAGS:-} gv_tool.c "${jxr_src[@]}" "${lzma_src[@]}" -o "${GV_TOOL_OUT:-out/gv-tool}"
 fi
 if [[ $what != mac ]]; then
     sdk=$(python3 ../tools/helper_sdk.py)
     export LLVM_CONFIG=${LLVM_CONFIG:-/opt/homebrew/opt/llvm@18/bin/llvm-config}
     export PS5_CLANG=${PS5_CLANG:-/opt/homebrew/opt/llvm@18/bin/clang}
-    "$sdk/bin/prospero-clang" -std=gnu11 -O2 -DGV_CONSOLE=1 -Ithird_party "${jxr_flags[@]}" -w gv_tool.c "${jxr_src[@]}" \
+    "$sdk/bin/prospero-clang" -std=gnu11 -O2 -DGV_CONSOLE=1 -Ithird_party "${jxr_flags[@]}" -w gv_tool.c "${jxr_src[@]}" "${lzma_src[@]}" \
         -lkernel_sys -lSceUserService -lSceSystemService -lSceAppInstUtil -o out/gv-tool.elf
     "$sdk/bin/prospero-strip" out/gv-tool.elf 2>/dev/null || true
     python3 ../tools/helper_fw.py out/gv-tool.elf

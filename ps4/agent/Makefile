@@ -8,12 +8,12 @@ CFLAGS := -target x86_64-unknown-freebsd12 -ffreestanding -fno-builtin -nostdlib
 	-fno-unwind-tables -mno-red-zone -std=gnu11 -fno-omit-frame-pointer -I../../core
 SRCS := core.c table.c defaults.c hmd.c vrtracker.c camera.c move.c system.c sense.c vr.c vr2.c \
 	compose.c gen1.c ps5compat.c mirror.c video.c exitlog.c np_score.c netlog.c waitprof.c aim.c hand.c mods.c \
-	filter.c gaze.c menu.c feel.c comfort.c buttons.c perf.c made.c engine.c graphics.c astro.c astro_pads.c astro_head.c astro_aniso.c calib.c standin.c heapwhere.c dc128.c dc128_gpu.c dc128_car.c dc128_look.c dc128_wheel.c dc128_pro.c
+	filter.c gaze.c menu.c feel.c comfort.c buttons.c perf.c made.c engine.c graphics.c astro.c astro_pads.c astro_head.c astro_aniso.c calib.c standin.c heapwhere.c reuse.c dc128.c dc128_gpu.c dc128_car.c dc128_look.c dc128_wheel.c dc128_pro.c
 # the payload's shader translator, for libSceVrHand's shaders (hand.c)
 OBJS := $(SRCS:%.c=build/%.o) build/gvr_stats.o build/psvr1_optics.o build/rdna2gcn.o build/dc128_tramp.o
 CORE := ../../core
 HDRS := agent.h psvr1.h vr.h vr2.h hooks_decl.h nids_gen.h hooks.inc defaults.inc imports.inc \
-	mirror_gcn.h mirror_nv12_gcn.h compose_gcn.h strips_gcn.h strips.h screen_view.h filter_gcn.h made_gcn.h made_plan.h made_out.h warp.h \
+	mirror_gcn.h mirror_nv12_gcn.h compose_gcn.h strips_gcn.h strips.h screen_view.h filter_gcn.h spots_gcn.h made_gcn.h made_plan.h made_out.h warp.h \
 	$(wildcard $(CORE)/*.h) $(wildcard *.h) $(CORE)/fw/firmware.h dc128.h dc128_cam.h dc128_pm4.h dc128_car.h dc128_look.h dc128_pace.h dc128_pad.h dc128_wheel.h dc128_sites.h dc128_rec.h dc128_gcn.h
 
 all: build/agent.elf
@@ -41,6 +41,10 @@ strips_gcn.h: ../gpu/strips.c ../gpu/compose.c $(CORE)/look.h ../tools/gcn_cc.py
 # the eye pictures' filter (sharpen, FXAA: filter.c), from AstroBotVR2's tools/gpu/filter.c
 filter_gcn.h: ../gpu/filter.c $(CORE)/look.h ../tools/gcn_cc.py
 	python3 ../tools/gcn_cc.py ../gpu/filter.c $@ k_filter_gcn
+
+# places of an eye picture before and after it is read (reuse.c)
+spots_gcn.h: ../gpu/spots.c ../tools/gcn_cc.py
+	GCN_ENTRY=spots_main python3 ../tools/gcn_cc.py ../gpu/spots.c $@ k_spots_gcn
 
 # made pictures (frame generation: made.c), a shader for each pass
 made_gcn.h: ../gpu/made.c ../tools/gcn_cc.py

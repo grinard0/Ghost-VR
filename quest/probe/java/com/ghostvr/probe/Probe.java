@@ -77,7 +77,9 @@ public final class Probe extends NativeActivity {
         });
         step("appops", () -> {
             AppOpsManager ops = getSystemService(AppOpsManager.class);
-            if (ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, 1, getPackageName()) != AppOpsManager.MODE_ALLOWED) throw new IllegalStateException("not allowed");
+            // asked as a game asks, with its own uid: Android answers "default" for what the player hasn't granted
+            int mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), getPackageName());
+            if (mode != AppOpsManager.MODE_ALLOWED && mode != AppOpsManager.MODE_DEFAULT) throw new IllegalStateException("mode " + mode);
         });
         step("media session", () -> {
             MediaSession session = new MediaSession(this, "probe");

@@ -6,6 +6,7 @@
 
 #include "perf.h"
 #include "psvr2.h"
+#include "xr_cost.h"
 
 /* one composed frame, with the numbers of the one before it (ms; < 0: not measured) */
 typedef struct {
@@ -26,6 +27,14 @@ void perf_look(prf_numbers *out);                   /* the numbers it shows */
 bool perf_new(void);                                /* the numbers changed since the last perf_draw */
 int perf_rows(void);                                /* how high its picture is now */
 int perf_draw(uint8_t *rgba, int pitch);            /* the picture; back: perf_rows() */
+
+/* Where a frame's time goes (xr_cost.h), in the log 20 s after a session's output starts and every minute from there:
+ * cost_at at a call's start and end (FC_WAIT_IN ...), on the thread that makes it; cost_add in xrEndFrame what it spent
+ * handing work to the GPU (FC_HAND) and waiting for it (FC_GPU); cost_behind how long the GPU was still at the game's. */
+void cost_at(int point);
+void cost_add(int what, uint64_t us);
+void cost_behind(float ms);
+extern unsigned cost_first_s, cost_every_s;
 
 /* The console's temperatures, clock and (power: also) power. xr_sensors.c on the console; nothing elsewhere. */
 void perf_sensors(prf_sensors *out, bool power);

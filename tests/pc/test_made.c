@@ -6,6 +6,8 @@
  *   test_made scenes <w> <h> [tenbit]   made pictures against the exact answer; a cut is seen
  *   test_made live <dir> <hz> [turbo|turns|heldup]  a whole session with a game of its own, every refresh looked at; dir: its vr.ini's
  *   test_made bench <w> <h>    the GPU's time for a pair, the older picture already taken in (as while playing)
+ *   test_made slow <dir> <5|7>  Frame generation with a game slower than its buffers have refreshes for, on a headset whose
+ *                              times move away as Hmd2's do (739); 5 or 7 output buffers
  *   test_made short <dir> -     Frame generation 2x on a console without room for its buffers (707): the log says which
  *                              memory was short, the performance view says "off: memory", the game plays on without them
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -546,7 +548,7 @@ static void play_frame(swapchain *sc, unsigned work_us, int turn)
     end_frame_of((swapchain *const[2]){sc, sc}, (const uint32_t[2]){0, 1}, (const XrView *const[2]){&views_in[0], &views_in[1]});
 }
 
-typedef struct { double real, made, again, off, worst, torn, apart, behind, lead; } played;
+typedef struct { double real, made, again, off, worst, torn, apart, behind, lead, frames; } played; /* frames: the game's, shown or not */
 /* Plays `settle` seconds, then `secs` that count: pictures a second of each kind, and how far off the disc was (its mean
  * and worst tenth, in parts of the picture's width). */
 static played play(swapchain *sc, double settle, double secs, unsigned work_us)
@@ -565,7 +567,7 @@ static played play(swapchain *sc, double settle, double secs, unsigned work_us)
     const double t = (double)(psvr2_now_us() - t0) / 1e6;
     frames_counts(&b);
     played p = {(double)(b.real - a.real) / t, (double)(b.made - a.made) / t, (double)(b.again - a.again) / t, 0, 0, 0, 0, 0};
-    p.lead = leads ? lead_us / leads : 0;
+    p.lead = leads ? lead_us / leads : 0, p.frames = leads / t;
     int n = 0, over = 0;
     if (turns_kind || turns_at_once) { /* how far behind the pictures are, all by the same */
         double least = 1e9;
@@ -636,6 +638,7 @@ static int live(const char *dir, const char *hz, const char *what)
     setenv("PW_PS5XR_WARP", "0", 1);
     settings(dir, turns_run ? "eyes = 1\n" : held_run ? "turbo = 1\n" : turbo_run ? "turbo = 1\nframes = 2\n" : "frames = 1\n"); /* what has to be there from the start on */
     g_null.paced = 1;
+    cost_every_s = 2; /* the log's lines, a minute apart otherwise */
     exact_timers();
     vk_init();
     xr_init();
@@ -753,6 +756,17 @@ static int live(const char *dir, const char *hz, const char *what)
         CHECK(b.made - a.made <= 2, "%d made across turns", (int)(b.made - a.made));
     }
     printf("  GPU %.2f ms for one made picture at %ux%u an eye\n", (double)b.gpu_ms, live_w, live_h);
+    /* the log has what the parts of that work take (Crisis Zone VR 764: "8.1 ms GPU", and not of what); held up, the
+     * game has Turbo alone and nothing is made */
+    static char log[65536];
+    ps5xr_log_tail(log, sizeof log);
+    const char *parts = NULL;
+    for (const char *p = log; (p = strstr(p, " (on average made small ")); p++)
+        parts = p;
+    float part[3] = {-1, -1, -1};
+    CHECK(held_run || (parts && sscanf(parts, " (on average made small %f, the motion %f, drawn %f)", &part[0], &part[1], &part[2]) == 3 && part[0] >= 0 &&
+          part[1] >= 0 && part[2] >= 0 && part[0] + part[1] + part[2] > 0), "the parts of a made picture in the log: %.60s", parts ? parts : "none");
+    printf("  of it made small %.2f, the motion %.2f, drawn %.2f\n", (double)part[0], (double)part[1], (double)part[2]);
     /* and the session ends with its thread gone, every refresh answered */
     const int before = g_null.submits + g_null.repeats;
     XR(xrDestroySession(ss));
@@ -839,10 +853,76 @@ static int short_of_memory(const char *dir)
     return failures != 0;
 }
 
+/* Report 739 (RE2, 1.4.12, "fg doesnt sems to do much"): Frame generation on auto with memory for 5 output buffers of 7, "up to
+ * 2 refreshes a frame of the game's", and the game at 34.1 ms a frame, four of them. "made pictures: a second 26.9 of the
+ * game's, 0.0 made, 2.4 shown again; 0 cuts, 135 late": the headset's thread came by 293 times in 10 s, not 1200 ("refreshes
+ * 1200 handed 293"), and a game held to no beat was told the first refresh its picture could make, with no room before it
+ * for a made one. Two reports of the same round whose games were held to 2 to 4 refreshes had 47.7 and 70 made a second
+ * and all 1200. */
+static int slow(const char *dir, int buffers)
+{
+    char log[600], line[1200], want[60];
+    snprintf(log, sizeof log, "%s/log.txt", dir);
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    if (!freopen(log, "w", stderr))
+        return 2;
+    setenv("PW_PS5XR_VR_DIR", dir, 1);
+    setenv("PW_PS5XR_REFRESH", "120", 1);
+    setenv("PW_PS5XR_WARP", "0", 1);
+    settings(dir, "frames = 1\n");
+    g_null.paced = g_null.hmd2 = 1;
+    cost_every_s = 2;
+    exact_timers();
+    vk_init();
+    g_null.dmem_asks = buffers - OUT_BUFFERS + 1;
+    xr_init();
+    snprintf(want, sizeof want, "%d output buffers, ", buffers);
+    CHECK(in_file(log, "made pictures on", line, sizeof line) && strstr(line, want), "%d buffers: %s", buffers, line);
+    swapchain sc = make_swapchain(VK_FORMAT_R8G8B8A8_UNORM, GAME_W, GAME_H, 2, 0);
+    live_w = g_null.eye_w, live_h = g_null.eye_h;
+    back_ = calloc((size_t)GAME_W * GAME_H, 4);
+    const double H = 120, P = 1e6 / H;
+    /* a: refreshes a frame of the game's works, about half a refresh of the test's own comes on top; made: pictures made for
+     * each of them with 5 and 7 buffers */
+    static const struct { const char *name, *set; double a; int made[2]; double off; } c[] = {
+        {"4.1 refreshes a frame", "frames = 1\n", 4.09, {1, 3}, 0.008},
+        {"the same, ahead", "frames = 1\nmadeway = 1\n", 4.09, {2, 3}, 0.008}, /* the game's own is on show: room for one more */
+        {"2.5 refreshes a frame", "frames = 1\n", 2.5, {1, 1}, 0.008},
+        {"5.2 refreshes a frame", "frames = 1\n", 5.2, {1, 3}, 0.008},
+        {"4.1 refreshes, switched off", "frames = 0\n", 4.09, {0, 0}, 1},
+    };
+    for (size_t i = 0; i < sizeof c / sizeof *c; i++) {
+        settings(dir, c[i].set);
+        double rate = 1e6 / (c[i].a * P + 6000); /* what the game did before (739's fix), and does with it switched off */
+        if (buffers > 5 && c[i].a < 4 && rate > H / 4 * 0.95)
+            rate = H / 4 * 0.95; /* room for a beat: auto may hold it to one of 4 refreshes (sess_cadence, by its slowest frames) */
+        const int each = c[i].made[buffers > 5];
+        played p;
+        bool good = false;
+        for (int tries = 0; tries < 3 && !good; tries++) {
+            g_null.ahead_sum = g_null.ahead_n = 0;
+            p = play(&sc, 1.5, 1.5, (unsigned)(c[i].a * P));
+            good = p.frames > rate && p.made >= p.frames * each * 0.85 && p.real + p.made + p.again > H * 0.95 && p.off < c[i].off;
+        }
+        printf("  %-28s %.0f frames, real %.0f, made %.0f, again %.0f a second; the disc off by %.2f px in 1000, a frame starts %.1f refreshes ahead, the headset's times are %.1f ms off\n",
+               c[i].name, p.frames, p.real, p.made, p.again, p.off * 1000, p.lead / P, g_null.ahead_sum / g_null.ahead_n / 1e3);
+        CHECK(p.real + p.made + p.again > H * 0.95, "%s: %.0f pictures for %.0f refreshes", c[i].name, p.real + p.made + p.again, H);
+        CHECK(p.frames > rate, "%s: %.1f of the game's a second, alone it does %.1f", c[i].name, p.frames, rate);
+        CHECK(p.made >= p.frames * each * 0.85, "%s: %.1f made a second for %.1f of the game's, not %d each", c[i].name, p.made, p.frames, each);
+        CHECK(p.off < c[i].off, "%s: the disc is %.2f thousandths off", c[i].name, p.off * 1000);
+        CHECK(p.torn == 0, "%s: %.0f pictures changed while the headset had them", c[i].name, p.torn);
+    }
+    XR(xrDestroySession(ss));
+    printf("test_made slow, %d buffers: %s\n", buffers, failures ? "FAILED" : "all ok");
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4)
         return 2;
+    if (!strcmp(argv[1], "slow"))
+        return slow(argv[2], atoi(argv[3]));
     if (!strcmp(argv[1], "short"))
         return short_of_memory(argv[2]);
     if (!strcmp(argv[1], "live"))

@@ -97,6 +97,7 @@ struct Space {
 struct ActionSet {
 	Instance* inst;
 	std::string name;
+	bool attached = false; // as PS5XR: once attached, a set stays attached (a second attach adds, never detaches)
 };
 struct Action {
 	ActionSet* set;
@@ -1004,7 +1005,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrPathToString(XrInstance, XrPath p, uin
 
 static XRAPI_ATTR XrResult XRAPI_CALL s_xrCreateActionSet(XrInstance inst, const XrActionSetCreateInfo* info, XrActionSet* out)
 {
-	*out = (XrActionSet) new ActionSet{ (Instance*)inst, info->actionSetName };
+	*out = (XrActionSet) new ActionSet{ (Instance*)inst, info->actionSetName, false };
 	return XR_SUCCESS;
 }
 
@@ -1138,6 +1139,10 @@ static Source action_source(const XrActionStateGetInfo* info, bool* bound)
 
 static XRAPI_ATTR XrResult XRAPI_CALL s_xrSuggestInteractionProfileBindings(XrInstance, const XrInteractionProfileSuggestedBinding* b)
 {
+	// GVR_STUB_SUGGEST_MS: each suggestion takes this long, outside the lock (OpenComposite suggests one profile after
+	// another between making its legacy actions and attaching them: a slower runtime widens that window, 746)
+	if (const char* ms = getenv("GVR_STUB_SUGGEST_MS"))
+		Sleep((DWORD)atoi(ms));
 	std::lock_guard<std::recursive_mutex> l(g_lock);
 	if (b->interactionProfile >= g_paths.size() || g_paths[b->interactionProfile] != "/interaction_profiles/oculus/touch_controller")
 		return XR_SUCCESS;
@@ -1169,8 +1174,25 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrAttachSessionActionSets(XrSession sess
 		return XR_ERROR_ACTIONSETS_ALREADY_ATTACHED;
 	}
 	logf("xrAttachSessionActionSets: %u sets%s", info->countActionSets, s->attached ? " (again, on the running session)" : "");
+	for (uint32_t i = 0; i < info->countActionSets; i++)
+		((ActionSet*)info->actionSets[i])->attached = true;
 	s->attached = true;
 	return XR_SUCCESS;
+}
+
+// As PS5XR (xr_input.c state_slot, u_GetActionStatePose, haptic, x_SyncActions): an action whose set isn't attached to
+// the session yet answers XR_ERROR_ACTIONSET_NOT_ATTACHED, which OpenComposite's OOVR_FAILED_XR_ABORT turns into the
+// "OpenXR Call failed, aborting" box (/gvr 746: a second game thread read the legacy actions before their attach).
+static volatile LONG g_unattached_reads;
+static bool unattached(XrAction a, const char* call)
+{
+	std::lock_guard<std::recursive_mutex> l(g_lock);
+	const Action* act = (const Action*)a;
+	if (!act || act->set->attached)
+		return false;
+	if (InterlockedIncrement(&g_unattached_reads) <= 5)
+		logf("%s: action '%s' in set '%s', not attached: XR_ERROR_ACTIONSET_NOT_ATTACHED", call, act->name.c_str(), act->set->name.c_str());
+	return true;
 }
 
 static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetCurrentInteractionProfile(XrSession sess, XrPath, XrInteractionProfileState* st)
@@ -1182,10 +1204,17 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetCurrentInteractionProfile(XrSession
 	return XR_SUCCESS;
 }
 
-static XRAPI_ATTR XrResult XRAPI_CALL s_xrSyncActions(XrSession sess, const XrActionsSyncInfo*)
+static XRAPI_ATTR XrResult XRAPI_CALL s_xrSyncActions(XrSession sess, const XrActionsSyncInfo* info)
 {
 	std::lock_guard<std::recursive_mutex> l(g_lock);
 	auto* s = (Session*)sess;
+	for (uint32_t i = 0; info && i < info->countActiveActionSets; i++) {
+		const ActionSet* set = (const ActionSet*)info->activeActionSets[i].actionSet;
+		if (set && !set->attached) {
+			logf("xrSyncActions: set '%s' not attached: XR_ERROR_ACTIONSET_NOT_ATTACHED", set->name.c_str());
+			return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+		}
+	}
 	if (s->attached && s->profileSent)
 		sync_sources();
 	if (stub_profile() && s->attached && !s->profileSent) {
@@ -1203,6 +1232,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrSyncActions(XrSession sess, const XrAc
 
 static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStateBoolean(XrSession, const XrActionStateGetInfo* info, XrActionStateBoolean* st)
 {
+	if (unattached(info->action, "xrGetActionStateBoolean"))
+		return XR_ERROR_ACTIONSET_NOT_ATTACHED;
 	bool bound;
 	const Source s = action_source(info, &bound);
 	st->currentState = s.down;
@@ -1214,6 +1245,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStateBoolean(XrSession, const
 
 static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStateFloat(XrSession, const XrActionStateGetInfo* info, XrActionStateFloat* st)
 {
+	if (unattached(info->action, "xrGetActionStateFloat"))
+		return XR_ERROR_ACTIONSET_NOT_ATTACHED;
 	bool bound;
 	const Source s = action_source(info, &bound);
 	st->currentState = s.value;
@@ -1223,8 +1256,10 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStateFloat(XrSession, const X
 	return XR_SUCCESS;
 }
 
-static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStateVector2f(XrSession, const XrActionStateGetInfo*, XrActionStateVector2f* st)
+static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStateVector2f(XrSession, const XrActionStateGetInfo* info, XrActionStateVector2f* st)
 {
+	if (unattached(info->action, "xrGetActionStateVector2f"))
+		return XR_ERROR_ACTIONSET_NOT_ATTACHED;
 	st->currentState = { 0, 0 };
 	st->changedSinceLastSync = XR_FALSE;
 	st->lastChangeTime = 0;
@@ -1232,8 +1267,10 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStateVector2f(XrSession, cons
 	return XR_SUCCESS;
 }
 
-static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStatePose(XrSession, const XrActionStateGetInfo*, XrActionStatePose* st)
+static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetActionStatePose(XrSession, const XrActionStateGetInfo* info, XrActionStatePose* st)
 {
+	if (unattached(info->action, "xrGetActionStatePose"))
+		return XR_ERROR_ACTIONSET_NOT_ATTACHED;
 	st->isActive = XR_FALSE;
 	return XR_SUCCESS;
 }
@@ -1252,8 +1289,10 @@ static XRAPI_ATTR XrResult XRAPI_CALL s_xrGetInputSourceLocalizedName(XrSession,
 	return XR_SUCCESS;
 }
 
-static XRAPI_ATTR XrResult XRAPI_CALL s_xrApplyHapticFeedback(XrSession, const XrHapticActionInfo*, const XrHapticBaseHeader* h)
+static XRAPI_ATTR XrResult XRAPI_CALL s_xrApplyHapticFeedback(XrSession, const XrHapticActionInfo* info, const XrHapticBaseHeader* h)
 {
+	if (unattached(info->action, "xrApplyHapticFeedback"))
+		return XR_ERROR_ACTIONSET_NOT_ATTACHED;
 	// what PS5XR and the OpenXR spec refuse
 	const auto* v = (const XrHapticVibration*)h;
 	const bool trigger_code = v->frequency <= -100000.0f && v->frequency > -200000.0f;

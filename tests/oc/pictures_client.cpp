@@ -9,6 +9,9 @@
 //   copies    618: two copies of openvr_api.dll, VR started in one and asked for in the other
 //   asks      690: a game that draws both eyes in one texture and asks about the eyes and the hands, as Borderlands 2 VR
 //             might (its crosshair 20 degrees to the right); OpenComposite's log has to say what it asked and was told
+//   resize    752 (Time Machine VR, black headset with sound): both eyes in one texture, sent one frame at a bigger size and
+//             then at the old size again, so OpenComposite makes its swapchains three times; the game goes on drawing
+//   resize-black  the same, then the game draws black: OpenComposite's picture check has to tell the two apart
 //   placed    692: overlays on the head (Unreal 4's face-locked stereo layers), on a hand and in the other universe, each
 //             drawn where SteamVR draws it, and their places in OpenComposite's log (Gal*Gun 2: "menus too close")
 // Prints CHECK lines and CLIENT PASS / CLIENT FAIL (n). The overlays' pixels are read by the stub runtime (GVR_STUB_QUADS).
@@ -557,6 +560,62 @@ static void asks(vr::IVRSystem* sys)
 	check(side > -0.77f && side < -0.75f, "the game gets the right stick as far as it is pushed", buf);
 }
 
+// 752: OpenComposite's log showed 4426x2213, one frame at 5312x2656, then 4426x2213 again; here the same ratio smaller
+static void resize(bool black)
+{
+	ID3D11Texture2D* both[2] = {};
+	ID3D11RenderTargetView* view[2] = {};
+	for (int k = 0; k < 2; k++) {
+		D3D11_TEXTURE2D_DESC d{};
+		d.Width = k ? 320 : 264, d.Height = k ? 160 : 132, d.MipLevels = d.ArraySize = 1, d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		d.SampleDesc.Count = 1, d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		dev->CreateTexture2D(&d, nullptr, &both[k]);
+		dev->CreateRenderTargetView(both[k], nullptr, &view[k]);
+	}
+	static const float kNone[4] = { 0, 0, 0, 1 };
+	int f = 0, resized = -1;
+	ULONGLONG back = 0; // when the old size came back
+	// lit for 60 frames at the first size (OpenComposite starts its session again on the first, which takes seconds), one
+	// frame at the bigger one, then the first again for 2.5 s
+	while (true) {
+		const ULONGLONG now = GetTickCount64();
+		const int k = f == 60 ? 1 : 0;
+		if (k)
+			resized = f;
+		else if (resized >= 0 && !back)
+			back = now;
+		if (back && now - back >= 2500)
+			break;
+		vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
+		vr::VRCompositor()->WaitGetPoses(poses, vr::k_unMaxTrackedDeviceCount, nullptr, 0);
+		D3D11_TEXTURE2D_DESC d;
+		both[k]->GetDesc(&d);
+		const bool dark = black && back;
+		if (dark)
+			ctx->ClearRenderTargetView(view[k], kNone);
+		else { // left half red, right half green
+			std::vector<uint32_t> px((size_t)d.Width * d.Height);
+			for (UINT y = 0; y < d.Height; y++)
+				for (UINT x = 0; x < d.Width; x++)
+					px[(size_t)y * d.Width + x] = x < d.Width / 2 ? 0xff0000ffu : 0xff00ff00u;
+			ctx->UpdateSubresource(both[k], 0, nullptr, px.data(), d.Width * 4, 0);
+		}
+		for (int e = 0; e < 2; e++) {
+			vr::Texture_t tex = { both[k], vr::TextureType_DirectX, vr::ColorSpace_Auto };
+			vr::VRTextureBounds_t b = { e ? 0.5f : 0.0f, 0.0f, e ? 1.0f : 0.5f, 1.0f };
+			vr::VRCompositor()->Submit(e == 0 ? vr::Eye_Left : vr::Eye_Right, &tex, &b);
+		}
+		vr::VRCompositor()->PostPresentHandoff();
+		f++;
+	}
+	char buf[96];
+	snprintf(buf, sizeof(buf), "%d frames, the bigger one at frame %d", f, resized);
+	check(resized > 0 && f > resized + 10, black ? "both eyes in one texture, a frame at a bigger size, then black at the old one"
+	                                              : "both eyes in one texture, a frame at a bigger size, then the old one again", buf);
+	for (int k = 0; k < 2; k++)
+		view[k]->Release(), both[k]->Release();
+}
+
 int main(int argc, char** argv)
 {
 	setvbuf(stdout, nullptr, _IONBF, 0);
@@ -600,6 +659,8 @@ int main(int argc, char** argv)
 		state();
 	else if (mode == "asks")
 		asks(sys);
+	else if (mode == "resize" || mode == "resize-black")
+		resize(mode == "resize-black");
 	else if (mode == "window" || mode == "still")
 		window(mode == "window");
 	else {

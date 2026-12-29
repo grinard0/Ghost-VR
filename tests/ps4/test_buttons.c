@@ -243,6 +243,21 @@ int main(int argc, char **argv) {
   EXPECT("a controller that went off: nothing stayed on", !moves(LEFT));
   map(NULL);
 
+  /* a game that takes Move 0 as the left hand (Megaton Rainfall 771, profile 0x0: Move 0 was the right Sense controller,
+   * "left is right and right is left"): PROFILE_MOVE_SWAP from the game's data gives it the left one, all of it */
+  C.b[0] = SQU, C.pull[0] = 90, C.b[1] = CIR, moves(0);
+  EXPECT("profile 0: Move 0 is the right controller", g_mv_now[0].buttons == MOVE_BTN_CIRCLE && fabsf(fabsf(g_mv_now[0].accelerometer[0]) - 2) < 1e-6f &&
+         move_side_of_handle(MOVE_HANDLE_BASE) == 1 && move_side_of_handle(MOVE_HANDLE_BASE + 1) == 0);
+  g_profile = PROFILE_MOVE_SWAP, moves(0);
+  EXPECT("PROFILE_MOVE_SWAP: Move 0 is the left controller, its buttons as they are, its motion and trigger",
+         g_mv_now[0].buttons == (MOVE_BTN_SQUARE | MOVE_BTN_T) && g_mv_now[0].trigger == 90 && fabsf(fabsf(g_mv_now[0].accelerometer[0]) - 1) < 1e-6f &&
+         g_mv_now[1].buttons == MOVE_BTN_CIRCLE && fabsf(fabsf(g_mv_now[1].accelerometer[0]) - 2) < 1e-6f);
+  EXPECT("and its place and light", move_side_of_handle(MOVE_HANDLE_BASE) == 0 && move_side_of_handle(MOVE_HANDLE_BASE + 1) == 1);
+  h_sceMoveSetVibration(MOVE_HANDLE_BASE, 200);
+  EXPECT("and its rumble", C.motor[0] == 200 && !C.motor[1]);
+  h_sceMoveSetVibration(MOVE_HANDLE_BASE, 0);
+  C.b[0] = C.b[1] = 0, C.pull[0] = 0, g_profile = 0, moves(0);
+
   /* swapped hands with two Moves */
   set(VRSET_HANDS, 1);
   moves(0);

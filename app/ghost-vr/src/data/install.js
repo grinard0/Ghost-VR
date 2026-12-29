@@ -18,7 +18,7 @@ import {gameData} from './entry.js';
 import {UEVR_BASE, UEVR_BUILD, UEVR_PROFILE, UEVR_WHOSE, isOwnDownload, isUevrProfile, profileUrl, setupOf, uevrPack, uevrPicked, uploadedAt,
   withIni, withTopSettings} from './uevr.js';
 import {isArchive, keeps, modRecipe, pickAsset, recipeExe, takes} from './mods.js';
-import {OPENVR_0911, dotnetProgram, is32Bit, publishTile, removeTile, unityVrArg, hmdArgFor, syncUevrProfile, uevrDpadOnce, uevrFrameLagOnce, writeUevrScripts} from './tiles.js';
+import {OPENVR_0911, dotnetProgram, is32Bit, publishTile, refreshQuestTile, removeTile, unityVrArg, hmdArgFor, syncUevrProfile, uevrDpadOnce, uevrFrameLagOnce, writeUevrScripts} from './tiles.js';
 import {syncEyes} from './eyes.js';
 import {syncFirstPerson} from './firstperson.js';
 import {syncGraphics} from './graphics.js';
@@ -64,9 +64,27 @@ function dropReceipts(folder) {
   for (const entry of list(folder)) if (entry.name.startsWith('.ps5-react')) FileSystem.remove(`${folder}/${entry.name}`);
 }
 
+// PS5 React unpacks in the app and shares its heap, so it refuses an archive whose decoders would hold more than 64 MiB
+// at once ("This archive needs more memory to extract than the console app can use."). A 7z it refuses goes to gv-tool,
+// a process of its own, which unpacks it as it reads it (engine/gv_unpack7z.c). 7-Zip's ultra setting is such a 7z:
+// OptiScaler's own release, LZMA2 with a 64 MiB dictionary over BCJ2, was refused five times (report 769).
+const OUTGROWS_APP = /needs more memory to extract/;
+const is7z = file => { try { return Archives.inspect([file]).kind === '7z'; } catch { return false; } };
+async function extract(job, source, destination, maxBytes, onBytes = null) {
+  try {
+    await follow(job, Archives.extract({sources: [source], destination, maxBytes}), onBytes && (snap => onBytes(snap.written)));
+    return;
+  } catch (error) {
+    if (!OUTGROWS_APP.test(String(error?.message || error)) || !is7z(source)) throw error;
+  }
+  clear(destination);
+  const done = await tool('unpack7z', {from: source, to: destination, limit: maxBytes}, {onProgress: bytes => onBytes?.(bytes)});
+  note(`unpack: ${baseOf(source)} by Ghost VR’s tool (too big for the app’s own), ${done.files} files, ${Math.round(done.memory / 2 ** 20)} MiB to decode`);
+}
+
 export async function unzip(job, source, destination) {
   clear(destination);
-  await follow(job, Archives.extract({sources: [source], destination, maxBytes: 8 * 1024 ** 3}));
+  await extract(job, source, destination, 8 * 1024 ** 3);
   dropReceipts(destination);
 }
 
@@ -116,9 +134,7 @@ async function unpack(job, game, file, report) {
     report('unpack', 1);
     return destination;
   }
-  await follow(job, Archives.extract({sources: [file], destination, maxBytes: 1024 ** 4}), snap => {
-    report('unpack', 0, {bytes: snap.written});
-  });
+  await extract(job, file, destination, 1024 ** 4, bytes => report('unpack', 0, {bytes}));
   dropReceipts(destination);
   for (const sidecar of [file, `${file}.complete`, `${file}.resume`]) {
     if (FileSystem.exists(sidecar)) FileSystem.remove(sidecar);
@@ -1257,6 +1273,20 @@ function readGameFile(root) {
   try { return JSON.parse(FileSystem.readFile(`${root}/${GAME_FILE}`)); } catch { return null; }
 }
 
+/** What Ghost VR put in a game's folder: its own record there, or the tile's when the app closed between the two (tiles.js
+ * publishTile), so Remove takes everything back and a second Add keeps the tile. */
+function folderRecord(root) {
+  const own = readGameFile(root);
+  if (own) return own;
+  for (const entry of list(GAMES)) {
+    try {
+      const record = JSON.parse(FileSystem.readFile(`${GAMES}/${entry.name}/game.json`));
+      if (record?.dir === root) return record;
+    } catch { /* not a finished tile */ }
+  }
+  return null;
+}
+
 /** The whole job. report(step, progress, extra) moves the queue's display along. */
 export async function runInstall(job, game, report) {
   let root;
@@ -1271,7 +1301,7 @@ export async function runInstall(job, game, report) {
   }
   // Detection reads the game's own files: one Ghost VR put there (UEVR's openxr_loader.dll beside the
   // program) would look like the game's own VR on a reinstall.
-  const earlier = readGameFile(root);
+  const earlier = folderRecord(root);
   const ours = new Set((earlier?.files || []).filter(file => !file.original).map(file => `${root}/${file.path}`));
   const own = path => list(path).filter(entry => !ours.has(`${path}/${entry.name}`));
   const several = game.t === 'quest' ? [] : gamesInside(root, own, game.k, path => readGameFile(path)?.key || null);
@@ -1455,14 +1485,15 @@ export async function runInstall(job, game, report) {
   if (record.tile) syncFirstPerson(record.tile);   // a player's third-person view kept over a reinstall
   FileSystem.writeFile(`${root}/${GAME_FILE}`, `${JSON.stringify(record, null, 2)}\n`, {sync: true});
   FileSystem.chmod(`${root}/${GAME_FILE}`, 0o666);
+  // a Quest game's links to its expansion files and data folders (queststorage.js), there for its first start
+  if (record.tile && found.method === 'quest') refreshQuestTile(record.tile);
   return record;
 }
 
 /** Takes back what Ghost VR put beside a game in a folder that stays: the originals return. */
-export function restoreFolder(root) {
-  const record = readGameFile(root);
+export function restoreFolder(root, record = folderRecord(root)) {
   if (!record) return;
-  for (const file of [...record.files].reverse()) {
+  for (const file of [...(record.files || [])].reverse()) {
     const target = `${root}/${file.path}`;
     // A file of the game's that Ghost VR moved (a Quest APK, in beside its data) goes back.
     if (file.moved) {
@@ -1483,9 +1514,10 @@ export function restoreFolder(root) {
 export async function runRemove(job, game, report) {
   const {path, tile, source} = job.detail;
   report('remove', 0.1);
+  const record = folderRecord(path);   // before the tile's own goes
   if (tile) await removeTile(tile);
   report('remove', 0.6);
-  if (source === 'folder') restoreFolder(path);
-  else await tool('rmtree', {path: readGameFile(path)?.home || `${DATA_DIR}/pc/${folderFor(game)}`});
+  if (source === 'folder') restoreFolder(path, record);
+  else await tool('rmtree', {path: record?.home || `${DATA_DIR}/pc/${folderFor(game)}`});
   report('remove', 1);
 }

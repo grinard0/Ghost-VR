@@ -680,8 +680,11 @@ int compose_frame(const struct vr_frame *f, const struct compose_target *t,
   u32 seq = ++g_c.seq;
   u32 ndw = build(cb, (u64)g_c.mem + shader_at(way), s, consts, groups, (u64)label, seq);
   __asm__ volatile("mfence" ::: "memory");
+  reuse_before(f);
   u64 t0 = now_us();
   int rc = gen1_submit_acb(cb, ndw);
+  if (rc == 0)
+    reuse_after(label, seq);
   int done = 0;
   for (int i = 0; rc == 0 && i < 400 && !(done = *label == seq); i++)
     vr2_nap(50);

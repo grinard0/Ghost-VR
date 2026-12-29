@@ -28,7 +28,7 @@
 Every Venture version's exe has its own table in BUILDS, keyed by its sha256: the offsets are that build's, and an
 exe with no table is refused. A newer Venture (tools/upstream/venture_check.py) gets a table of its own with the same
 changes found in its code, minus any the new version no longer needs; the older tables stay, so their builds can be
-made again. SITES and CODE are 0.2.5.1's, CODE_0323 is 0.3.2.3's, CODE_0324 is 0.3.2.4's.
+made again. SITES and CODE are 0.2.5.1's, CODE_0323 is 0.3.2.3's, CODE_0324 is 0.3.2.4's, CODE_0341 is 0.3.4.1's.
 """
 import hashlib
 import os
@@ -75,6 +75,17 @@ CODE_0324 = {
     0x0E67B30: CODE[0x0D3ACF0],
 }
 
+# 0.3.4.1: xrPollEvent (0x140ffb7f0, the function that names guest.xrPollEvent) is compiled the other way round: the null
+# check, then a jump each to the refusal (0x140ffb982, ebp = XR_ERROR_VALIDATION_FAILURE) for the type and for next, and
+# the event queue straight after them. Both jumps go, so it falls through. The source is still 0.3.2.4's check
+# (openxr.cpp xrPollEvent). sync_fd_chain: the same leaf function, byte for byte, at 0x140eaee20 (sync_fd.cpp unchanged).
+# Arena still Venture's own (reserve_arena unchanged).
+CODE_0341 = {
+    0x0FFACB0: ("833b10" "0f85c9000000" "48837b0800" "0f85be000000", "833b10" "660f1f440000" "48837b0800" "660f1f440000",
+                "xrPollEvent: take the buffer as it comes"),
+    0x0EAE230: CODE[0x0D3ACF0],
+}
+
 
 def main(src, dst):
     data = bytearray(open(src, "rb").read())
@@ -110,6 +121,7 @@ BUILDS = {
     "34d08e88317bc7c4f0a2d3204c301ce06fb8804fa01866eaefb2c185b7339bdf": {"version": "0.2.5.1", "sites": SITES, "code": CODE},
     "e54a5cb006fcab62175b422cedd05380970e9e2c550d095d9e93487fab7d438e": {"version": "0.3.2.3", "sites": {}, "code": CODE_0323},
     "7ae07f7f3be51cab87d12086cbab1b8d3924a0810eb7fcce7e8beac355634bdc": {"version": "0.3.2.4", "sites": {}, "code": CODE_0324},
+    "116f429d09bf81e317813f29e7ee13db21a9686da338e0d0e127ae0439b65d5f": {"version": "0.3.4.1", "sites": {}, "code": CODE_0341},
 }
 
 if __name__ == "__main__":

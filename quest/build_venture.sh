@@ -11,11 +11,14 @@
 #     APK conversion in the game's JVM, the portable block cache off (jitmap/jitmap.c, jitmap/convert.c;
 #     cache off: research/09-smp-launch-hook.md), a Quest 3 eye size (VENTURE_RESOLUTION), and the
 #     app's Meta sign-in copied into each tile's Venture accounts (app data/meta.js), a working-set answer Wine lacks
-#     (workingset.c), Android/obb for Java code where Venture's link can't be made (obbview.c), and the Java side of a
-#     start with no first frame in the log (stall.c)
+#     (workingset.c), a game's cache kept in the tile's prefix (VENTURE_ISOLATED_GAME_CACHE), Android/obb for Java code where Venture's link can't be made (obbview.c), the Java side of a
+#     start with no first frame in the log (stall.c), and what a slow game's threads are doing (look.c)
 #   - java/ghostvr-quest.jar: Venture's converter steps run in-process (java/com/venture/dex)
 #   - venture-framework.jar: the Android classes Venture has no version of, from Android's own API files, so a
 #     game that names one starts instead of stopping on NoClassDefFoundError (android/FillAndroid.java)
+#   - venture-framework.jar and venture-framework-2d.jar: a game's restart of its own process keeps the whole intent of a
+#     declared activity, its categories, data and type too, where Venture refused it (android/ColdRestart.java,
+#     android/cold/ColdIntent.java): a 2D panel starting its VR activity the way Meta documents (report 773)
 #   - layoutlib/: Venture's Android 2D component (0.3.0 on: Android views, menus and set-up pages), pinned in
 #     upstream.json. Venture's launcher downloads it when an app first needs it; a tile has no launcher, so it is staged
 #     where venture-runtime.exe looks first (src/common/layoutlib_component.cpp find: <bin>/layoutlib/layoutlib.jar).
@@ -68,7 +71,7 @@ android_api 32 a7a6e062b68acdb0a9faa09045bd06c38ca6f7ecb3a3c9aa6697394f51433355
 
 # the shim and the converter jar
 (cd "$here/jitmap" && x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type \
-  -Iinclude -I"$jdk/include" -s -shared -o ghostvr_jitmap.dll jitmap.c convert.c workingset.c obbview.c stall.c)
+  -Iinclude -I"$jdk/include" -s -shared -o ghostvr_jitmap.dll jitmap.c convert.c workingset.c obbview.c stall.c look.c)
 classes=$work/gvq && rm -rf "$classes" && mkdir -p "$classes"
 "$jdk/bin/javac" --release 21 -nowarn -cp "$src/java/dex/classes:$src/java/asm/asm.jar" -d "$classes" \
   "$here"/java/com/venture/dex/*.java
@@ -78,8 +81,15 @@ classes=$work/gvq && rm -rf "$classes" && mkdir -p "$classes"
 fill=$work/fill && rm -rf "$fill" && mkdir -p "$fill/tool" "$fill/rt"
 "$jdk/bin/javac" -nowarn -cp "$src/java/asm/asm.jar" -d "$fill/tool" "$here/android/FillAndroid.java"
 "$jdk/bin/javac" --release 17 -nowarn -cp "$src/venture-framework.jar" -d "$fill/rt" "$here"/android/com/ghostvr/android/*.java
-"$jdk/bin/java" -cp "$src/java/asm/asm.jar:$fill/tool" FillAndroid "$src/venture-framework.jar" "$fill/framework.jar" \
+"$jdk/bin/java" -cp "$src/java/asm/asm.jar:$fill/tool" FillAndroid "$src/venture-framework.jar" "$fill/filled.jar" \
   "$work/android-36.txt" "$work/android-32.txt" --absent "$fill/rt"
+# a restart keeps the intent, in both framework jars (the 2D panel's process writes it, the VR activity's reads it)
+mkdir -p "$fill/cold"
+"$jdk/bin/javac" -nowarn -cp "$src/java/asm/asm.jar" -d "$fill/tool" "$here/android/ColdRestart.java"
+"$jdk/bin/javac" --release 17 -nowarn -cp "$src/venture-framework.jar" -d "$fill/cold" "$here"/android/cold/*.java
+"$jdk/bin/java" -cp "$src/java/asm/asm.jar:$fill/tool" ColdRestart "$fill/filled.jar" "$fill/framework.jar" "$fill/cold"
+[[ -f $src/venture-framework-2d.jar ]] &&
+  "$jdk/bin/java" -cp "$src/java/asm/asm.jar:$fill/tool" ColdRestart "$src/venture-framework-2d.jar" "$fill/framework-2d.jar" "$fill/cold"
 "$jdk/bin/javac" -nowarn -cp "$src/java/asm/asm.jar:$fill/framework.jar" -d "$fill/tool" "$here/android/check/CheckAndroid.java"
 "$jdk/bin/java" -Xverify:all -cp "$src/java/asm/asm.jar:$fill/tool:$fill/framework.jar" CheckAndroid \
   "$src/venture-framework.jar" "$fill/framework.jar" ${ANDROID_JAR:+"$ANDROID_JAR"}
@@ -97,6 +107,7 @@ layoutlib_note=""
 cp "$here/jitmap/ghostvr_jitmap.dll" "$out/"
 cp "$work/ghostvr-quest.jar" "$out/java/"
 cp "$fill/framework.jar" "$out/venture-framework.jar"
+[[ -f $fill/framework-2d.jar ]] && cp "$fill/framework-2d.jar" "$out/venture-framework-2d.jar"
 [[ -d $work/layoutlib/layoutlib ]] && cp -R "$work/layoutlib/layoutlib" "$out/layoutlib"
 cat > "$out/GHOSTVR-BUILD.txt" <<EOF
 $build
@@ -104,10 +115,12 @@ Venture $version (github.com/Villagers654/Venture, GPL-3.0) for Ghost VR on the 
 Source of the changes: quest/ in Ghost VR's repository (github.com/theghostonline1/Ghost-VR):
 venture_patch.py (venture-runtime.exe: $exe_changes),
 jitmap/ (ghostvr_jitmap.dll, which also turns off the portable block cache: VENTURE_JIT_PTC=0, sets a Quest 3 eye size:
-VENTURE_RESOLUTION=2064x2208 with VENTURE_EYE_SCALE=off, gives Venture the Ghost VR app's Meta sign-in, answers the
+VENTURE_RESOLUTION=2064x2208 with VENTURE_EYE_SCALE=off, keeps a game's cache in the tile's prefix:
+VENTURE_ISOLATED_GAME_CACHE=1, gives Venture the Ghost VR app's Meta sign-in, answers the
 working-set query Wine lacks, gives Java code Android/obb where Venture can't link it, and logs the Java side of a stall), java/
 (ghostvr-quest.jar, from Venture's own ApkCache.java) and android/ (venture-framework.jar: the Android classes Venture
-has none of, made from Android's API files, AOSP prebuilts/sdk, Apache-2.0).
+has none of, made from Android's API files, AOSP prebuilts/sdk, Apache-2.0; and in it and venture-framework-2d.jar, a
+game's restart of its own process keeps the whole intent of a declared activity: android/ColdRestart.java).
 ${layoutlib_note}Venture's source for this version: https://github.com/Villagers654/Venture/tree/$tag
 Venture-windows64.zip sha256 $got
 EOF

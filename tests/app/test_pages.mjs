@@ -211,6 +211,8 @@ test('a download’s error in words, ours left as it is', () => {
   said('Downloads.enqueue /data/x: No space left on device', 'The drive is full');
   said('Http.request: Could not resolve host: x.y', 'The server wasn’t found. Check the console’s internet');
   said('Downloads.enqueue: Operation timed out', 'The server took too long to answer');
+  said('Archives.extract /data/x: Not enough memory to extract.', 'Ghost VR is short of memory. Close it and open it again, then try once more');
+  said('Archives.extract /data/x: This archive needs more memory to extract than the console app can use.', 'Ghost VR can’t unpack this archive. Unpack it on a computer, then add the folder');
   said('Archives.extract /data/x: something new', 'It stopped before it was done');
   said('Pick the folder with the game’s exe.', 'Pick the folder with the game’s exe');
   said('', ''); said(null, '');

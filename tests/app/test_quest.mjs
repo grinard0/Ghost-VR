@@ -56,7 +56,7 @@ const url = name => pathToFileURL(join(stubs, name)).href;
 writeFileSync(join(stubs, 'core.mjs'), `export const FileSystem = globalThis.__gvFs, Archives = globalThis.__gvArchives,
   Downloads = globalThis.__gvDownloads, Http = globalThis.__gvHttp, Platform = {OS: 'test'};`);
 writeFileSync(join(stubs, 'state.mjs'), 'export const DATA_DIR = globalThis.__gvData, note = text => globalThis.__gvNotes.push(text);');
-writeFileSync(join(stubs, 'tiles.mjs'), "export const OPENVR_0911 = /(^|\\/)OpenVRv0\\.9\\.11(\\/|$)/i; export const dotnetProgram = async () => null; export const is32Bit = async path => { try { return (await globalThis.__gvTool('api', {path})).machine === 0x14c; } catch { return false; } }; export const writeUevrScripts = () => 0, uevrDpadOnce = () => false, uevrFrameLagOnce = () => false, syncUevrProfile = async (...a) => globalThis.__gvSync?.(...a), unityVrArg = () => '', hmdArgFor = (method, args) => args, publishTile = async () => 'FAKE79010', removeTile = async () => {};");
+writeFileSync(join(stubs, 'tiles.mjs'), "export const OPENVR_0911 = /(^|\\/)OpenVRv0\\.9\\.11(\\/|$)/i; export const dotnetProgram = async () => null; export const is32Bit = async path => { try { return (await globalThis.__gvTool('api', {path})).machine === 0x14c; } catch { return false; } }; export const writeUevrScripts = () => 0, uevrDpadOnce = () => false, uevrFrameLagOnce = () => false, syncUevrProfile = async (...a) => globalThis.__gvSync?.(...a), unityVrArg = () => '', hmdArgFor = (method, args) => args, publishTile = async () => 'FAKE79010', removeTile = async () => {}, refreshQuestTile = title => (globalThis.__gvQuestTiles ||= []).push(title);");
 writeFileSync(join(stubs, 'launchfile.mjs'), "export const cleanArgs = text => String(text ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 500);");
 writeFileSync(join(stubs, 'engine.mjs'), 'export const tool = (verb, args) => globalThis.__gvTool(verb, args);');
 writeFileSync(join(stubs, 'steam.mjs'), 'export const downloadApp = async () => {}, steamState = () => ({signedIn: false}), ownsApp = () => true, verifiedOwned = async () => globalThis.__gvOwned ?? null;');
@@ -100,9 +100,30 @@ expect('plan.json: the APK and its OBB, with their sizes', JSON.stringify(plan.f
   {kind: 'apk', name: 'base.apk', size: sizeOf('base.apk')},
   {kind: 'obb', name: 'main.1065.org.khronos.openxr.hello_xr.vulkan.obb', size: sizeOf('main.1065.org.khronos.openxr.hello_xr.vulkan.obb')}]));
 expect('the record lists plan.json as ours', record.files.some(file => file.path === 'plan.json' && !file.original));
+// 757: links laid only at the app's next start, so the first starts copied every expansion file behind a black screen
+expect('757: the new tile\'s links are laid at once, after its record', globalThis.__gvQuestTiles?.join() === 'FAKE79010' &&
+  existsSync(join(folder, 'ghostvr.json')));
+// 12-28: Ghost VR closed as Home showed the tile (the game was started from there), before the folder's own record: the
+// tile's says what it is, so the game isn't added a second time and Remove still knows what was put beside it
+{
+  const own = join(folder, 'ghostvr.json'), kept = text(own), home = join(globalThis.__gvData, 'games/FAKE79010');
+  mkdirSync(home, {recursive: true});
+  writeFileSync(join(home, 'game.json'), JSON.stringify({...record, tile: 'FAKE79010'}));
+  rmSync(own);
+  const again = await runInstall({source: 'folder', state: 'running', detail: {path: folder}}, GAME, () => {});
+  expect('closed before the folder\'s record: adding again keeps the tile and its files', again.tile === 'FAKE79010'
+    && again.files.some(file => file.path === 'plan.json' && !file.original) && existsSync(own));
+  rmSync(own);
+  restoreFolder(folder);
+  expect('and Remove takes back what was put there', !existsSync(join(folder, 'plan.json')) && existsSync(join(folder, 'base.apk')));
+  rmSync(home, {recursive: true});
+  cpSync(join(here, 'samples/quest-apk'), folder, {recursive: true});
+  writeFileSync(join(folder, 'plan.json'), JSON.stringify(plan));
+  writeFileSync(own, kept);
+}
 expect('the version recorded', record.version === '1.1.65');
 const entry = makeEntry(GAME, {...record, tile: 'FAKE79010'}, '/data/ghostvr/runtime');
-expect('the tile starts Venture with the game folder', entry.dir === '/data/ghostvr/runtime/venture-0324' &&
+expect('the tile starts Venture with the game folder', entry.dir === '/data/ghostvr/runtime/venture-0341' &&
   entry.exe === 'venture-runtime.exe' && entry.args.includes(`--game "Z:${folder.replace(/\//g, '\\')}"`));
 expect('entry.ini says quest', entryIni(entry).includes('method = quest'));
 writeFileSync(join(folder, 'plan.json'), '{"source":"meta","package":"org.khronos.openxr.hello_xr.vulkan","files":[{"kind":"apk","name":"base.apk"}]}\n');

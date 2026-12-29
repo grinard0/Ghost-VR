@@ -5,7 +5,8 @@
  * the two can share: the PS5's driver has no VK_KHR_external_memory_win32. So an OpenGL session is a D3D11 one on a
  * DXVK device made here. The game draws into OpenGL textures; a released one is read into a pixel buffer, and goes
  * to the D3D11 swapchain image as the frame ends (OpenComposite's OpenGL bridge does the same for OpenVR games).
- * The copy waits for xrEndFrame because it waits for the GPU: with both eyes asked for by then it waits once.
+ * The copy waits for xrEndFrame because it waits for the GPU: with both eyes asked for by then it waits once. A few
+ * threads share the copying (copycrew.h), and the log says once a minute what of a frame all this takes (gl_told).
  *
  * OpenGL's first row is the bottom one, D3D's the top: the copy turns the picture over, and the layers' rectangles,
  * which an OpenGL game measures from the bottom, are turned with it.
@@ -15,6 +16,7 @@
 #ifndef WINEOPENXR_GL_H
 #define WINEOPENXR_GL_H
 #include <GL/gl.h>
+#include "copycrew.h"
 
 enum {
     GLX_READ_FRAMEBUFFER = 0x8CA8, GLX_READ_FRAMEBUFFER_BINDING = 0x8CAA, GLX_COLOR_ATTACHMENT0 = 0x8CE0,
@@ -216,6 +218,36 @@ static void gl_read(gl_chain *g, const XrSwapchainCreateInfo *info, uint32_t ind
     g->pending = TRUE, g->index = index;
 }
 
+/* What the pictures' way through the CPU took since the log last said it (performance counter ticks, bytes). */
+static struct { LONG64 gpu, copy, hand, bytes, from; LONG frames, threads; } gl_took;
+static LONG64 ticks(void)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+/* a frame's pictures are all copied: once a minute, the log's line */
+static LONG64 gl_told_every = 60;
+static void gl_told(void)
+{
+    LARGE_INTEGER f;
+    const LONG64 now = ticks();
+    QueryPerformanceFrequency(&f);
+    if (!gl_took.from)
+        gl_took.from = now;
+    gl_took.frames++;
+    if (now - gl_took.from < gl_told_every * f.QuadPart)
+        return;
+    const double ms = 1000.0 / (double)f.QuadPart / gl_took.frames;
+    wlog("frame cost: the OpenGL game's pictures take %.1f ms of each of %ld frames: %.1f waiting for the GPU to draw them, "
+         "%.1f copying %.1f MB (%ld threads), %.1f until D3D11 has them",
+         (double)(gl_took.gpu + gl_took.copy + gl_took.hand) * ms, gl_took.frames, (double)gl_took.gpu * ms,
+         (double)gl_took.copy * ms, (double)gl_took.bytes / gl_took.frames / 1048576.0, gl_took.threads, (double)gl_took.hand * ms);
+    memset(&gl_took, 0, sizeof gl_took);
+    gl_took.from = now;
+}
+
 /* the asked pixels into the D3D11 image, the right way up */
 static BOOL gl_write(gl_chain *g, const XrSwapchainCreateInfo *info, ID3D11DeviceContext *ctx, ID3D11Texture2D *image)
 {
@@ -223,15 +255,19 @@ static BOOL gl_write(gl_chain *g, const XrSwapchainCreateInfo *info, ID3D11Devic
     const uint8_t *pixels;
     GLint pack = 0;
     BOOL ok = FALSE;
+    LONG64 t0 = ticks(), t1;
     glf.GetIntegerv(GLX_PIXEL_PACK_BUFFER_BINDING, &pack);
     glf.BindBuffer(GLX_PIXEL_PACK_BUFFER, g->pbo);
     pixels = glf.MapBufferRange(GLX_PIXEL_PACK_BUFFER, 0, (ptrdiff_t)(layer_bytes * info->arraySize), GLX_MAP_READ_BIT);
+    gl_took.gpu += (t1 = ticks()) - t0;
     for (uint32_t layer = 0; pixels && layer < info->arraySize; layer++) {
         D3D11_MAPPED_SUBRESOURCE to;
         if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)g->staging, layer, D3D11_MAP_WRITE, 0, &to)))
             break;
-        for (uint32_t y = 0; y < info->height; y++)
-            memcpy((uint8_t *)to.pData + (size_t)y * to.RowPitch, pixels + layer_bytes * layer + (size_t)(info->height - 1 - y) * row, row);
+        gl_took.hand += (t0 = ticks()) - t1;
+        gl_took.threads = crew_copy(to.pData, (ptrdiff_t)to.RowPitch, pixels + layer_bytes * (layer + 1) - row, -(ptrdiff_t)row, row,
+                                    (LONG)info->height);
+        gl_took.copy += (t1 = ticks()) - t0, gl_took.bytes += (LONG64)layer_bytes;
         ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)g->staging, layer);
         ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)image, layer * info->mipCount, 0, 0, 0,
                                                   (ID3D11Resource *)g->staging, layer, NULL);
@@ -240,6 +276,7 @@ static BOOL gl_write(gl_chain *g, const XrSwapchainCreateInfo *info, ID3D11Devic
     if (pixels)
         glf.UnmapBuffer(GLX_PIXEL_PACK_BUFFER);
     glf.BindBuffer(GLX_PIXEL_PACK_BUFFER, (GLuint)pack);
+    gl_took.hand += ticks() - t1;
     return ok;
 }
 

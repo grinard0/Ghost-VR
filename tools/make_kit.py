@@ -19,6 +19,7 @@ FILES = {RT + 'psvr2.c': 'src/psvr2.c', RT + 'psvr2.h': 'src/psvr2.h', RT + 'vr_
          'core/gaze.h': 'src/gaze.h', 'core/sense_seen.h': 'src/sense_seen.h', 'core/sense_use.h': 'src/sense_use.h',
          'core/dmem_holders.h': 'src/dmem_holders.h',   # mac/psvr2_null.h's direct memory stand-in uses its types (693)
          'core/standin.h': 'src/standin.h',             # psvr2.c's stand-in headset for console runs (CONSOLE-RUNS.md)
+         RT + 'xr_glide.h': 'src/xr_glide.h',           # and how that one walks and moves its hands
          'core/fw/firmware.h': 'firmware/firmware.h', 'tests/pc/psvr2_null.c': 'mac/psvr2_null.c',
          'tests/pc/psvr2_null.h': 'mac/psvr2_null.h', 'kit/src/gv_modlog.h': 'src/gv_modlog.h',
          'kit/sample/hello_vr.c': 'sample/hello_vr.c', 'kit/Makefile': 'Makefile', 'kit/LOG.md': 'LOG.md'}

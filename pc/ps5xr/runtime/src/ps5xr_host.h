@@ -73,4 +73,9 @@ typedef uint32_t(XRAPI_PTR *PFN_xrTextureLimitPS5XR)(void);
 #define PS5XR_ADDRESS_NAME "xrAddressPS5XR"
 typedef uint64_t(XRAPI_PTR *PFN_xrAddressPS5XR)(uint64_t addr, uint64_t kind, char *out, uint64_t cap);
 
+/* Given out by xrGetInstanceProcAddr as "xrMemoryLeftPS5XR": the console's largest free direct memory block in bytes,
+ * UINT64_MAX when not known. For the census of the game's own memory (pc/wineopenxr/pe/memnote.h, HL:A 744). */
+#define PS5XR_MEMORY_LEFT_NAME "xrMemoryLeftPS5XR"
+typedef uint64_t(XRAPI_PTR *PFN_xrMemoryLeftPS5XR)(void);
+
 #endif

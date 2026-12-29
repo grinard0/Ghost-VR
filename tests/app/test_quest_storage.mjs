@@ -25,7 +25,7 @@ globalThis.__gv = {data, notes: [], blind: new Set(), fs: {
 writeFileSync(join(temp, 'queststorage.mjs'), readFileSync(join(here, '../../app/ghost-vr/src/data/queststorage.js'), 'utf8')
   .replace("import {FileSystem} from '@ps5-react/core';", 'const FileSystem = globalThis.__gv.fs;')
   .replace("import {DATA_DIR, note} from './state.js';", 'const DATA_DIR = globalThis.__gv.data, note = text => globalThis.__gv.notes.push(text);'));
-const {refreshQuestStorage, questTile, questFolders, LINK_TABLE, MAX_LINKS, FILE_LINKS, SMALL_FILE} = await import(pathToFileURL(join(temp, 'queststorage.mjs')).href);
+const {refreshQuestStorage, questTile, questFolders, dataLinks, LINK_TABLE, MAX_LINKS, FILE_LINKS, SMALL_FILE} = await import(pathToFileURL(join(temp, 'queststorage.mjs')).href);
 
 const refs = process.env.KIT012_SRC || join(here, '../../../pcvr/refs/kit012-src');
 const lookup = join(temp, 'lookup');
@@ -149,10 +149,11 @@ rmSync(`${data}/meta/account`, {force: true});
   bytes(`${fight}/.obb/.obb-d9623c9b7253`, SMALL_FILE); put(`${fight}/.obb/local.lock`, ''); put(`${fight}/.obb/.obb-mine`, 'x');
   refreshQuestStorage(['FAKE79013'], prefixes);
   expect('half a copy goes, nothing else does', !existsSync(`${fight}/.obb/.obb-d9623c9b7253`) && existsSync(`${fight}/.obb/local.lock`) && existsSync(`${fight}/.obb/.obb-mine`));
-  // a copy that was finished stays; a game update has another name and another size
+  // a copy that was finished gives way to the link (757: Venture copied it again a day later); a game update has another
+  // name and another size
   rmSync(`${view}/${LINK_TABLE}`); bytes(`${view}/${obb}`, SMALL_FILE * 3); put(`${fight}/.obb/local.copies.json`, JSON.stringify({[obb]: {source: [1, 2, 3, 4, 5], copy: [1, 2, 3, 4, 5]}}));
   refreshQuestStorage(['FAKE79013'], prefixes);
-  expect('a finished copy stays', statSync(`${view}/${obb}`).size === SMALL_FILE * 3 && find(`${view}/${obb}`) === `${view}/${obb}`);
+  expect('757: a finished copy gives way to the player\'s own file', find(`${view}/${obb}`) === `${fight}/${obb}`);
   bytes(`${fight}/${obb}`, SMALL_FILE * 4);
   refreshQuestStorage(['FAKE79013'], prefixes);
   expect('an older version\'s copy gives way to the new file', find(`${view}/${obb}`) === `${fight}/${obb}`);
@@ -175,10 +176,52 @@ rmSync(`${data}/meta/account`, {force: true});
   rmSync(`${fight}/.obb`, {recursive: true});
   refreshQuestStorage(['FAKE79013'], prefixes);
   const lines = readFileSync(`${view}/${LINK_TABLE}`, 'utf8').trim().split('\n');
-  expect('634: the biggest files get the links Wine can keep', lines.length === FILE_LINKS && lines[0].startsWith('scene_87_') && readFileSync(`${view}/${LINK_TABLE}`).length < 4096);
+  expect('634: the biggest files get the links Wine can keep, with those its data folders leave', dataLinks(`${prefixes}/fake79013`, 'com.fight') === 0 &&
+    lines.length === FILE_LINKS + MAX_LINKS && lines[0].startsWith('scene_87_') && readFileSync(`${view}/${LINK_TABLE}`).length < 4096);
+  expect('634: and the last of them is found', find(`${view}/${many[88 - FILE_LINKS - MAX_LINKS]}`) === `${fight}/${many[88 - FILE_LINKS - MAX_LINKS]}`);
+  // a game with data folders: theirs first, the files get the rest
+  ['Download', 'Mods', 'Saves'].forEach(name => put(`${fight}/${name}/a.txt`));
+  refreshQuestStorage(['FAKE79013'], prefixes);
+  expect('data folders take theirs out of the files\' share', dataLinks(`${prefixes}/fake79013`, 'com.fight') === 3 &&
+    readFileSync(`${view}/${LINK_TABLE}`, 'utf8').trim().split('\n').length === FILE_LINKS + MAX_LINKS - 3);
+  ['Download', 'Mods', 'Saves'].forEach(name => rmSync(`${fight}/${name}`, {recursive: true}));
   plan([]);
   refreshQuestStorage(['FAKE79013'], prefixes);
   expect('no data files: no links', !existsSync(`${view}/${LINK_TABLE}`));
+}
+// 757 Puzzling Places: 38 expansion files (9.9 GB) beside the APK. Its first starts had no links (the app laid them at its
+// next start), so Venture copied them in name order; a day later the links left out the 3 copies it had finished and the
+// 5 smallest (30 links), and Venture copied all 8 again, 47 s of black screen until the player closed it at the 8th.
+{
+  const places = `${data}/Puzzling Places v786+2.4.1 -NIF/com.RealitiesIO.puzzlingPlaces`, view = `${places}/.obb/local`, pkg = 'com.RealitiesIO.puzzlingPlaces';
+  const sizes = {'1932 Certo camera': 121631833, 'A Sunny Stroll in Barcelos': 315966806, 'A lively Christmas on Fell Street': 413001397,
+    'Biarritz Lighthouse': 210920479, 'Blue Temple': 159006577, 'Cherry Blossom': 395304269, 'Christmas on Fell Street': 412948952,
+    'Coast of Basques': 192007797, 'Cozy Corner': 347715321, 'Dance of the Damned': 413947710, 'Draculas Dinner': 158559767,
+    'Driving Home for Christmas': 367652161, 'Fortress of Amberd': 169431122, 'Garni Temple': 157378540, 'Geghard Monastery': 172342181,
+    'Holiday Special 2021': 429303552, 'Karashibori Furisode Kimono': 144514127, 'Khor Virap Monastery': 163008442,
+    'Kushi Yaki Restaurant': 144871547, 'Le Mont-Saint-Michel': 217178562, 'Lunar New Year Special 2023': 146099217,
+    'Pedley Street Arch': 187285040, 'Persian Garden': 329544863, 'Port Vieux Neighbourhood': 203785253, 'Return to Hrad Valdstejn': 359483049,
+    'Tatev Monastery': 162109687, 'The Billiards Room': 161074031, 'The Drawing Room': 159753877, 'The Football Night': 365511380,
+    'The Haunted House': 176521219, 'The Royal Wedding': 418264937, 'The Stables': 159502712, 'The Upper Vestibule': 158463313,
+    'The Wave': 176627497, 'Tiny Glade - Summer to Winter': 358203278, 'Union Pacific Railroad Car': 159350291, 'Visiting Wat Arun': 463974347,
+    'Wazir Khan Day and Night': 361362642};
+  const names = Object.keys(sizes).map(name => `${name}_Motif.obb`);
+  // the same order by size, a thousandth of each (truncate makes them sparse anyway)
+  const bytes = (path, size) => { mkdirSync(dirname(path), {recursive: true}); writeFileSync(path, ''); truncateSync(path, size); };
+  tile('FAKE79007', places, pkg);
+  bytes(`${places}/${pkg}.apk`, SMALL_FILE);
+  names.forEach(name => bytes(`${places}/${name}`, SMALL_FILE + Math.round(sizes[name.replace('_Motif.obb', '')] / 1000)));
+  writeFileSync(`${places}/plan.json`, JSON.stringify({source: 'import', package: pkg, files: [{kind: 'apk', name: `${pkg}.apk`}, ...names.map(name => ({kind: 'asset', name}))]}));
+  // what the first starts left: three whole copies in Venture's record, and half of a fourth
+  const done = ['1932 Certo camera_Motif.obb', 'A Sunny Stroll in Barcelos_Motif.obb', 'A lively Christmas on Fell Street_Motif.obb'];
+  done.forEach(name => bytes(`${view}/${name}`, statSync(`${places}/${name}`).size));
+  bytes(`${view}/Biarritz Lighthouse_Motif.obb`, 1000);
+  put(`${places}/.obb/local.copies.json`, JSON.stringify(Object.fromEntries(done.map(name => [name, {source: [1, 2, 3, 4, 5], copy: [1, 6, 3, 4, 5]}]))));
+  expect('757: its files are noted', refreshQuestStorage(['FAKE79007'], prefixes).join() === `FAKE79007 ${names.length} game files`);
+  const table = readFileSync(`${view}/${LINK_TABLE}`, 'utf8');
+  expect('757: every one of the 38 has its link, in a table Wine reads whole', table.trim().split('\n').length === 38 && Buffer.byteLength(table) < 4000);
+  expect('757: Venture finds each one the player\'s own, so it copies none', names.every(name => find(`${view}/${name}`) === `${places}/${name}`));
+  expect('757: the copies are gone, Venture\'s record stays', done.every(name => !existsSync(`${view}/${name}`)) && existsSync(`${places}/.obb/local.copies.json`));
 }
 rmSync(temp, {recursive: true, force: true});
 console.log(failed ? `${failed} failed` : `quest storage: all passed${real ? ' (through kit012\'s link code)' : ''}`);

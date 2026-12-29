@@ -924,7 +924,11 @@ float warp_strength(void)
  * within 3%, then keeps the largest that rendered. A launch with no verdict (closed early,
  * headset off) is tried once more before it counts as a failure. One line per app in
  * ps5xr-probe.txt next to ps5xr.ini: "name<TAB>rendered<TAB>failed<TAB>tried<TAB>pending".
- * ps5xr.ini render_scale > 0 sets a fixed f instead. render_cap > 0 is the largest size the learner picks, x 2000x2040
+ * ps5xr.ini render_scale > 0 sets a fixed f instead (a game page's Picture size, or a shared settings mod's, as
+ * PW_PS5XR_RENDER_SCALE), up to the size this game ran this console's memory out at: above that the learner picks, and
+ * a fixed size's launch is watched for memory like a learned one. HL:A 744 (chapter 8): a settings mod set 0.72, the
+ * record had the game run the memory out at 1440x1469, it rendered at 2448x2497, the memory ran out 80 s in with no
+ * verdict written, and the game died 130 s later. render_cap > 0 is the largest size the learner picks, x 2000x2040
  * (RE Engine games, entry.js REFW_CAP): the first launch starts there, not at the target. */
 typedef struct {
     float ok, fail, tried;
@@ -959,6 +963,8 @@ static struct {
     uint32_t w, h;
     bool decided, open; /* open: this launch's verdict is still to come */
     bool watch;         /* frames stopping now counts against this size (until the launch ends) */
+    bool mem_watch;     /* memory running out now counts against this size: a learned one or a fixed one (HL:A 744) */
+    bool fixed;         /* this launch's size is a fixed render_scale (the page's or a settings mod's) */
     uint64_t frames, frames_at, at_us;
     bool watching;
     bool told_off;      /* the headset-off stop below is logged once per stop */
@@ -1104,7 +1110,11 @@ void render_size_asked(const char *game, uint32_t ask_w, uint32_t ask_h, uint32_
     float f;
     const char *why;
     bool open = false;
-    if (fixed > 0.0f) {
+    /* A fixed size at or above the one this game ran the console's memory out at runs it out again (HL:A 744: set
+     * 2448x2497 by a settings mod, the record's 1440x1469): the learner's size instead */
+    const bool over_mem = fixed > 0.0f && r.mem && r.fail <= 1.0f && fixed + 1e-4f >= r.fail;
+    char why_fixed[160];
+    if (fixed > 0.0f && !over_mem) {
         f = fixed;
         why = "render_scale";
     } else {
@@ -1149,6 +1159,14 @@ void render_size_asked(const char *game, uint32_t ask_w, uint32_t ask_h, uint32_
             r.pending++;
             probe_write(app, &r);
         }
+        if (over_mem) {
+            uint32_t sw, sh, mw, mh;
+            probe_size(fixed, &sw, &sh);
+            probe_size(r.fail, &mw, &mh);
+            snprintf(why_fixed, sizeof why_fixed, "render_scale %.4g is %ux%u, but this game ran the console's memory out "
+                     "at %ux%u: %s", (double)fixed, sw, sh, mw, mh, why);
+            why = why_fixed;
+        }
     }
     probe_size(f, w, h);
     snprintf(probe.app, sizeof probe.app, "%s", app);
@@ -1157,7 +1175,9 @@ void render_size_asked(const char *game, uint32_t ask_w, uint32_t ask_h, uint32_
     probe.h = *h;
     probe.decided = true;
     probe.open = open;
-    probe.watch = fixed <= 0.0f;
+    probe.fixed = fixed > 0.0f && !over_mem;
+    probe.watch = !probe.fixed;
+    probe.mem_watch = true;
     probe.frames = probe.frames_at = 0;
     probe.at_us = 0;
     probe.mem_least = UINT64_MAX;
@@ -1183,6 +1203,13 @@ static uint64_t XRAPI_CALL x_AddressPS5XR(uint64_t addr, uint64_t kind, char *ou
     if (!out || !cap)
         return 0;
     return dh_address_text(out, (size_t)cap, addr, (int)kind, dh_ps5_next_map, NULL);
+}
+
+/* xrMemoryLeftPS5XR: the console's largest free direct memory block, for wineopenxr's census of the game's own memory
+ * (pc/wineopenxr/pe/memnote.h): HL:A 744's Wine held 5.4 GB that PS5XR's census could only call 'anon' */
+static uint64_t XRAPI_CALL x_MemoryLeftPS5XR(void)
+{
+    return psvr2_direct_largest_free();
 }
 
 /* xrTextureLimitPS5XR: how large a new texture may be with the memory there is left. A PC game loads its textures for a
@@ -1449,10 +1476,12 @@ static void *probe_watch(void *arg)
          * not: memory runs out the same with the headset down, and the sensor can read "off" for a whole launch that
          * was played (HL:A 499: worn 0 from open to exit, recentred, 50 fps, under 256 MB for 25 s, then DXVK's
          * allocations failed and the game was gone with nothing learned). */
-        if (probe.watch && (probe.mem_low_s >= 2 || probe.vk_low_s >= 2)) {
+        if (probe.mem_watch && (probe.mem_low_s >= 2 || probe.vk_low_s >= 2)) {
             /* The console's direct memory ran out while the game renders at this size: count it against the
-             * size whether or not frames stop (Titanic 372/373 went on drawing a black picture) */
-            probe.watch = probe.open = false;
+             * size whether or not frames stop (Titanic 372/373 went on drawing a black picture). A fixed size too:
+             * the next launch keeps under it (HL:A 744 ran 130 s on 217 MB, then died, with nothing recorded) */
+            const bool was_fixed = probe.fixed;
+            probe.watch = probe.open = probe.mem_watch = false;
             probe_rec r = {0.0f, 2.0f, 0.0f, 0, 0};
             probe_read(probe.app, &r);
             if (probe.f < r.fail)
@@ -1463,13 +1492,15 @@ static void *probe_watch(void *arg)
             r.mem = 1;
             probe_write(probe.app, &r);
             dmem_watch.forced = true;
-            XRLOG("render: \"%s\" ran %s out at %ux%u (largest free block %llu MB; graphics heap %llu of %llu MB; "
+            XRLOG("render: \"%s\" ran %s out at %ux%u%s (largest free block %llu MB; graphics heap %llu of %llu MB; "
                   "frame %lu): the next launch tries smaller",
                   probe.app, probe.mem_low_s >= 2 ? "the console's direct memory" : "its graphics memory budget", probe.w,
-                  probe.h, (unsigned long long)(largest >> 20), (unsigned long long)(vk_used >> 20),
-                  (unsigned long long)(vk_budget >> 20), (unsigned long)probe.frames);
-            probe_tell("This game ran out of console memory. Close it and start it again: Ghost VR gives it a smaller "
-                       "picture size and smaller textures next time.");
+                  probe.h, was_fixed ? ", the size set for it" : "", (unsigned long long)(largest >> 20),
+                  (unsigned long long)(vk_used >> 20), (unsigned long long)(vk_budget >> 20), (unsigned long)probe.frames);
+            probe_tell(was_fixed ? "This game ran out of console memory at the picture size set for it. Close it and start "
+                                   "it again: Ghost VR gives it a smaller picture size and smaller textures next time."
+                                 : "This game ran out of console memory. Close it and start it again: Ghost VR gives it a "
+                                   "smaller picture size and smaller textures next time.");
         } else if (probe.watch && probe.frames != probe.frames_at) {
             probe.frames_at = probe.frames;
             probe.at_us = now;
@@ -1506,7 +1537,7 @@ static void *probe_watch(void *arg)
                    psvr2_worn()) {
             /* At any point of the launch: a size that rendered at the menu can still run out of
              * memory later, when a level streams its textures in. */
-            probe.watch = probe.open = false;
+            probe.watch = probe.open = probe.mem_watch = false;
             probe_rec r = {0.0f, 2.0f, 0.0f, 0, 0};
             probe_read(probe.app, &r);
             if (probe.f < r.fail)
@@ -1747,6 +1778,7 @@ static fn_entry kFns[] = {
     LOCAL_ENTRY(xrSetVulkanLoaderPS5XR, x_SetVulkanLoaderPS5XR)
     LOCAL_ENTRY(xrTextureLimitPS5XR, x_TextureLimitPS5XR)
     LOCAL_ENTRY(xrAddressPS5XR, x_AddressPS5XR)
+    LOCAL_ENTRY(xrMemoryLeftPS5XR, x_MemoryLeftPS5XR)
     LOCAL_ENTRY(gvrUpscale, sess_upscale)
     LOCAL_ENTRY(gvrWindow, menu_window_io)
     XR_SESSION_FNS(SESSION_ENTRY)

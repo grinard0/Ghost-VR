@@ -30,6 +30,8 @@ bool frames_clock(uint64_t *display_us);       /* a display time on the headset'
 double frames_cost_us(void);                   /* from a frame handed in to the first picture of it there: the GPU takes at
                                                 * least that for a frame, and the game's own time doesn't hold it */
 double frames_need_us(const ps5xr_session *s, uint64_t latency); /* from a frame's start to its refresh, at least */
+uint64_t frames_way_us(uint64_t latency);      /* how long before its display a refresh wants its picture; latency at least */
+uint64_t frames_delay_us(void);                /* of the last frames_wait: what a game held to no beat waits for its made pictures */
 uint64_t frames_wait(ps5xr_session *s, double refresh_us, uint64_t latency); /* xrWaitFrame: the display time for the next */
 int frames_take(void);                         /* xrEndFrame: an output buffer nobody looks at */
 void frames_drop(void);                        /* the one taken last wasn't filled after all */

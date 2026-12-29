@@ -5,9 +5,11 @@
 #include "xr_internal.h"
 #include "xr_set.h"
 #include "xr_jump.h"
+#include "xr_room.h"
 #include "xr_buttons.h"
 #include "xr_comfort.h"
 #include "xr_frames.h"
+#include "xr_perf.h"
 #include "xr_clock.h"
 #include "xr_gpustart.h"
 #include "xr_prof.h"
@@ -658,7 +660,8 @@ static XrResult XRAPI_CALL x_EndSession(XrSession session)
     psvr2_output_stop();
     s->out_started = false;
     s->running = false;
-    s->waited = s->begun = false;
+    s->begun = s->begin_known = false;
+    s->unbegun = s->begin_late = 0;
     sess_set_state(s, XR_SESSION_STATE_IDLE);
     if (s->exit_requested) {
         sess_set_state(s, XR_SESSION_STATE_EXITING);
@@ -811,11 +814,67 @@ static XrResult XRAPI_CALL x_CreateReferenceSpace(XrSession session, const XrRef
     return XR_SUCCESS;
 }
 
+/* The room around the stage's middle (xr_room.h): from the outline the player drew when the headset was set up, or the
+ * metre around them that seated and standing play have. Games place players and opponents by it. Asked every frame by
+ * some, so worked out once a second at most, and at once after a recentre, which moves the stage inside the outline. */
+static volatile int room_again;
+void sess_room_again(void)
+{
+    room_again = 1;
+}
+
+bool sess_room(ps5xr_session *s, float *width, float *depth)
+{
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static uint64_t asked, first;
+    static xpose from;
+    static float w, d;
+    static int have, said_n = -1, said_rc;
+    static float said_w, said_d;
+    static float xz[2 * PSVR2_ROOM_CORNERS];
+    const xpose st = sess_ref_origin(s, XR_REFERENCE_SPACE_TYPE_STAGE, 0);
+    const uint64_t now = psvr2_now_us();
+    pthread_mutex_lock(&mu);
+    if (!asked || room_again || now - asked > 1000000 || memcmp(&st, &from, sizeof st) != 0) {
+        room_again = 0;
+        if (!first)
+            first = now;
+        int rc = 0;
+        const int n = psvr2_play_area(xz, PSVR2_ROOM_CORNERS, &rc);
+        const xpose in = xp_inv(st);
+        for (int i = 0; i < n; i++) {
+            const xpose p = xp_mul(in, (xpose){{0, 0, 0, 1}, {xz[2 * i], st.p[1], xz[2 * i + 1]}});
+            xz[2 * i] = p.p[0], xz[2 * i + 1] = p.p[2];
+        }
+        have = xr_room_rect(xz, n, &w, &d) || !XR_ROOM_NOT_YET(rc) || now - first > XR_ROOM_WAIT_US;
+        if (n < 3)
+            w = d = have ? XR_ROOM_LEAST : 0;
+        asked = now, from = st;
+        if (n != said_n || rc != said_rc || fabsf(w - said_w) > 0.05f || fabsf(d - said_d) > 0.05f) {
+            said_n = n, said_rc = rc, said_w = w, said_d = d;
+            if (have && n >= 3)
+                XRLOG("room: the outline has %d corners, %.2f m wide and %.2f m deep around the stage's middle", n, (double)w,
+                      (double)d);
+            else
+                XRLOG("room: the headset gives no outline (0x%08x), so games %s", (unsigned)rc,
+                      have ? "are told of 1 x 1 m, as for seated and standing play" : "wait for it");
+        }
+    }
+    const bool ok = have;
+    *width = w, *depth = d;
+    pthread_mutex_unlock(&mu);
+    return ok;
+}
+
 static XrResult XRAPI_CALL x_GetReferenceSpaceBoundsRect(XrSession session, XrReferenceSpaceType type, XrExtent2Df *bounds)
 {
-    if (!sess_get(session))
+    ps5xr_session *s = sess_get(session);
+    if (!s)
         return XR_ERROR_HANDLE_INVALID;
-    (void)type;
+    if (!bounds)
+        return XR_ERROR_VALIDATION_FAILURE;
+    if (type == XR_REFERENCE_SPACE_TYPE_STAGE && sess_room(s, &bounds->width, &bounds->height))
+        return XR_SUCCESS;
     bounds->width = 0;
     bounds->height = 0;
     return XR_SPACE_BOUNDS_UNAVAILABLE;
@@ -1382,10 +1441,59 @@ static void sess_cadence(ps5xr_session *s, uint64_t latency)
     }
 }
 
+/* "A subsequent xrWaitFrame call must block until the previous frame has been begun with xrBeginFrame" (OpenXR). Unreal
+ * 5.5 counts on it: its game thread asks for the next frame as soon as it can, and only this holds it to the thread
+ * that draws. Not held, it was two frames ahead: PS5XR took the frame still being drawn for abandoned and gave Hmd2 the
+ * last picture in its place, so Hmd2 refused the real one, every one of them, and the headset kept an old picture from
+ * an old head pose (Into the Radius 2 765: "handed 624 again 312 err 312", "flickering and picture in vr is upside
+ * down"; tests/pc/test_frame_order.c). A game that waits and begins on one thread is never held: nobody else could
+ * begin the frame. A second is the most it takes, so a game that stops drawing for longer goes on as before; three such
+ * in a row and it isn't held again (a game that never begins some of its frames). */
+#define BEGIN_WAIT_US 1000000
+static ps5xr_session *wait_for_begin(XrSession session, ps5xr_session *s)
+{
+    if (!__atomic_load_n(&s->unbegun, __ATOMIC_ACQUIRE) || !s->begin_known || s->begin_late >= 3 ||
+        pthread_equal(s->begin_thread, pthread_self()))
+        return s;
+    const uint64_t from = psvr2_now_us();
+    uint64_t held = 0;
+    uint32_t left = 1;
+    while (s && s->running && left && held < BEGIN_WAIT_US) {
+        sceKernelUsleep(200);
+        held = psvr2_now_us() - from;
+        s = sess_get(session); /* it may be gone by now */
+        left = s ? __atomic_load_n(&s->unbegun, __ATOMIC_ACQUIRE) : 0;
+    }
+    if (!s)
+        return NULL;
+    s->tm_held += held;
+    static bool said;
+    static unsigned late;
+    if (!said) {
+        said = true;
+        XRLOG("frames: the game asks for the next frame before the one before has begun (another thread draws): held until "
+              "it has, %.1f ms this time", held / 1000.0);
+    }
+    if (!left) {
+        s->begin_late = 0;
+    } else if (s->running) {
+        s->begin_late++;
+        if (late++ < 8)
+            XRLOG("frames: %u frame(s) not begun %.0f ms after the game asked for the next one (frame %lu): %s", left,
+                  held / 1000.0, (unsigned long)s->frame_id + 1, s->begin_late >= 3 ? "not held again" : "it goes on");
+    }
+    return s;
+}
+
 static XrResult x_WaitFrame_body(XrSession session, const XrFrameWaitInfo *wait, XrFrameState *fs)
 {
     (void)wait;
     ps5xr_session *s = sess_get(session);
+    if (!s)
+        return XR_ERROR_HANDLE_INVALID;
+    if (!s->running)
+        return XR_ERROR_SESSION_NOT_RUNNING;
+    s = wait_for_begin(session, s);
     if (!s)
         return XR_ERROR_HANDLE_INVALID;
     if (!s->running)
@@ -1397,7 +1505,7 @@ static XrResult x_WaitFrame_body(XrSession session, const XrFrameWaitInfo *wait,
     const float hz = psvr2_frame_hz();
     const uint64_t period = (uint64_t)(1e6f / hz);
     const uint64_t latency = psvr2_refresh_hz() > 100 ? 4160 : 5555;
-    sess_cadence(s, latency);
+    sess_cadence(s, frames_on() ? frames_way_us(latency) : latency);
     uint64_t disp = 0;
     const uint64_t frame = s->frame_id + 1;
     if (frames_on())
@@ -1423,8 +1531,9 @@ static XrResult x_WaitFrame_body(XrSession session, const XrFrameWaitInfo *wait,
     if (frames_on() && (uint64_t)frames_need_us(s, latency) + 500 > lead) /* turbo: the GPU's part comes after it */
         lead = (uint64_t)frames_need_us(s, latency) + 500;
     const bool slack = s->lock_n < 2 && s->busy_est_us * 1.25 < (double)period * 0.8;
-    if (slack && disp > now + lead) {
-        uint64_t nap = disp - lead - now;
+    const uint64_t due = disp - (frames_on() ? frames_delay_us() : 0); /* its made pictures' time isn't the game's to sleep through */
+    if (slack && due > now + lead) {
+        uint64_t nap = due - lead - now;
         if (nap > 3 * period)
             nap = 3 * period;
         sceKernelUsleep((unsigned)nap);
@@ -1445,7 +1554,8 @@ static XrResult x_WaitFrame_body(XrSession session, const XrFrameWaitInfo *wait,
         sess_set_state(s, XR_SESSION_STATE_FOCUSED);
     }
     fs->shouldRender = s->state == XR_SESSION_STATE_VISIBLE || s->state == XR_SESSION_STATE_FOCUSED;
-    s->waited = true;
+    s->wait_thread = pthread_self();
+    __atomic_add_fetch(&s->unbegun, 1, __ATOMIC_RELEASE);
     s->tm_wait_ret = psvr2_now_us();
     s->tm_wait += s->tm_wait_ret - t_in;
     /* fps for the debug server */
@@ -1463,8 +1573,10 @@ static XrResult x_WaitFrame_body(XrSession session, const XrFrameWaitInfo *wait,
 static XrResult XRAPI_CALL x_WaitFrame(XrSession session, const XrFrameWaitInfo *wait, XrFrameState *fs)
 {
     render_probe_call(PROBE_CALL_WAIT, 0, 0);
+    cost_at(FC_WAIT_IN);
     prof_here(PROF_WAIT);
     const XrResult rc = x_WaitFrame_body(session, wait, fs);
+    cost_at(FC_WAIT_OUT);
     render_probe_call(PROBE_CALL_WAIT, 1, rc);
     return rc;
 }
@@ -1477,9 +1589,15 @@ static XrResult x_BeginFrame_body(XrSession session, const XrFrameBeginInfo *inf
         return XR_ERROR_HANDLE_INVALID;
     if (!s->running)
         return XR_ERROR_SESSION_NOT_RUNNING;
-    if (!s->waited)
+    if (!__atomic_load_n(&s->unbegun, __ATOMIC_ACQUIRE))
         return XR_ERROR_CALL_ORDER_INVALID;
-    s->waited = false;
+    s->begin_thread = pthread_self();
+    s->begin_known = true;
+    /* an xrWaitFrame held for this goes on. A thread that waited more than once begins the last of those. */
+    if (pthread_equal(s->wait_thread, s->begin_thread))
+        __atomic_store_n(&s->unbegun, 0, __ATOMIC_RELEASE);
+    else
+        __atomic_sub_fetch(&s->unbegun, 1, __ATOMIC_RELEASE);
     /* A frame begun again over a discarded one gets a new begin timestamp too. */
     vk_frame_begin(s);
     if (s->begun)
@@ -1491,7 +1609,9 @@ static XrResult x_BeginFrame_body(XrSession session, const XrFrameBeginInfo *inf
 static XrResult XRAPI_CALL x_BeginFrame(XrSession session, const XrFrameBeginInfo *info)
 {
     render_probe_call(PROBE_CALL_BEGIN, 0, 0);
+    cost_at(FC_BEGIN_IN);
     const XrResult rc = x_BeginFrame_body(session, info);
+    cost_at(FC_BEGIN_OUT);
     render_probe_call(PROBE_CALL_BEGIN, 1, rc);
     return rc;
 }
@@ -1562,11 +1682,14 @@ static XrResult x_EndFrame_body(XrSession session, const XrFrameEndInfo *info)
         s->tm_last[3] = (float)((t_out - s->tm_t0) / n / 1000.0);
         float pc[4];
         psvr2_take_pace(pc);
+        char held[48] = "";
+        if (s->tm_held)
+            snprintf(held, sizeof held, "; held for xrBeginFrame %.1f", s->tm_held / n / 1000.0);
         XRLOG("frame timing: %.1f fps, per frame %.1f ms: in xrWaitFrame %.1f (begin nap %.1f, BeginFrame %.1f, "
-              "wait nap %.1f), app %.1f, xrEndFrame %.1f; display ahead %.1f, step %.1f; cost %.1f; lock %d, late %u",
+              "wait nap %.1f), app %.1f, xrEndFrame %.1f; display ahead %.1f, step %.1f; cost %.1f; lock %d, late %u%s",
               1000.0 / s->tm_last[3], (double)s->tm_last[3], (double)s->tm_last[0], (double)pc[0], (double)pc[1],
               s->tm_nap / n / 1000.0, (double)s->tm_last[1], (double)s->tm_last[2], (double)pc[2], (double)pc[3],
-              s->busy_est_us / 1000.0, s->lock_n, s->lock_late);
+              s->busy_est_us / 1000.0, s->lock_n, s->lock_late, held);
         /* every minute, the title's libc heap beside the console's direct memory (psvr2_libc_heap: Earth 416) */
         if (s->tm_reports++ % 12 == 0) {
             uint64_t in_use = 0, most = 0, system = 0;
@@ -1579,7 +1702,7 @@ static XrResult x_EndFrame_body(XrSession session, const XrFrameEndInfo *info)
             XRLOG("frame layers: %u frames changed their layers from the frame before, %u had none (the last picture "
                   "repeated), %u refused; last %u layers", s->lay_changed, s->lay_empty, s->lay_refused, s->lay_prev);
         s->lay_changed = s->lay_empty = s->lay_refused = 0;
-        s->tm_wait = s->tm_app = s->tm_end = s->tm_n = s->tm_nap = 0;
+        s->tm_wait = s->tm_app = s->tm_end = s->tm_n = s->tm_nap = s->tm_held = 0;
         s->lock_late = 0;
         s->tm_t0 = t_out;
     }
@@ -1589,8 +1712,10 @@ static XrResult x_EndFrame_body(XrSession session, const XrFrameEndInfo *info)
 static XrResult XRAPI_CALL x_EndFrame(XrSession session, const XrFrameEndInfo *info)
 {
     render_probe_call(PROBE_CALL_END, 0, 0);
+    cost_at(FC_END_IN);
     prof_here(PROF_END);
     const XrResult rc = x_EndFrame_body(session, info);
+    cost_at(FC_END_OUT);
     render_probe_call(PROBE_CALL_END, 1, rc);
     return rc;
 }
