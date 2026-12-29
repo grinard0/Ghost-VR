@@ -1263,6 +1263,8 @@ node --no-warnings tests/app/test_evidence.mjs | tail -1; [ "${PIPESTATUS[0]}" =
 [ -e pc/prospero-win ] && { tests/app/test_shell_entry.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
 # the DLC installed in a game's folder and the player's own configs.app.ini, through every patch build_title.sh applies (Gal*Gun 2 692)
 [ -e pc/prospero-win ] && { tests/app/test_shell_dlc.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1; }
+# a game Playden installed with a publisher's sign-in runs as Playden's user (pc/vrtitle/patches/0026)
+tests/app/test_shell_app_user.sh | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # M7: the firmware tables against the decrypted libraries on this Mac (GVR_FW_DUMPS), and gv-tool's NIDs.
 python3 -I tests/fw/test_firmware.py | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || fail=1
 # Playden's Steam tests on the port (engine/playden). GV_STEAM_LIVE=1 also talks to the real Steam.
