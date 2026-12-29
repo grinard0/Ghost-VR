@@ -4,6 +4,8 @@ CircuitLord's Titanfall 2 VR mod, played by Ghost VR from the game folder [Playd
 installed. This is a personal fork of Ghost VR 1.5.3 for people who want to look at the change or try it. It isn't an official
 Ghost VR build.
 
+This is the way that works today, with a lot done by hand. The aim is for Ghost VR to do all of it.
+
 - `playden-app-user`: the change on its own, one commit on 1.5.3
 - `titanfall2-vr`: the same, plus this page
 
@@ -15,6 +17,9 @@ The PC tile runs as root, and root can't read the EA sign-in file Playden leaves
 game ended after 1.5 seconds. With this change, a tile whose game folder has Playden's `.playden-publisher-stage` runs as that
 file's owner once it's set up. Every other tile stays root. The code is in `pc/vrtitle/patches/0026-app-user.patch`.
 
+The licence check itself is done by Playden's own EA component, which Playden puts in the game's folder: it asks EA for the
+licence with the player's account. It's closed source, and nothing of it is in this repository.
+
 ## Where it stands
 
 Tried on one console: PS5 Pro, firmware 13.40, Playden 0.14.0, Ghost VR 1.5.3, the EA copy of the game, the mod 1.0.33 on
@@ -23,10 +28,13 @@ Northstar 1.31.13.
 - The campaign plays, in sessions of up to 20 minutes, with head tracking, both Sense controllers and rumble
 - 2000x2040 per eye, mostly 60 fps, 40 in busy fights
 
+The version here has been played in short sessions so far.
+
 Known problems:
 
 - The mod crashed once while reloading (`reload clock must advance`)
 - The HUD text is hard to read
+- EA's access lasts about 3 days, and Playden renews it only while it's open: open Playden now and then
 - Ghost VR may warn about memory and lower the picture size for the next start
 - With only the tile replaced, the graphics clock isn't raised: PS5XR's side of that (`xr_clock.c`) is in `wineopenxr.prx`,
   which I haven't built or tried on a console
@@ -137,7 +145,8 @@ The log is the newest `session-<n>.log` in `/data/prospero-win/logs/`. Look for:
 
 - `tile app user: uid=1 euid=1 prefix_moved=1 errno=0`: the change worked. If the line isn't there, the tile isn't this one,
   or `.playden-publisher-stage` isn't in the game's folder
-- the game ending after a second or two: the EA sign-in wasn't read. Start the game once from Playden, then try again
+- the game ending after a second or two: the EA sign-in wasn't read, or it's too old. Open Playden for a minute so it can renew it,
+  or start the game once from there, then try again
 
 Never open up the permissions of `pdea.token`: it's your EA sign-in. Don't share it, and read your logs before you post them,
 they can hold account ids.
